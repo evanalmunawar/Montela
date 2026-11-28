@@ -1,0 +1,240 @@
+//! Timeline data model: Project, Track, dan Clip.
+//!
+//! Unit waktu yang dipakai di seluruh model adalah **microseconds** (µs),
+//! disimpan sebagai `i64`. Alasan pakai microseconds daripada frame number:
+//! frame rate bisa berbeda antar clip (mis. campur 24fps dan 60fps dalam
+//! satu project), jadi waktu absolut lebih aman sebagai basis dan bisa
+//! dikonversi ke frame kapan saja saat dibutuhkan untuk rendering.
+
+use std::collections::HashMap;
+
+/// Posisi waktu dalam microseconds, dihitung dari awal timeline (0).
+pub type TimeUs = i64;
+
+/// ID unik untuk sebuah clip, track, atau source media.
+/// Memakai String agar fleksibel (UUID, atau ID buatan sendiri).
+pub type Id = String;
+
+/// Jenis konten yang dibawa oleh sebuah track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Text,
+}
+
+/// Error yang mungkin terjadi saat memanipulasi timeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimelineError {
+    /// Clip baru akan bertumpuk (overlap) dengan clip lain di track yang sama.
+    ClipOverlap { track_id: Id, with_clip_id: Id },
+    /// Durasi atau trim range yang diberikan tidak valid (misal durasi <= 0).
+    InvalidDuration,
+    /// Track dengan ID tersebut tidak ditemukan di project.
+    TrackNotFound(Id),
+    /// Clip dengan ID tersebut tidak ditemukan di track.
+    ClipNotFound(Id),
+}
+
+/// Satu potongan media di dalam track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clip {
+    pub id: Id,
+    /// ID ke source media (file video/audio) yang direferensikan clip ini.
+    pub source_id: Id,
+    /// Posisi mulai clip ini di timeline (bukan di source media).
+    pub start_at: TimeUs,
+    /// Durasi clip ini tampil di timeline.
+    pub duration: TimeUs,
+    /// Titik mulai pemotongan (trim) dari source media asli.
+    pub source_in: TimeUs,
+}
+
+impl Clip {
+    pub fn new(id: impl Into<Id>, source_id: impl Into<Id>, start_at: TimeUs, duration: TimeUs) -> Result<Self, TimelineError> {
+        if duration <= 0 {
+            return Err(TimelineError::InvalidDuration);
+        }
+        Ok(Self {
+            id: id.into(),
+            source_id: source_id.into(),
+            start_at,
+            duration,
+            source_in: 0,
+        })
+    }
+
+    /// Posisi akhir clip ini di timeline (eksklusif).
+    pub fn end_at(&self) -> TimeUs {
+        self.start_at + self.duration
+    }
+
+    /// Cek apakah rentang waktu clip ini bertumpuk dengan clip lain.
+    fn overlaps(&self, other: &Clip) -> bool {
+        self.start_at < other.end_at() && other.start_at < self.end_at()
+    }
+}
+
+/// Satu jalur (track) dalam timeline, berisi urutan clip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub id: Id,
+    pub kind: TrackKind,
+    pub name: String,
+    clips: Vec<Clip>,
+}
+
+impl Track {
+    pub fn new(id: impl Into<Id>, kind: TrackKind, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            name: name.into(),
+            clips: Vec::new(),
+        }
+    }
+
+    pub fn clips(&self) -> &[Clip] {
+        &self.clips
+    }
+
+    /// Tambahkan clip ke track ini. Gagal jika clip bertumpuk dengan clip lain.
+    pub fn add_clip(&mut self, clip: Clip) -> Result<(), TimelineError> {
+        if let Some(existing) = self.clips.iter().find(|c| c.overlaps(&clip)) {
+            return Err(TimelineError::ClipOverlap {
+                track_id: self.id.clone(),
+                with_clip_id: existing.id.clone(),
+            });
+        }
+        self.clips.push(clip);
+        self.clips.sort_by_key(|c| c.start_at);
+        Ok(())
+    }
+
+    pub fn remove_clip(&mut self, clip_id: &str) -> Result<(), TimelineError> {
+        let len_before = self.clips.len();
+        self.clips.retain(|c| c.id != clip_id);
+        if self.clips.len() == len_before {
+            return Err(TimelineError::ClipNotFound(clip_id.to_string()));
+        }
+        Ok(())
+    }
+}
+
+/// Satu project edit: kumpulan track yang membentuk sebuah timeline.
+#[derive(Debug, Clone, Default)]
+pub struct Project {
+    pub name: String,
+    tracks: Vec<Track>,
+    track_index: HashMap<Id, usize>,
+}
+
+impl Project {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            tracks: Vec::new(),
+            track_index: HashMap::new(),
+        }
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    pub fn add_track(&mut self, track: Track) {
+        self.track_index.insert(track.id.clone(), self.tracks.len());
+        self.tracks.push(track);
+    }
+
+    pub fn track_mut(&mut self, track_id: &str) -> Result<&mut Track, TimelineError> {
+        let idx = self
+            .track_index
+            .get(track_id)
+            .ok_or_else(|| TimelineError::TrackNotFound(track_id.to_string()))?;
+        Ok(&mut self.tracks[*idx])
+    }
+
+    /// Total durasi project: posisi akhir clip paling jauh di seluruh track.
+    pub fn duration(&self) -> TimeUs {
+        self.tracks
+            .iter()
+            .flat_map(|t| t.clips())
+            .map(|c| c.end_at())
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_rejects_zero_or_negative_duration() {
+        assert_eq!(Clip::new("c1", "src1", 0, 0), Err(TimelineError::InvalidDuration));
+        assert_eq!(Clip::new("c1", "src1", 0, -5), Err(TimelineError::InvalidDuration));
+    }
+
+    #[test]
+    fn clip_end_at_is_start_plus_duration() {
+        let clip = Clip::new("c1", "src1", 1_000, 5_000).unwrap();
+        assert_eq!(clip.end_at(), 6_000);
+    }
+
+    #[test]
+    fn track_accepts_non_overlapping_clips() {
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap()).unwrap();
+        track.add_clip(Clip::new("c2", "src1", 1_000, 1_000).unwrap()).unwrap();
+        assert_eq!(track.clips().len(), 2);
+    }
+
+    #[test]
+    fn track_rejects_overlapping_clips() {
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap()).unwrap();
+        let result = track.add_clip(Clip::new("c2", "src1", 500, 1_000).unwrap());
+        assert_eq!(
+            result,
+            Err(TimelineError::ClipOverlap {
+                track_id: "t1".to_string(),
+                with_clip_id: "c1".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn track_remove_clip_works_and_errors_on_missing() {
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap()).unwrap();
+        track.remove_clip("c1").unwrap();
+        assert!(track.clips().is_empty());
+        assert_eq!(track.remove_clip("c1"), Err(TimelineError::ClipNotFound("c1".to_string())));
+    }
+
+    #[test]
+    fn project_duration_is_max_clip_end() {
+        let mut project = Project::new("Test Project");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap()).unwrap();
+        track.add_clip(Clip::new("c2", "src1", 2_000, 3_000).unwrap()).unwrap();
+        project.add_track(track);
+        assert_eq!(project.duration(), 5_000);
+    }
+
+    #[test]
+    fn project_duration_is_zero_for_empty_project() {
+        let project = Project::new("Empty");
+        assert_eq!(project.duration(), 0);
+    }
+
+    #[test]
+    fn project_track_mut_errors_on_missing_track() {
+        let mut project = Project::new("Test");
+        assert_eq!(
+            project.track_mut("nonexistent"),
+            Err(TimelineError::TrackNotFound("nonexistent".to_string()))
+        );
+    }
+}

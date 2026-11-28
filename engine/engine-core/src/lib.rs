@@ -8,6 +8,8 @@
 
 use wasm_bindgen::prelude::*;
 
+pub mod timeline;
+
 /// Placeholder: mengembalikan versi engine saat ini.
 /// Akan diganti dengan API nyata (timeline, clip, render) seiring progress.
 #[wasm_bindgen]
