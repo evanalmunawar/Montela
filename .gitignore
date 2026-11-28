@@ -1,0 +1,33 @@
+# === Rust / Engine ===
+/engine/target/
+**/*.rs.bk
+Cargo.lock
+
+# === Web (Node) ===
+/web/node_modules/
+/web/dist/
+/web/.vite/
+/web/*.local
+
+# === Mobile ===
+/mobile/build/
+/mobile/.gradle/
+/mobile/local.properties
+/mobile/*.apk
+/mobile/*.aab
+
+# === Desktop (Tauri) ===
+/desktop/target/
+/desktop/dist/
+
+# === Editor / OS ===
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# === Env ===
+.env
+.env.local
+.env.*.local
