@@ -4,6 +4,7 @@
 //! kecil dan mudah dirawat:
 //! - `source` — tipe & trait umum yang dipakai semua jenis media
 //! - `image` — decode foto/gambar (JPEG, PNG, WebP, dst)
+//! - `vector` — rasterisasi grafik vektor (SVG) via resvg
 //! - `video` — decode video (MP4/MOV/MKV, H.264/H.265/VP9) via FFmpeg
 //!
 //! Semua decoder mengimplementasikan trait `FrameDecoder` (lihat `source.rs`)
@@ -13,6 +14,7 @@
 
 pub mod image;
 pub mod source;
+pub mod vector;
 pub mod video;
 
 pub use source::{Dimensions, FrameDecoder, MediaError, MediaKind, MediaMetadata};

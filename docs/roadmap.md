@@ -13,6 +13,7 @@ Status per 2026-11-28.
 - [x] Timeline data model (Project/Track/Clip, unit microseconds, validasi overlap)
 - [x] Modul media: struktur modular + trait `FrameDecoder` abstrak
 - [x] Image decoder (JPEG/PNG/WebP/GIF/BMP, pure Rust, siap WASM)
+- [x] Vector decoder (SVG, rasterisasi via resvg, pure Rust, siap WASM)
 - [ ] Video decoder via FFmpeg (placeholder ada, implementasi nyata masih tertunda — butuh FFmpeg dev libs di environment build, lihat decisions.md)
 - [ ] Setup WASM build pipeline (`wasm-pack`)
 
