@@ -2,6 +2,13 @@
 
 Log keputusan penting dan alasannya, supaya tidak perlu dijelaskan ulang nanti.
 
+## 2026-11-29 — WASM build divalidasi di CI, bukan lokal
+
+- Environment dev yang dipakai untuk coding (sesi ini) tidak bisa menginstall target `wasm32-unknown-unknown` secara lokal — `rustup target add` butuh akses ke `static.rust-lang.org` yang diblokir oleh network policy environment ini
+- `wasm-pack` tetap berhasil diinstall (lewat `cargo install`, via crates.io)
+- Solusi: job `engine-wasm` ditambahkan di CI (`.github/workflows/ci.yml`) yang menjalankan `cargo build --target wasm32-unknown-unknown` di setiap push — GitHub Actions runner tidak punya restriksi ini, jadi validasi build WASM tetap jalan otomatis walau tidak bisa dicek lokal di sesi dev ini
+- Implikasi: setiap perubahan ke `engine-core` yang mempengaruhi kompatibilitas WASM (menambah dependency baru, dll) baru akan ketahuan gagal/berhasil setelah di-push, bukan sebelum commit
+
 ## 2026-11-28 — Nama & brand
 
 - **Nama**: Montela (dari "montase", istilah editing video)

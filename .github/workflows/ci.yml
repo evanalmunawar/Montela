@@ -22,6 +22,22 @@ jobs:
       - run: cargo build --verbose
       - run: cargo test --verbose
 
+  engine-wasm:
+    name: Build engine to WASM
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - run: cargo build --target wasm32-unknown-unknown --verbose -p montela-engine-core
+
   web:
     name: Build web (React + Vite)
     runs-on: ubuntu-latest
