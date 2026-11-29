@@ -246,4 +246,52 @@ mod tests {
         );
         assert!(matches!(result, Err(ProjectFileError::Io(_))));
     }
+
+    /// Regresi penting: file project yang disimpan SEBELUM field `transform`
+    /// ditambahkan ke `Clip` harus tetap bisa dibuka. Tanpa `#[serde(default)]`
+    /// pada field itu, file lama ini akan gagal deserialize dan project
+    /// pengguna yang sudah ada jadi tidak bisa dibuka lagi.
+    #[test]
+    fn load_handles_old_format_file_without_transform_field() {
+        let dir = std::env::temp_dir().join("montela_test_project_old_format");
+        fs::create_dir_all(&dir).unwrap();
+        let project_path = dir.join("old.montela");
+
+        // JSON ini meniru persis file yang dihasilkan sebelum field
+        // `transform` ada di Clip — sengaja ditulis manual, bukan lewat
+        // save_project(), supaya benar-benar mensimulasikan file lama.
+        let old_format_json = r#"{
+            "format_version": 1,
+            "project": {
+                "name": "Old Project",
+                "tracks": [
+                    {
+                        "id": "t1",
+                        "kind": "Video",
+                        "name": "Video 1",
+                        "clips": [
+                            {
+                                "id": "c1",
+                                "source_id": "photo",
+                                "start_at": 0,
+                                "duration": 1000,
+                                "source_in": 0
+                            }
+                        ]
+                    }
+                ]
+            },
+            "sources": {}
+        }"#;
+        fs::write(&project_path, old_format_json).unwrap();
+
+        let result = load_project(&project_path, crate::media::Dimensions { width: 100, height: 100 });
+        let (project, _registry) = result.expect("file format lama harus tetap bisa di-load");
+        let clip = &project.tracks()[0].clips()[0];
+        // Transform yang hilang dari JSON harus terisi default (identity),
+        // bukan menyebabkan error atau nilai yang tidak terduga.
+        assert_eq!(clip.transform, crate::timeline::Transform::identity());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

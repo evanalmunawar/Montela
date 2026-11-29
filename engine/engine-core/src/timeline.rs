@@ -10,6 +10,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::keyframe::AnimatedValue;
+
 /// Posisi waktu dalam microseconds, dihitung dari awal timeline (0).
 pub type TimeUs = i64;
 
@@ -38,8 +40,48 @@ pub enum TimelineError {
     ClipNotFound(Id),
 }
 
+/// Transform visual sebuah clip: opacity, posisi, dan scale, masing-masing
+/// bisa dianimasikan lewat keyframe (lihat `keyframe.rs`).
+///
+/// Posisi waktu yang dipakai untuk mengevaluasi keyframe di sini adalah
+/// **waktu relatif terhadap awal clip** (0 = saat clip mulai tampil di
+/// timeline), bukan waktu absolut project. Ini supaya kalau sebuah clip
+/// digeser ke posisi lain di timeline, animasinya ikut bergeser bersamanya
+/// alih-alih tetap terpaku ke waktu absolut lama — perilaku yang sama
+/// dipakai software editing video pada umumnya.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Transform {
+    /// 0.0 = sepenuhnya transparan, 1.0 = sepenuhnya opaque.
+    pub opacity: AnimatedValue<f64>,
+    /// Offset posisi horizontal dalam pixel, relatif ke posisi asal (0,0).
+    pub position_x: AnimatedValue<f64>,
+    /// Offset posisi vertikal dalam pixel, relatif ke posisi asal (0,0).
+    pub position_y: AnimatedValue<f64>,
+    /// Faktor skala: 1.0 = ukuran asli, 2.0 = dua kali lebih besar, dst.
+    pub scale: AnimatedValue<f64>,
+}
+
+impl Transform {
+    /// Transform netral: opacity 100%, tanpa pergeseran posisi, skala asli.
+    /// Dipakai sebagai default untuk clip yang belum di-keyframe sama sekali.
+    pub fn identity() -> Self {
+        Self {
+            opacity: AnimatedValue::constant(1.0),
+            position_x: AnimatedValue::constant(0.0),
+            position_y: AnimatedValue::constant(0.0),
+            scale: AnimatedValue::constant(1.0),
+        }
+    }
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self::identity()
+    }
+}
+
 /// Satu potongan media di dalam track.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     pub id: Id,
     /// ID ke source media (file video/audio) yang direferensikan clip ini.
@@ -50,6 +92,14 @@ pub struct Clip {
     pub duration: TimeUs,
     /// Titik mulai pemotongan (trim) dari source media asli.
     pub source_in: TimeUs,
+    /// Animasi opacity/posisi/scale clip ini. Default `Transform::identity()`
+    /// untuk clip yang belum di-keyframe.
+    ///
+    /// `#[serde(default)]`: supaya file project lama (disimpan sebelum
+    /// field ini ada) tetap bisa dibuka — field yang hilang di JSON akan
+    /// diisi `Transform::default()` (= identity) alih-alih gagal deserialize.
+    #[serde(default)]
+    pub transform: Transform,
 }
 
 impl Clip {
@@ -63,7 +113,15 @@ impl Clip {
             start_at,
             duration,
             source_in: 0,
+            transform: Transform::identity(),
         })
+    }
+
+    /// Waktu relatif terhadap awal clip ini, dipakai untuk mengevaluasi
+    /// keyframe transform. Mengembalikan 0 jika `absolute_time` sebelum
+    /// clip ini mulai (di-clamp, tidak negatif).
+    pub fn relative_time(&self, absolute_time: TimeUs) -> TimeUs {
+        (absolute_time - self.start_at).max(0)
     }
 
     /// Posisi akhir clip ini di timeline (eksklusif).
@@ -78,7 +136,7 @@ impl Clip {
 }
 
 /// Satu jalur (track) dalam timeline, berisi urutan clip.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub id: Id,
     pub kind: TrackKind,

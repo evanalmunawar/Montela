@@ -13,7 +13,7 @@
 //! cara project menyimpan koleksi source media-nya.
 
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
-use crate::timeline::{Clip, Project, TimeUs};
+use crate::timeline::{Clip, Project, TimeUs, Transform};
 
 /// Menyediakan akses ke `FrameDecoder` berdasarkan `source_id` sebuah clip.
 ///
@@ -75,11 +75,90 @@ impl Compositor {
                 .decode_at(source_position)
                 .map_err(CompositeError::Decode)?;
 
-            blend_onto(&mut canvas, &frame);
+            // Evaluasi keyframe transform pada waktu relatif terhadap clip
+            // (bukan waktu absolut project) — lihat dokumentasi `Transform`
+            // di timeline.rs untuk alasannya.
+            let relative_time = clip.relative_time(position);
+            let resolved = resolve_transform(&clip.transform, relative_time);
+
+            let transformed = apply_transform(&frame, &resolved);
+            blend_onto(&mut canvas, &transformed, resolved.position_x, resolved.position_y);
         }
 
         Ok(canvas)
     }
+}
+
+/// Nilai transform yang sudah dievaluasi (bukan lagi keyframe, tapi angka
+/// konkret) pada satu posisi waktu tertentu.
+struct ResolvedTransform {
+    opacity: f64,
+    position_x: f64,
+    position_y: f64,
+    scale: f64,
+}
+
+/// Evaluasi semua `AnimatedValue` di dalam `Transform` pada `relative_time`.
+/// Memakai nilai default (identity) kalau untuk suatu alasan `value_at`
+/// mengembalikan `None` (seharusnya tidak pernah terjadi karena
+/// `Transform::identity()` selalu diisi sebagai nilai awal clip).
+fn resolve_transform(transform: &Transform, relative_time: TimeUs) -> ResolvedTransform {
+    ResolvedTransform {
+        opacity: transform.opacity.value_at(relative_time).unwrap_or(1.0),
+        position_x: transform.position_x.value_at(relative_time).unwrap_or(0.0),
+        position_y: transform.position_y.value_at(relative_time).unwrap_or(0.0),
+        scale: transform.scale.value_at(relative_time).unwrap_or(1.0),
+    }
+}
+
+/// Terapkan scale dan opacity ke sebuah frame, menghasilkan frame baru.
+/// Posisi (x/y) tidak diterapkan di sini — itu dipakai sebagai offset saat
+/// blending ke canvas (lihat `blend_onto`), bukan mengubah isi frame.
+fn apply_transform(frame: &Frame, transform: &ResolvedTransform) -> Frame {
+    let scaled = if (transform.scale - 1.0).abs() > f64::EPSILON {
+        scale_frame(frame, transform.scale)
+    } else {
+        frame.clone()
+    };
+
+    if (transform.opacity - 1.0).abs() > f64::EPSILON {
+        multiply_opacity(scaled, transform.opacity)
+    } else {
+        scaled
+    }
+}
+
+/// Resize frame memakai nearest-neighbor sampling. Sederhana dan cukup
+/// untuk fase awal — bisa diganti interpolasi bilinear/bicubic nanti kalau
+/// kualitas visual perlu ditingkatkan.
+fn scale_frame(frame: &Frame, factor: f64) -> Frame {
+    let new_width = ((frame.dimensions.width as f64) * factor).round().max(1.0) as u32;
+    let new_height = ((frame.dimensions.height as f64) * factor).round().max(1.0) as u32;
+
+    let mut rgba = vec![0u8; new_width as usize * new_height as usize * 4];
+    for y in 0..new_height {
+        let src_y = ((y as f64 / factor) as u32).min(frame.dimensions.height.saturating_sub(1));
+        for x in 0..new_width {
+            let src_x = ((x as f64 / factor) as u32).min(frame.dimensions.width.saturating_sub(1));
+            let src_idx = (src_y as usize * frame.dimensions.width as usize + src_x as usize) * 4;
+            let dst_idx = (y as usize * new_width as usize + x as usize) * 4;
+            rgba[dst_idx..dst_idx + 4].copy_from_slice(&frame.rgba[src_idx..src_idx + 4]);
+        }
+    }
+
+    Frame {
+        dimensions: Dimensions { width: new_width, height: new_height },
+        rgba,
+    }
+}
+
+/// Kalikan channel alpha tiap pixel dengan `opacity` (0.0..=1.0).
+fn multiply_opacity(mut frame: Frame, opacity: f64) -> Frame {
+    let opacity = opacity.clamp(0.0, 1.0);
+    for pixel in frame.rgba.chunks_exact_mut(4) {
+        pixel[3] = (pixel[3] as f64 * opacity).round() as u8;
+    }
+    frame
 }
 
 /// Cari clip yang aktif (mencakup `position`) di dalam sebuah track.
@@ -99,22 +178,31 @@ fn blank_canvas(size: Dimensions) -> Frame {
     }
 }
 
-/// Blend `overlay` ke atas `canvas` memakai alpha blending standar (source-over).
-/// Jika ukuran `overlay` tidak sama dengan `canvas`, overlay diposisikan di
-/// pojok kiri-atas dan bagian yang melebihi batas canvas diabaikan.
-fn blend_onto(canvas: &mut Frame, overlay: &Frame) {
-    let cw = canvas.dimensions.width as usize;
-    let ch = canvas.dimensions.height as usize;
-    let ow = overlay.dimensions.width as usize;
-    let oh = overlay.dimensions.height as usize;
+/// Blend `overlay` ke atas `canvas` memakai alpha blending standar (source-over),
+/// dengan `overlay` diposisikan pada offset (`offset_x`, `offset_y`) relatif
+/// ke pojok kiri-atas canvas (hasil dari `Transform::position_x/y`). Bagian
+/// overlay yang jatuh di luar batas canvas (termasuk offset negatif) diabaikan.
+fn blend_onto(canvas: &mut Frame, overlay: &Frame, offset_x: f64, offset_y: f64) {
+    let cw = canvas.dimensions.width as i64;
+    let ch = canvas.dimensions.height as i64;
+    let ow = overlay.dimensions.width as i64;
+    let oh = overlay.dimensions.height as i64;
+    let offset_x = offset_x.round() as i64;
+    let offset_y = offset_y.round() as i64;
 
-    let copy_h = oh.min(ch);
-    let copy_w = ow.min(cw);
+    for y in 0..oh {
+        let canvas_y = y + offset_y;
+        if canvas_y < 0 || canvas_y >= ch {
+            continue;
+        }
+        for x in 0..ow {
+            let canvas_x = x + offset_x;
+            if canvas_x < 0 || canvas_x >= cw {
+                continue;
+            }
 
-    for y in 0..copy_h {
-        for x in 0..copy_w {
-            let src_idx = (y * ow + x) * 4;
-            let dst_idx = (y * cw + x) * 4;
+            let src_idx = (y as usize * ow as usize + x as usize) * 4;
+            let dst_idx = (canvas_y as usize * cw as usize + canvas_x as usize) * 4;
 
             let src_a = overlay.rgba[src_idx + 3] as f32 / 255.0;
             if src_a <= 0.0 {
@@ -333,5 +421,104 @@ mod tests {
 
         let _ = fs::remove_file(&png_path);
         let _ = fs::remove_file(&svg_path);
+    }
+
+    #[test]
+    fn render_at_applies_opacity_keyframe() {
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "red", 0, 1_000).unwrap();
+        // Opacity 50% konstan.
+        clip.transform.opacity = crate::keyframe::AnimatedValue::constant(0.5);
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(size());
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "red".to_string(),
+                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+            )]),
+        };
+
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        // Merah solid 100% alpha di-blend dengan opacity clip 50% di atas
+        // canvas transparan: hasil alpha akhir harus ~50%, bukan 100%.
+        let a = frame.rgba[3];
+        assert!((110..145).contains(&a), "alpha seharusnya ~50% (127), got {a}");
+    }
+
+    #[test]
+    fn render_at_applies_position_offset_keyframe() {
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "red", 0, 1_000).unwrap();
+        clip.transform.position_x = crate::keyframe::AnimatedValue::constant(2.0);
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(size());
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "red".to_string(),
+                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+            )]),
+        };
+
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        // Digeser 2px ke kanan: pixel paling kiri (x=0,y=0) harus tetap
+        // transparan (canvas kosong), bukan merah.
+        assert_eq!(frame.rgba[3], 0, "pixel di x=0 seharusnya masih transparan setelah digeser");
+        // Pixel di x=2 (offset) harus merah solid.
+        let shifted_idx = 2 * 4;
+        assert_eq!(&frame.rgba[shifted_idx..shifted_idx + 4], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn render_at_applies_scale_keyframe() {
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "red", 0, 1_000).unwrap();
+        clip.transform.scale = crate::keyframe::AnimatedValue::constant(2.0);
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        // Canvas lebih besar supaya hasil scale 2x (dari 4x4 jadi 8x8) muat.
+        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "red".to_string(),
+                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+            )]),
+        };
+
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        // Dengan scale 2x dari frame 4x4, pixel di x=7 (dalam area 8x8 hasil
+        // scale) harus tetap merah (masih dalam jangkauan setelah di-scale),
+        // sedangkan tanpa scale (ukuran asli 4x4) pixel x=7 akan transparan.
+        let idx = 7 * 4;
+        assert_eq!(&frame.rgba[idx..idx + 4], &[255, 0, 0, 255], "area yang di-scale 2x seharusnya mencapai x=7");
+    }
+
+    #[test]
+    fn transform_identity_does_not_change_rendered_output() {
+        // Regresi: clip tanpa transform eksplisit (pakai Transform::identity()
+        // default dari Clip::new) harus menghasilkan output identik dengan
+        // sebelum fitur transform ditambahkan.
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "red", 0, 1_000).unwrap()).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(size());
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "red".to_string(),
+                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+            )]),
+        };
+
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        assert_eq!(&frame.rgba[0..4], &[255, 0, 0, 255]);
     }
 }

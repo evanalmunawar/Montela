@@ -12,13 +12,15 @@
 //! menentukan bagaimana nilai berubah dari satu keyframe ke keyframe
 //! berikutnya, bukan cuma garis lurus.
 
+use serde::{Deserialize, Serialize};
+
 use crate::timeline::TimeUs;
 
 /// Kurva easing: menentukan laju perubahan nilai di antara dua keyframe.
 /// `t` masuk selalu dalam rentang [0.0, 1.0] (posisi relatif di antara dua
 /// keyframe), dan setiap varian mengembalikan `t` yang sudah "dibengkokkan"
 /// sesuai kurvanya sebelum dipakai untuk interpolasi nilai aktual.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Easing {
     /// Kecepatan konstan — garis lurus, tanpa percepatan/perlambatan.
     Linear,
@@ -110,7 +112,7 @@ impl Interpolate for f32 {
 
 /// Satu titik keyframe: nilai `value` pada waktu `at`, dengan `easing` yang
 /// menentukan kurva transisi dari keyframe ini menuju keyframe berikutnya.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Keyframe<T> {
     pub at: TimeUs,
     pub value: T,
@@ -130,7 +132,7 @@ impl<T> Keyframe<T> {
 /// `add_keyframe`. Sebelum keyframe pertama, nilai konstan = keyframe
 /// pertama; setelah keyframe terakhir, nilai konstan = keyframe terakhir
 /// (tidak ada ekstrapolasi).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct AnimatedValue<T> {
     keyframes: Vec<Keyframe<T>>,
 }
