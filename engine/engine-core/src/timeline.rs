@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 /// Posisi waktu dalam microseconds, dihitung dari awal timeline (0).
 pub type TimeUs = i64;
 
@@ -16,7 +18,7 @@ pub type TimeUs = i64;
 pub type Id = String;
 
 /// Jenis konten yang dibawa oleh sebuah track.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrackKind {
     Video,
     Audio,
@@ -37,7 +39,7 @@ pub enum TimelineError {
 }
 
 /// Satu potongan media di dalam track.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clip {
     pub id: Id,
     /// ID ke source media (file video/audio) yang direferensikan clip ini.
@@ -76,7 +78,7 @@ impl Clip {
 }
 
 /// Satu jalur (track) dalam timeline, berisi urutan clip.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Track {
     pub id: Id,
     pub kind: TrackKind,
@@ -122,10 +124,17 @@ impl Track {
 }
 
 /// Satu project edit: kumpulan track yang membentuk sebuah timeline.
-#[derive(Debug, Clone, Default)]
+///
+/// `track_index` sengaja tidak diserialize (`#[serde(skip)]`) karena ia
+/// cuma cache lookup yang diturunkan dari `tracks` — menyimpannya di file
+/// hanya menambah ukuran file dan berisiko jadi tidak sinkron kalau file
+/// diedit manual. Saat deserialize, `track_index` direkonstruksi ulang
+/// lewat `rebuild_index()` (lihat `project.rs`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Project {
     pub name: String,
     tracks: Vec<Track>,
+    #[serde(skip)]
     track_index: HashMap<Id, usize>,
 }
 
@@ -136,6 +145,18 @@ impl Project {
             tracks: Vec::new(),
             track_index: HashMap::new(),
         }
+    }
+
+    /// Bangun ulang `track_index` dari isi `tracks`. Dipanggil otomatis
+    /// setelah deserialize (lihat `project.rs`) karena index tidak
+    /// ikut tersimpan di file.
+    pub(crate) fn rebuild_index(&mut self) {
+        self.track_index = self
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(idx, t)| (t.id.clone(), idx))
+            .collect();
     }
 
     pub fn tracks(&self) -> &[Track] {

@@ -10,6 +10,7 @@ use wasm_bindgen::prelude::*;
 
 pub mod compositor;
 pub mod media;
+pub mod project_file;
 pub mod timeline;
 
 /// Placeholder: mengembalikan versi engine saat ini.
