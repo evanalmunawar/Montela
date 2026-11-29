@@ -14,12 +14,13 @@ Status per 2026-11-28.
 - [x] Modul media: struktur modular + trait `FrameDecoder` abstrak
 - [x] Image decoder (JPEG/PNG/WebP/GIF/BMP, pure Rust, siap WASM)
 - [x] Vector decoder (SVG, rasterisasi via resvg, pure Rust, siap WASM)
+- [x] Compositor dasar (alpha blending antar track, posisi-berbasis-waktu)
 - [ ] Video decoder via FFmpeg (placeholder ada, implementasi nyata masih tertunda — butuh FFmpeg dev libs di environment build, lihat decisions.md)
 - [ ] Setup WASM build pipeline (`wasm-pack`)
 
 ## Fase 1 — Web MVP
 
-- [ ] Render preview sederhana (satu track video)
+- [ ] Render preview sederhana ke canvas/UI (pakai compositor yang sudah ada)
 - [ ] UI timeline dasar (drag-drop clip)
 - [ ] Export video sederhana (satu format output)
 - [ ] Deploy ke `montela.evanalmunawar.my.id` (Cloudflare Pages)

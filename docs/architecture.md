@@ -33,6 +33,18 @@ montela/
   - **Mobile**: via FFI (rencana: `uniffi` atau binding manual)
 - Alasan pilih Rust: performa mendekati native, memory-safe (penting untuk project solo jangka panjang), ekosistem graphics/video sudah cukup matang (`wgpu`, `symphonia`, dll) untuk dipakai sebagai fondasi tanpa menulis semuanya dari nol-nol.
 
+### Struktur modul engine-core
+
+- `timeline.rs` — model data `Project` → `Track` → `Clip`, unit waktu microseconds
+- `media/` — decoder per jenis media, semua mengimplementasikan trait `FrameDecoder`:
+  - `source.rs` — tipe umum (`Frame`, `MediaMetadata`, dst) & trait `FrameDecoder`
+  - `image.rs` — JPEG/PNG/WebP/GIF/BMP (pure Rust)
+  - `vector.rs` — SVG, rasterisasi ke ukuran target (pure Rust)
+  - `video.rs` — MP4/MOV/MKV via FFmpeg (native only, di belakang feature flag)
+- `compositor.rs` — menggabungkan frame dari beberapa track pada satu posisi waktu jadi satu output frame (alpha blending, track atas menumpuk track bawah). Tidak terikat ke jenis decoder tertentu — pencarian decoder per source diserahkan ke pemanggil lewat trait `SourceResolver`.
+
+Pola yang dipakai konsisten: setiap "kemampuan" (decode, composite) didefinisikan sebagai trait, supaya lapisan di atasnya (timeline, UI, render pipeline) tidak bergantung pada implementasi konkret. Ini juga yang memudahkan penggantian decoder video native (FFmpeg) dengan WebCodecs di web nanti tanpa mengubah compositor atau timeline.
+
 ## Web (React + Vite)
 
 - Vite dipilih (bukan Next.js) karena Montela adalah aplikasi app-like (seperti Figma/CapCut web), bukan situs yang butuh SSR/SEO.

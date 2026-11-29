@@ -8,6 +8,7 @@
 
 use wasm_bindgen::prelude::*;
 
+pub mod compositor;
 pub mod media;
 pub mod timeline;
 
