@@ -1,0 +1,318 @@
+//! Sistem keyframe generik: fondasi animasi untuk properti apa pun
+//! (opacity, posisi, scale, kecepatan playback/speed ramping, dst).
+//!
+//! Dibuat generik dan reusable dari awal (bukan dibuat khusus untuk satu
+//! properti) karena transform (posisi/opacity/scale) dan speed ramping
+//! sama-sama butuh mekanisme yang sama: beberapa titik waktu dengan nilai
+//! tertentu, diinterpolasi di antaranya memakai kurva easing supaya
+//! transisinya mulus (bukan patah-patah/linear kaku).
+//!
+//! Konsep "grafik kecepatan" di software editing (After Effects, Premiere,
+//! dst) adalah representasi visual dari `Easing` di sini — kurva yang
+//! menentukan bagaimana nilai berubah dari satu keyframe ke keyframe
+//! berikutnya, bukan cuma garis lurus.
+
+use crate::timeline::TimeUs;
+
+/// Kurva easing: menentukan laju perubahan nilai di antara dua keyframe.
+/// `t` masuk selalu dalam rentang [0.0, 1.0] (posisi relatif di antara dua
+/// keyframe), dan setiap varian mengembalikan `t` yang sudah "dibengkokkan"
+/// sesuai kurvanya sebelum dipakai untuk interpolasi nilai aktual.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Easing {
+    /// Kecepatan konstan — garis lurus, tanpa percepatan/perlambatan.
+    Linear,
+    /// Mulai lambat, makin cepat menuju akhir.
+    EaseIn,
+    /// Mulai cepat, melambat menuju akhir.
+    EaseOut,
+    /// Lambat di awal dan akhir, cepat di tengah.
+    EaseInOut,
+    /// Kurva Bezier kubik custom, didefinisikan oleh 2 control point
+    /// (x1, y1, x2, y2) — sama seperti `cubic-bezier()` di CSS, dan sama
+    /// seperti kurva yang bisa digambar manual di software editing video.
+    /// Titik awal (0,0) dan akhir (1,1) selalu tetap.
+    CubicBezier(f32, f32, f32, f32),
+}
+
+impl Easing {
+    /// Terapkan kurva ke posisi relatif `t` (0.0..=1.0), menghasilkan `t`
+    /// yang sudah dibengkokkan sesuai kurva.
+    pub fn apply(&self, t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Easing::Linear => t,
+            Easing::EaseIn => t * t,
+            Easing::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Easing::EaseInOut => {
+                if t < 0.5 {
+                    2.0 * t * t
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+                }
+            }
+            Easing::CubicBezier(x1, y1, x2, y2) => cubic_bezier_y_at_x(t, *x1 as f64, *y1 as f64, *x2 as f64, *y2 as f64),
+        }
+    }
+}
+
+/// Evaluasi kurva Bezier kubik (gaya CSS `cubic-bezier`) pada posisi x=`t`,
+/// mengembalikan y yang berpadanan. Dicari lewat pendekatan numerik
+/// (binary search di parameter kurva) karena Bezier tidak punya invers
+/// tertutup yang sederhana.
+fn cubic_bezier_y_at_x(t: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    // Titik Bezier kubik pada parameter u: P(u) = (1-u)^3*P0 + 3(1-u)^2*u*P1
+    //   + 3(1-u)*u^2*P2 + u^3*P3, dengan P0=(0,0), P3=(1,1).
+    let bezier = |u: f64, p1: f64, p2: f64| -> f64 {
+        let mu = 1.0 - u;
+        3.0 * mu * mu * u * p1 + 3.0 * mu * u * u * p2 + u * u * u
+    };
+
+    // Cari u sedemikian hingga bezier_x(u) ~= t, lalu evaluasi bezier_y(u).
+    let mut lo = 0.0f64;
+    let mut hi = 1.0f64;
+    let mut u = t;
+    for _ in 0..20 {
+        let x = bezier(u, x1, x2);
+        if (x - t).abs() < 1e-6 {
+            break;
+        }
+        if x < t {
+            lo = u;
+        } else {
+            hi = u;
+        }
+        u = (lo + hi) / 2.0;
+    }
+
+    bezier(u, y1, y2)
+}
+
+/// Trait untuk tipe yang bisa diinterpolasi secara linear antara dua nilai.
+/// Diimplementasikan untuk tipe numerik dasar di bawah; tipe lain (posisi
+/// 2D, warna, dst) tinggal mengimplementasikan ini untuk ikut bisa dipakai
+/// sistem keyframe tanpa mengubah `AnimatedValue` sama sekali.
+pub trait Interpolate: Copy {
+    fn lerp(a: Self, b: Self, t: f64) -> Self;
+}
+
+impl Interpolate for f64 {
+    fn lerp(a: Self, b: Self, t: f64) -> Self {
+        a + (b - a) * t
+    }
+}
+
+impl Interpolate for f32 {
+    fn lerp(a: Self, b: Self, t: f64) -> Self {
+        a + (b - a) * t as f32
+    }
+}
+
+/// Satu titik keyframe: nilai `value` pada waktu `at`, dengan `easing` yang
+/// menentukan kurva transisi dari keyframe ini menuju keyframe berikutnya.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Keyframe<T> {
+    pub at: TimeUs,
+    pub value: T,
+    pub easing: Easing,
+}
+
+impl<T> Keyframe<T> {
+    pub fn new(at: TimeUs, value: T, easing: Easing) -> Self {
+        Self { at, value, easing }
+    }
+}
+
+/// Kumpulan keyframe yang membentuk animasi untuk satu properti (mis.
+/// opacity sebuah clip, atau multiplier kecepatan playback-nya).
+///
+/// Keyframe selalu disimpan terurut berdasarkan waktu (`at`), dijaga oleh
+/// `add_keyframe`. Sebelum keyframe pertama, nilai konstan = keyframe
+/// pertama; setelah keyframe terakhir, nilai konstan = keyframe terakhir
+/// (tidak ada ekstrapolasi).
+#[derive(Debug, Clone, Default)]
+pub struct AnimatedValue<T> {
+    keyframes: Vec<Keyframe<T>>,
+}
+
+impl<T: Interpolate> AnimatedValue<T> {
+    pub fn new() -> Self {
+        Self { keyframes: Vec::new() }
+    }
+
+    /// Buat `AnimatedValue` dengan nilai konstan tunggal (tanpa animasi).
+    /// Berguna sebagai default untuk clip yang belum di-keyframe sama sekali.
+    pub fn constant(value: T) -> Self {
+        Self {
+            keyframes: vec![Keyframe::new(0, value, Easing::Linear)],
+        }
+    }
+
+    pub fn keyframes(&self) -> &[Keyframe<T>] {
+        &self.keyframes
+    }
+
+    /// Tambahkan keyframe baru, menjaga urutan berdasarkan waktu. Jika
+    /// sudah ada keyframe persis di waktu yang sama, keyframe lama diganti.
+    pub fn add_keyframe(&mut self, keyframe: Keyframe<T>) {
+        match self.keyframes.binary_search_by_key(&keyframe.at, |k| k.at) {
+            Ok(idx) => self.keyframes[idx] = keyframe,
+            Err(idx) => self.keyframes.insert(idx, keyframe),
+        }
+    }
+
+    /// Hitung nilai properti ini pada posisi waktu `t`, hasil interpolasi
+    /// antara dua keyframe terdekat (atau nilai keyframe tunggal/terdekat
+    /// kalau `t` di luar rentang keyframe yang ada).
+    pub fn value_at(&self, t: TimeUs) -> Option<T> {
+        if self.keyframes.is_empty() {
+            return None;
+        }
+        if self.keyframes.len() == 1 {
+            return Some(self.keyframes[0].value);
+        }
+
+        // Sebelum keyframe pertama -> clamp ke nilai keyframe pertama.
+        if t <= self.keyframes[0].at {
+            return Some(self.keyframes[0].value);
+        }
+        // Setelah keyframe terakhir -> clamp ke nilai keyframe terakhir.
+        if t >= self.keyframes[self.keyframes.len() - 1].at {
+            return Some(self.keyframes[self.keyframes.len() - 1].value);
+        }
+
+        // Cari pasangan keyframe (prev, next) yang mengapit t.
+        let next_idx = self.keyframes.partition_point(|k| k.at <= t);
+        let prev = &self.keyframes[next_idx - 1];
+        let next = &self.keyframes[next_idx];
+
+        let span = (next.at - prev.at) as f64;
+        let raw_t = if span > 0.0 { (t - prev.at) as f64 / span } else { 0.0 };
+        let eased_t = prev.easing.apply(raw_t);
+
+        Some(T::lerp(prev.value, next.value, eased_t))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn value_at_returns_none_for_empty_animated_value() {
+        let anim: AnimatedValue<f64> = AnimatedValue::new();
+        assert_eq!(anim.value_at(0), None);
+    }
+
+    #[test]
+    fn constant_returns_same_value_at_any_time() {
+        let anim = AnimatedValue::constant(0.5_f64);
+        assert_eq!(anim.value_at(0), Some(0.5));
+        assert_eq!(anim.value_at(999_999), Some(0.5));
+    }
+
+    #[test]
+    fn value_at_clamps_before_first_and_after_last_keyframe() {
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(1_000, 0.0, Easing::Linear));
+        anim.add_keyframe(Keyframe::new(2_000, 1.0, Easing::Linear));
+
+        assert_eq!(anim.value_at(0), Some(0.0));
+        assert_eq!(anim.value_at(5_000), Some(1.0));
+    }
+
+    #[test]
+    fn value_at_interpolates_linearly_at_midpoint() {
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(0, 0.0, Easing::Linear));
+        anim.add_keyframe(Keyframe::new(1_000, 10.0, Easing::Linear));
+
+        assert_eq!(anim.value_at(500), Some(5.0));
+        assert_eq!(anim.value_at(250), Some(2.5));
+    }
+
+    #[test]
+    fn add_keyframe_keeps_keyframes_sorted_regardless_of_insertion_order() {
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(2_000, 20.0, Easing::Linear));
+        anim.add_keyframe(Keyframe::new(0, 0.0, Easing::Linear));
+        anim.add_keyframe(Keyframe::new(1_000, 10.0, Easing::Linear));
+
+        let times: Vec<_> = anim.keyframes().iter().map(|k| k.at).collect();
+        assert_eq!(times, vec![0, 1_000, 2_000]);
+    }
+
+    #[test]
+    fn add_keyframe_replaces_existing_keyframe_at_same_time() {
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(1_000, 1.0, Easing::Linear));
+        anim.add_keyframe(Keyframe::new(1_000, 99.0, Easing::Linear));
+
+        assert_eq!(anim.keyframes().len(), 1);
+        assert_eq!(anim.value_at(1_000), Some(99.0));
+    }
+
+    #[test]
+    fn ease_in_starts_slow_and_accelerates() {
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(0, 0.0, Easing::EaseIn));
+        anim.add_keyframe(Keyframe::new(1_000, 100.0, Easing::Linear));
+
+        // Pada t=25% waktu, ease-in harus menghasilkan nilai < 25% (lebih lambat
+        // dari linear di awal).
+        let v = anim.value_at(250).unwrap();
+        assert!(v < 25.0, "ease-in seharusnya lebih lambat dari linear di awal, got {v}");
+    }
+
+    #[test]
+    fn ease_out_starts_fast_and_decelerates() {
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(0, 0.0, Easing::EaseOut));
+        anim.add_keyframe(Keyframe::new(1_000, 100.0, Easing::Linear));
+
+        // Pada t=25% waktu, ease-out harus menghasilkan nilai > 25% (lebih cepat
+        // dari linear di awal).
+        let v = anim.value_at(250).unwrap();
+        assert!(v > 25.0, "ease-out seharusnya lebih cepat dari linear di awal, got {v}");
+    }
+
+    #[test]
+    fn linear_easing_matches_plain_lerp_exactly() {
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(0, 0.0, Easing::Linear));
+        anim.add_keyframe(Keyframe::new(1_000, 100.0, Easing::Linear));
+
+        for t in [0, 100, 300, 500, 700, 999, 1_000] {
+            let expected = t as f64 / 10.0;
+            let got = anim.value_at(t).unwrap();
+            assert!((got - expected).abs() < 1e-9, "t={t}: expected {expected}, got {got}");
+        }
+    }
+
+    #[test]
+    fn cubic_bezier_linear_equivalent_matches_plain_linear() {
+        // cubic-bezier(0,0,1,1) secara matematis setara dengan garis lurus.
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(0, 0.0, Easing::CubicBezier(0.0, 0.0, 1.0, 1.0)));
+        anim.add_keyframe(Keyframe::new(1_000, 100.0, Easing::Linear));
+
+        let v = anim.value_at(500).unwrap();
+        assert!((v - 50.0).abs() < 0.5, "expected ~50.0, got {v}");
+    }
+
+    #[test]
+    fn easing_apply_clamps_out_of_range_t() {
+        assert_eq!(Easing::Linear.apply(-0.5), 0.0);
+        assert_eq!(Easing::Linear.apply(1.5), 1.0);
+    }
+
+    #[test]
+    fn single_keyframe_returns_constant_value_everywhere() {
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(1_000, 42.0, Easing::Linear));
+
+        assert_eq!(anim.value_at(0), Some(42.0));
+        assert_eq!(anim.value_at(1_000), Some(42.0));
+        assert_eq!(anim.value_at(999_999), Some(42.0));
+    }
+}

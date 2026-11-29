@@ -17,6 +17,9 @@ Status per 2026-11-28.
 - [x] Compositor dasar (alpha blending antar track, posisi-berbasis-waktu)
 - [x] SourceRegistry — integrasi image/vector ke compositor via source_id, otomatis pilih decoder dari ekstensi file (+ fix bug premultiplied alpha dari resvg)
 - [x] Project save/load ke file JSON (format `.montela`), path source media disimpan relatif terhadap folder project
+- [x] Sistem keyframe generik (`keyframe.rs`): `AnimatedValue<T>` + easing (Linear/EaseIn/EaseOut/EaseInOut/CubicBezier). Fondasi reusable, **belum dipasang** ke Clip/Track/Compositor
+- [ ] Pasang keyframe ke transform clip (opacity, posisi, scale) di compositor
+- [ ] Pasang keyframe ke speed ramping (kecepatan playback video)
 - [ ] Video decoder via FFmpeg (placeholder ada, implementasi nyata masih tertunda — butuh FFmpeg dev libs di environment build, lihat decisions.md)
 - [x] Setup WASM build pipeline — job CI `engine-wasm` menjalankan `cargo build --target wasm32-unknown-unknown` tiap push (tidak bisa divalidasi lokal di sesi dev ini karena network restriction, lihat decisions.md)
 
