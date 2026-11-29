@@ -10,5 +10,15 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 wasm-bindgen = "0.2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+ffmpeg-next = { version = "7", optional = true }
+
+[features]
+# Feature "ffmpeg" membutuhkan FFmpeg dev libraries (libavformat, libavcodec, dst)
+# terinstall di sistem build. Tidak aktif secara default karena:
+# - Tidak bisa dikompilasi ke target WASM (library native, bukan pure Rust)
+# - Butuh dependency sistem yang belum tentu ada di semua environment
+default = []
+ffmpeg = ["dep:ffmpeg-next"]
 
 [dev-dependencies]

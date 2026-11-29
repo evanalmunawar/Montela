@@ -9,12 +9,15 @@ Status per 2026-11-28.
 - [x] Struktur monorepo
 - [x] Skeleton engine Rust (`engine-core`, build ke native + rencana WASM)
 - [x] Skeleton web (React + Vite)
-- [ ] CI dasar (GitHub Actions: build check web & engine)
+- [x] CI dasar (GitHub Actions: build check web & engine)
+- [x] Timeline data model (Project/Track/Clip, unit microseconds, validasi overlap)
+- [x] Modul media: struktur modular + trait `FrameDecoder` abstrak
+- [x] Image decoder (JPEG/PNG/WebP/GIF/BMP, pure Rust, siap WASM)
+- [ ] Video decoder via FFmpeg (placeholder ada, implementasi nyata masih tertunda — butuh FFmpeg dev libs di environment build, lihat decisions.md)
 - [ ] Setup WASM build pipeline (`wasm-pack`)
 
 ## Fase 1 — Web MVP
 
-- [ ] Timeline model dasar di engine (clip, track, durasi)
 - [ ] Render preview sederhana (satu track video)
 - [ ] UI timeline dasar (drag-drop clip)
 - [ ] Export video sederhana (satu format output)

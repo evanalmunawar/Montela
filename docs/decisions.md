@@ -27,3 +27,16 @@ Log keputusan penting dan alasannya, supaya tidak perlu dijelaskan ulang nanti.
 ## 2026-11-28 — Build strategy
 
 - Build mobile & desktop dilakukan via **GitHub Actions**, bukan lokal — keterbatasan resource komputer development
+
+## 2026-11-28 — Modul media: scope & decoder video
+
+- Scope media mencakup **video, foto/gambar, dan vektor** — bukan cuma video (dibutuhkan untuk overlay/watermark/logo saat edit)
+- Struktur modular per jenis media (`media/image.rs`, `media/video.rs`, dst), bukan satu file besar — target maksimal ~2000 baris per file, dipecah ke submodule/folder begitu mendekati batas itu
+- **Image decoder**: pure Rust pakai crate `image` — bisa dikompilasi ke WASM tanpa masalah, format JPEG/PNG/WebP/GIF/BMP sudah matang
+- **Video decoder**: pakai **FFmpeg** (lewat `ffmpeg-next`), bukan dari nol — decode codec video (H.264, H.265/HEVC termasuk dari iPhone, VP9) terlalu kompleks untuk dibangun sendiri dalam waktu wajar
+  - Implementasi FFmpeg ada di belakang Cargo feature flag `ffmpeg` (tidak aktif secara default) karena FFmpeg adalah library native yang **tidak bisa dikompilasi ke WASM**, dan butuh FFmpeg dev libraries terinstall di sistem build (dicoba di environment dev saat ini: binary FFmpeg ada tapi dev libs/header tidak ada, jadi fitur ini belum bisa divalidasi jalan — masih placeholder dengan `TODO` di kode)
+  - Untuk target web nanti, rencana pakai **WebCodecs API** (decoder bawaan browser, lebih ringan, hardware-accelerated) sebagai pilihan utama, dengan FFmpeg.wasm sebagai fallback untuk format yang WebCodecs tidak dukung. Belum diimplementasikan — baru keputusan arah.
+- Semua decoder (FFmpeg, image, nanti WebCodecs) mengimplementasikan trait `FrameDecoder` yang sama, supaya timeline/compositing tidak bergantung ke decoder spesifik
+- **Catatan lisensi** (perlu ditinjau ulang sebelum distribusi skala besar):
+  - FFmpeg: build LGPL aman dipakai gratis asal linking dynamic (bukan static) dan ada disclosure penggunaan; build GPL lebih restriktif
+  - HEVC/H.265: ada patent licensing fee dari MPEG LA/HEVC Advance/Access Advance untuk distribusi komersial dalam skala besar. Untuk app gratis/open-source saat ini dianggap aman, terutama kalau decode HEVC memakai hardware decoder bawaan OS (legal dipakai lewat sistem) daripada software decode sendiri
