@@ -94,9 +94,33 @@ impl FrameDecoder for VectorDecoder {
 
         Ok(Frame {
             dimensions: Dimensions { width, height },
-            rgba: pixmap.take(),
+            rgba: unpremultiply(pixmap.take()),
         })
     }
+}
+
+/// `tiny_skia::Pixmap` (dipakai resvg) menyimpan pixel dalam format
+/// *premultiplied alpha* — nilai RGB sudah dikalikan alpha-nya duluan
+/// (mis. merah solid dengan alpha 50% tersimpan sebagai R=127, bukan R=255).
+///
+/// `Frame` di seluruh engine ini memakai *straight alpha* (RGB independen
+/// dari alpha, sama seperti output decoder `image`), supaya compositor
+/// (lihat `compositor.rs`) bisa memperlakukan semua decoder secara seragam.
+/// Tanpa konversi ini, alpha blending di compositor akan menerapkan alpha
+/// dua kali (sekali dari premultiply resvg, sekali dari blending kita)
+/// dan menghasilkan warna yang terlalu redup.
+fn unpremultiply(mut rgba: Vec<u8>) -> Vec<u8> {
+    for pixel in rgba.chunks_exact_mut(4) {
+        let a = pixel[3];
+        if a == 0 || a == 255 {
+            continue;
+        }
+        let alpha = a as f32 / 255.0;
+        for channel in pixel.iter_mut().take(3) {
+            *channel = (*channel as f32 / alpha).round().min(255.0) as u8;
+        }
+    }
+    rgba
 }
 
 #[cfg(test)]
@@ -156,5 +180,50 @@ mod tests {
         assert_eq!(frame.dimensions, VectorDecoder::DEFAULT_SIZE);
 
         let _ = fs::remove_file(&path);
+    }
+
+    /// Regresi: output `decode_at` harus straight alpha (bukan premultiplied
+    /// seperti format asli `tiny_skia::Pixmap`), supaya alpha blending di
+    /// compositor tidak menerapkan alpha dua kali. Lihat komentar di
+    /// `unpremultiply()` untuk penjelasan lengkap.
+    #[test]
+    fn decode_output_is_straight_alpha_not_premultiplied() {
+        let path = std::env::temp_dir().join("montela_test_vector_straight_alpha.svg");
+        fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#ff0000" fill-opacity="0.5"/></svg>"##,
+        )
+        .unwrap();
+
+        let mut decoder = VectorDecoder::new(&path).with_target_size(Dimensions { width: 4, height: 4 });
+        let frame = decoder.decode_at(0).unwrap();
+
+        // Merah solid dengan alpha ~50%: straight alpha -> R mendekati 255,
+        // bukan ~127 (yang berarti masih premultiplied).
+        let r = frame.rgba[0];
+        let a = frame.rgba[3];
+        assert!(r > 200, "R harus straight alpha (~255), didapat: {r}");
+        assert!((100..160).contains(&a), "alpha harus ~50%, didapat: {a}");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn unpremultiply_converts_known_premultiplied_value() {
+        // Merah dengan alpha 50% dalam format premultiplied: R=127 (bukan 255).
+        let premultiplied = vec![127, 0, 0, 128];
+        let straight = unpremultiply(premultiplied);
+        // Setelah un-premultiply: R harus kembali mendekati 255.
+        assert!(straight[0] > 240, "expected ~255, got {}", straight[0]);
+        assert_eq!(straight[3], 128, "alpha tidak boleh berubah");
+    }
+
+    #[test]
+    fn unpremultiply_leaves_fully_opaque_and_transparent_pixels_unchanged() {
+        let opaque = vec![10, 20, 30, 255];
+        assert_eq!(unpremultiply(opaque.clone()), opaque);
+
+        let transparent = vec![0, 0, 0, 0];
+        assert_eq!(unpremultiply(transparent.clone()), transparent);
     }
 }

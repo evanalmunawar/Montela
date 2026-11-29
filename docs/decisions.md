@@ -2,6 +2,16 @@
 
 Log keputusan penting dan alasannya, supaya tidak perlu dijelaskan ulang nanti.
 
+## 2026-11-29 — SourceRegistry + bug premultiplied alpha dari resvg
+
+- **`SourceRegistry`** (`media/registry.rs`) jadi implementasi `SourceResolver` yang dipakai sehari-hari: mendaftarkan `source_id` → path file, lalu otomatis memilih decoder (image/vector) berdasarkan ekstensi file, dengan lazy-init + cache per source
+- **Bug ditemukan lewat test integrasi end-to-end** (bukan unit test ber-mock): saat overlay SVG semi-transparan di-blend di atas background foto, warnanya terlalu redup dari yang seharusnya
+  - Penyebab: `tiny_skia::Pixmap` (dipakai resvg) menyimpan pixel dalam format **premultiplied alpha** (RGB sudah dikali alpha), sementara `compositor.rs` mengasumsikan semua `Frame.rgba` dalam format **straight alpha** (sama seperti output crate `image`)
+  - Tanpa konversi, alpha diterapkan dua kali (sekali oleh resvg, sekali oleh compositor) → warna jadi terlalu gelap/transparan
+  - **Fix**: tambah fungsi `unpremultiply()` di `media/vector.rs`, dipanggil sebelum `Frame` dikembalikan dari `VectorDecoder::decode_at`
+  - **Pelajaran**: `Frame.rgba` di seluruh engine ini adalah kontrak implisit "straight alpha" — kalau nanti nambah decoder baru yang sumbernya punya representasi alpha berbeda (premultiplied, dll), wajib dikonversi ke straight alpha dulu sebelum dikembalikan sebagai `Frame`
+  - Ini juga alasan kenapa test end-to-end dengan data asli (bukan cuma mock) penting — bug ini nggak akan ketahuan dari unit test yang pakai `SolidColorDecoder` buatan sendiri karena itu nggak lewat resvg sama sekali
+
 ## 2026-11-29 — WASM build divalidasi di CI, bukan lokal
 
 - Environment dev yang dipakai untuk coding (sesi ini) tidak bisa menginstall target `wasm32-unknown-unknown` secara lokal — `rustup target add` butuh akses ke `static.rust-lang.org` yang diblokir oleh network policy environment ini

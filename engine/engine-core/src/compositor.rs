@@ -283,4 +283,55 @@ mod tests {
             other => panic!("expected SourceNotResolved error, got {other:?}"),
         }
     }
+
+    /// Test integrasi end-to-end: timeline + SourceRegistry + file media asli
+    /// (PNG & SVG di disk) + compositor, semuanya jalan bersama tanpa mock.
+    /// Ini yang membuktikan "vector/image overlay integration" beneran bekerja,
+    /// bukan cuma lewat decoder palsu seperti test-test di atas.
+    #[test]
+    fn render_at_composites_real_image_and_svg_overlay_end_to_end() {
+        use crate::media::SourceRegistry;
+        use std::fs;
+
+        let png_path = std::env::temp_dir().join("montela_test_e2e_photo.png");
+        let svg_path = std::env::temp_dir().join("montela_test_e2e_watermark.svg");
+
+        // Background: foto solid hijau.
+        let img = ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([0, 255, 0, 255]));
+        img.save(&png_path).unwrap();
+
+        // Overlay: watermark SVG merah setengah transparan (mensimulasikan logo).
+        fs::write(
+            &svg_path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#ff0000" fill-opacity="0.5"/></svg>"##,
+        )
+        .unwrap();
+
+        let mut registry = SourceRegistry::new(size());
+        registry.register("photo", &png_path);
+        registry.register("watermark", &svg_path);
+
+        let mut project = Project::new("E2E");
+
+        let mut bottom = Track::new("t1", TrackKind::Video, "Background");
+        bottom.add_clip(Clip::new("c1", "photo", 0, 1_000).unwrap()).unwrap();
+        project.add_track(bottom);
+
+        let mut top = Track::new("t2", TrackKind::Video, "Watermark");
+        top.add_clip(Clip::new("c2", "watermark", 0, 1_000).unwrap()).unwrap();
+        project.add_track(top);
+
+        let compositor = Compositor::new(size());
+        let frame = compositor.render_at(&project, 500, &mut registry).unwrap();
+
+        // Latar hijau solid di-blend dengan watermark merah 50% opacity:
+        // hasil harus campuran hijau+merah, bukan hijau murni atau merah murni.
+        let r = frame.rgba[0];
+        let g = frame.rgba[1];
+        assert!(r > 100, "watermark merah seharusnya terlihat, red channel: {r}");
+        assert!(g > 100, "background hijau seharusnya masih terlihat, green channel: {g}");
+
+        let _ = fs::remove_file(&png_path);
+        let _ = fs::remove_file(&svg_path);
+    }
 }

@@ -6,6 +6,8 @@
 //! - `image` — decode foto/gambar (JPEG, PNG, WebP, dst)
 //! - `vector` — rasterisasi grafik vektor (SVG) via resvg
 //! - `video` — decode video (MP4/MOV/MKV, H.264/H.265/VP9) via FFmpeg
+//! - `registry` — `SourceRegistry`, menghubungkan `source_id` di timeline ke
+//!   decoder konkret yang tepat (otomatis dipilih dari ekstensi file)
 //!
 //! Semua decoder mengimplementasikan trait `FrameDecoder` (lihat `source.rs`)
 //! supaya compositing/timeline tidak perlu tahu detail decoder yang dipakai.
@@ -13,8 +15,10 @@
 //! untuk desktop, kemungkinan WebCodecs API untuk web nantinya.
 
 pub mod image;
+pub mod registry;
 pub mod source;
 pub mod vector;
 pub mod video;
 
+pub use registry::SourceRegistry;
 pub use source::{Dimensions, FrameDecoder, MediaError, MediaKind, MediaMetadata};

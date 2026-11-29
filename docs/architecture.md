@@ -41,7 +41,10 @@ montela/
   - `image.rs` — JPEG/PNG/WebP/GIF/BMP (pure Rust)
   - `vector.rs` — SVG, rasterisasi ke ukuran target (pure Rust)
   - `video.rs` — MP4/MOV/MKV via FFmpeg (native only, di belakang feature flag)
+  - `registry.rs` — `SourceRegistry`, implementasi `SourceResolver` yang memetakan `source_id` ke file di disk dan otomatis memilih decoder yang tepat dari ekstensinya
 - `compositor.rs` — menggabungkan frame dari beberapa track pada satu posisi waktu jadi satu output frame (alpha blending, track atas menumpuk track bawah). Tidak terikat ke jenis decoder tertentu — pencarian decoder per source diserahkan ke pemanggil lewat trait `SourceResolver`.
+
+**Kontrak format piksel**: semua `Frame.rgba` di seluruh engine memakai *straight alpha* (RGB tidak dikalikan alpha), bukan premultiplied. Decoder yang sumbernya memakai representasi lain (seperti `tiny_skia`/resvg yang premultiplied) wajib dikonversi sebelum dikembalikan sebagai `Frame` — lihat `docs/decisions.md` untuk kasus nyata yang pernah ditemukan.
 
 Pola yang dipakai konsisten: setiap "kemampuan" (decode, composite) didefinisikan sebagai trait, supaya lapisan di atasnya (timeline, UI, render pipeline) tidak bergantung pada implementasi konkret. Ini juga yang memudahkan penggantian decoder video native (FFmpeg) dengan WebCodecs di web nanti tanpa mengubah compositor atau timeline.
 
