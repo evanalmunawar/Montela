@@ -20,7 +20,7 @@ Status per 2026-11-28.
 - [x] Sistem keyframe generik (`keyframe.rs`): `AnimatedValue<T>` + easing (Linear/EaseIn/EaseOut/EaseInOut/CubicBezier). Fondasi reusable
 - [x] Pasang keyframe ke transform clip (opacity, posisi x/y, scale) — `Transform` di `timeline.rs`, diterapkan di `compositor.rs` saat render. Dievaluasi di waktu relatif clip (ikut saat clip digeser). Backward compatible dengan file project lama (`#[serde(default)]`)
 - [x] Pasang keyframe ke speed ramping (kecepatan playback video) — field `speed: AnimatedValue<f64>` di `Clip`, posisi source media dihitung lewat integrasi kurva speed (`AnimatedValue::integrate` + `Clip::source_position_at`), diterapkan di `compositor.rs`. Backward compatible dengan file project lama (`#[serde(default)]`)
-- [ ] Video decoder via FFmpeg (placeholder ada, implementasi nyata masih tertunda — butuh FFmpeg dev libs di environment build, lihat decisions.md)
+- [x] Video decoder via FFmpeg — implementasi nyata (`metadata()` + `decode_at()` dengan seek+decode+scale ke RGBA8) pakai `ffmpeg-next`, di balik feature flag `ffmpeg`. Terhubung ke `SourceRegistry` (otomatis dipilih untuk `.mp4`/`.mov`/`.mkv`). Divalidasi dengan video test nyata (generate via binary ffmpeg), termasuk test end-to-end video+watermark SVG lewat compositor. CI punya job terpisah (`engine-ffmpeg`) yang install dev libs & jalankan test+clippy feature ini
 - [x] Setup WASM build pipeline — job CI `engine-wasm` menjalankan `cargo build --target wasm32-unknown-unknown` tiap push (tidak bisa divalidasi lokal di sesi dev ini karena network restriction, lihat decisions.md)
 
 ## Fase 1 — Web MVP

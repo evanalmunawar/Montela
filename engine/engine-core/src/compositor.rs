@@ -464,6 +464,64 @@ mod tests {
         let _ = fs::remove_file(&svg_path);
     }
 
+    /// Test integrasi end-to-end khusus video: timeline + SourceRegistry +
+    /// file .mp4 asli (di-generate pakai binary ffmpeg) + compositor,
+    /// dengan watermark SVG di track atas — membuktikan decoder FFmpeg
+    /// nyata benar-benar terhubung lewat SourceRegistry ke compositor,
+    /// bukan cuma lulus test terisolasi di `media/video.rs`.
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn render_at_composites_real_video_and_svg_overlay_end_to_end() {
+        use crate::media::SourceRegistry;
+        use std::fs;
+        use std::process::Command;
+
+        let mp4_path = std::env::temp_dir().join("montela_test_e2e_video.mp4");
+        let svg_path = std::env::temp_dir().join("montela_test_e2e_video_watermark.svg");
+
+        // Pakai "lime" (#00FF00, hijau murni), BUKAN "green" (#008000,
+        // setengah terang) — nama warna CSS/FFmpeg "green" gelap, yang akan
+        // membuat ekspektasi hasil blend di bawah jadi salah hitung.
+        let status = Command::new("ffmpeg")
+            .args(["-y", "-f", "lavfi", "-i", "color=c=lime:s=4x4:d=1:r=5", "-pix_fmt", "yuv420p", "-c:v", "libx264", mp4_path.to_str().unwrap()])
+            .output()
+            .expect("binary ffmpeg harus ada di sistem untuk test ini");
+        assert!(status.status.success());
+
+        fs::write(
+            &svg_path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#ff0000" fill-opacity="0.5"/></svg>"##,
+        )
+        .unwrap();
+
+        let mut registry = SourceRegistry::new(size());
+        registry.register("video", &mp4_path);
+        registry.register("watermark", &svg_path);
+
+        let mut project = Project::new("E2E Video");
+
+        let mut bottom = Track::new("t1", TrackKind::Video, "Background Video");
+        bottom.add_clip(Clip::new("c1", "video", 0, 1_000).unwrap()).unwrap();
+        project.add_track(bottom);
+
+        let mut top = Track::new("t2", TrackKind::Video, "Watermark");
+        top.add_clip(Clip::new("c2", "watermark", 0, 1_000).unwrap()).unwrap();
+        project.add_track(top);
+
+        let compositor = Compositor::new(size());
+        let frame = compositor.render_at(&project, 500, &mut registry).unwrap();
+
+        // Background video hijau (sedikit noise dari encoding YUV420) di-blend
+        // dengan watermark merah 50% opacity: hasil harus campuran keduanya.
+        let r = frame.rgba[0];
+        let g = frame.rgba[1];
+        assert!(r > 80, "watermark merah seharusnya terlihat, red channel: {r}");
+        assert!(g > 80, "background video hijau seharusnya masih terlihat, green channel: {g}");
+
+        let _ = fs::remove_file(&mp4_path);
+        let _ = fs::remove_file(&svg_path);
+    }
+
     #[test]
     fn render_at_applies_opacity_keyframe() {
         let mut project = Project::new("Test");

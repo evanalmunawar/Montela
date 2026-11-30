@@ -17,13 +17,22 @@ use super::source::{Dimensions, FrameDecoder};
 use super::vector::VectorDecoder;
 use crate::compositor::SourceResolver;
 
+#[cfg(feature = "ffmpeg")]
+use super::video::FfmpegVideoDecoder;
+
 /// Jenis file yang dikenali lewat ekstensinya, untuk menentukan decoder mana
-/// yang dipakai. Video belum ditangani di sini karena decoder-nya (FFmpeg)
-/// masih placeholder — lihat `media/video.rs`.
+/// yang dipakai.
+///
+/// `Video` hanya bisa di-resolve jadi decoder nyata saat feature `ffmpeg`
+/// aktif (native/desktop/testing) — lihat `media/video.rs`. Tanpa feature
+/// itu (mis. target WASM web), file video dikenali tapi `resolve()`
+/// mengembalikan `None`, karena decoder penggantinya untuk web (WebCodecs,
+/// rencana) belum ada — lihat `docs/architecture.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileKind {
     Image,
     Vector,
+    Video,
     Unsupported,
 }
 
@@ -35,6 +44,7 @@ fn classify_extension(path: &Path) -> FileKind {
     match ext.to_ascii_lowercase().as_str() {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => FileKind::Image,
         "svg" => FileKind::Vector,
+        "mp4" | "mov" | "mkv" => FileKind::Video,
         _ => FileKind::Unsupported,
     }
 }
@@ -43,6 +53,8 @@ fn classify_extension(path: &Path) -> FileKind {
 enum ResolvedDecoder {
     Image(ImageDecoder),
     Vector(VectorDecoder),
+    #[cfg(feature = "ffmpeg")]
+    Video(FfmpegVideoDecoder),
 }
 
 impl ResolvedDecoder {
@@ -50,6 +62,8 @@ impl ResolvedDecoder {
         match self {
             ResolvedDecoder::Image(d) => d,
             ResolvedDecoder::Vector(d) => d,
+            #[cfg(feature = "ffmpeg")]
+            ResolvedDecoder::Video(d) => d,
         }
     }
 }
@@ -95,6 +109,10 @@ impl SourceResolver for SourceRegistry {
                 FileKind::Vector => {
                     ResolvedDecoder::Vector(VectorDecoder::new(path).with_target_size(self.vector_target_size))
                 }
+                #[cfg(feature = "ffmpeg")]
+                FileKind::Video => ResolvedDecoder::Video(FfmpegVideoDecoder::new(path)),
+                #[cfg(not(feature = "ffmpeg"))]
+                FileKind::Video => return None,
                 FileKind::Unsupported => return None,
             };
             self.decoders.insert(source_id.to_string(), decoder);
@@ -191,5 +209,43 @@ mod tests {
         assert!(!registry.contains("s1"));
         registry.register("s1", "/some/path.png");
         assert!(registry.contains("s1"));
+    }
+
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn resolve_picks_video_decoder_for_mp4_when_ffmpeg_enabled() {
+        use std::process::Command;
+
+        let path = std::env::temp_dir().join("montela_test_registry_video.mp4");
+        let status = Command::new("ffmpeg")
+            .args(["-y", "-f", "lavfi", "-i", "color=c=green:s=8x8:d=1:r=5", "-pix_fmt", "yuv420p", "-c:v", "libx264", path.to_str().unwrap()])
+            .output()
+            .expect("binary ffmpeg harus ada di sistem untuk test ini");
+        assert!(status.status.success());
+
+        let mut registry = SourceRegistry::new(target_size());
+        registry.register("s1", &path);
+
+        let decoder = registry.resolve("s1").expect("mp4 harus di-resolve jadi video decoder saat feature ffmpeg aktif");
+        let frame = decoder.decode_at(0).unwrap();
+        assert_eq!(frame.dimensions, Dimensions { width: 8, height: 8 });
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[cfg(not(feature = "ffmpeg"))]
+    #[test]
+    fn resolve_returns_none_for_video_extension_without_ffmpeg_feature() {
+        // Tanpa feature ffmpeg (mis. target WASM web), file video dikenali
+        // ekstensinya tapi belum ada decoder pengganti (WebCodecs, rencana),
+        // jadi resolve harus None, bukan panic atau decoder yang salah.
+        let path = std::env::temp_dir().join("montela_test_registry_video_no_ffmpeg.mp4");
+        fs::write(&path, b"fake mp4 content, isinya tidak penting untuk test ini").unwrap();
+
+        let mut registry = SourceRegistry::new(target_size());
+        registry.register("s1", &path);
+        assert!(registry.resolve("s1").is_none());
+
+        let _ = fs::remove_file(&path);
     }
 }

@@ -22,6 +22,26 @@ jobs:
       - run: cargo build --verbose
       - run: cargo test --verbose
 
+  engine-ffmpeg:
+    name: Build & test engine (feature ffmpeg)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: Install FFmpeg dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev libavdevice-dev clang ffmpeg
+      - run: cargo build --verbose --features ffmpeg
+      - run: cargo test --verbose --features ffmpeg
+      - run: cargo clippy --all-targets --features ffmpeg -- -D warnings
+
   engine-wasm:
     name: Build engine to WASM
     runs-on: ubuntu-latest
