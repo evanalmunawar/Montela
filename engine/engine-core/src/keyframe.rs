@@ -196,6 +196,49 @@ impl<T: Interpolate> AnimatedValue<T> {
     }
 }
 
+impl AnimatedValue<f64> {
+    /// Jumlah langkah numerical integration per microsecond rentang waktu.
+    /// Dipilih cukup halus untuk kurva easing yang umum tanpa membebani CPU
+    /// secara berarti (lihat `integrate` untuk kenapa integrasi dibutuhkan).
+    const INTEGRATION_STEPS: u32 = 64;
+
+    /// Integrasikan kurva ini dari waktu `from` ke `to`, menghasilkan luas
+    /// area di bawah kurva (dengan metode Riemann sum/trapesium sederhana).
+    ///
+    /// Ini dipakai khusus untuk **speed ramping**: `speed` adalah sebuah
+    /// *rate* (multiplier kecepatan terhadap waktu), bukan posisi absolut.
+    /// Untuk tahu seberapa jauh posisi di source media sudah berjalan pada
+    /// waktu timeline `to`, kita butuh integral dari speed terhadap waktu —
+    /// bukan sekadar `value_at(to)` seperti pada opacity/posisi/scale, yang
+    /// semuanya posisi absolut dan tidak butuh integrasi.
+    ///
+    /// Memakai integrasi numerik (bukan closed-form) karena kurva easing
+    /// (termasuk `CubicBezier` custom) tidak selalu punya antiturunan yang
+    /// sederhana untuk dihitung analitik.
+    pub fn integrate(&self, from: TimeUs, to: TimeUs) -> f64 {
+        if to <= from {
+            return 0.0;
+        }
+
+        let span = (to - from) as f64;
+        let steps = Self::INTEGRATION_STEPS.max(1);
+        let step_size = span / steps as f64;
+
+        // Aturan trapesium: rata-rata nilai di awal & akhir tiap langkah,
+        // dikali lebar langkah.
+        let mut total = 0.0;
+        let mut prev_value = self.value_at(from).unwrap_or(1.0);
+        for i in 1..=steps {
+            let t = from + ((span * i as f64 / steps as f64).round() as TimeUs);
+            let current_value = self.value_at(t).unwrap_or(1.0);
+            total += (prev_value + current_value) / 2.0 * step_size;
+            prev_value = current_value;
+        }
+
+        total
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +359,55 @@ mod tests {
         assert_eq!(anim.value_at(0), Some(42.0));
         assert_eq!(anim.value_at(1_000), Some(42.0));
         assert_eq!(anim.value_at(999_999), Some(42.0));
+    }
+
+    #[test]
+    fn integrate_constant_speed_1x_equals_elapsed_time() {
+        // Speed konstan 1.0x: posisi source media harus maju persis sama
+        // dengan waktu timeline yang berlalu (playback normal).
+        let anim = AnimatedValue::constant(1.0);
+        let result = anim.integrate(0, 1_000);
+        assert!((result - 1_000.0).abs() < 0.5, "expected ~1000.0, got {result}");
+    }
+
+    #[test]
+    fn integrate_constant_speed_2x_doubles_elapsed_time() {
+        // Speed konstan 2.0x selama 1000us timeline: source media harus
+        // maju 2000us (dua kali lebih cepat dari playback normal).
+        let anim = AnimatedValue::constant(2.0);
+        let result = anim.integrate(0, 1_000);
+        assert!((result - 2_000.0).abs() < 1.0, "expected ~2000.0, got {result}");
+    }
+
+    #[test]
+    fn integrate_constant_speed_half_halves_elapsed_time() {
+        // Speed 0.5x (slow motion): source media hanya maju setengah dari
+        // waktu timeline yang berlalu.
+        let anim = AnimatedValue::constant(0.5);
+        let result = anim.integrate(0, 1_000);
+        assert!((result - 500.0).abs() < 0.5, "expected ~500.0, got {result}");
+    }
+
+    #[test]
+    fn integrate_returns_zero_for_empty_or_backwards_range() {
+        let anim = AnimatedValue::constant(1.0);
+        assert_eq!(anim.integrate(1_000, 1_000), 0.0);
+        assert_eq!(anim.integrate(1_000, 500), 0.0, "range mundur harus menghasilkan 0, bukan negatif");
+    }
+
+    #[test]
+    fn integrate_ramped_speed_is_between_min_and_max_speed_bounds() {
+        // Speed naik linear dari 1.0x ke 3.0x selama 1000us: total jarak
+        // source media yang dilalui harus lebih dari 1.0*1000 (batas bawah
+        // kalau speed konstan di nilai minimum) dan kurang dari 3.0*1000
+        // (batas atas kalau speed konstan di nilai maksimum).
+        let mut anim: AnimatedValue<f64> = AnimatedValue::new();
+        anim.add_keyframe(Keyframe::new(0, 1.0, Easing::Linear));
+        anim.add_keyframe(Keyframe::new(1_000, 3.0, Easing::Linear));
+
+        let result = anim.integrate(0, 1_000);
+        assert!(result > 1_000.0 && result < 3_000.0, "expected between 1000 and 3000, got {result}");
+        // Untuk speed linear 1x->3x, rata-ratanya 2x, jadi hasil harus ~2000.
+        assert!((result - 2_000.0).abs() < 20.0, "expected ~2000.0 untuk ramp linear, got {result}");
     }
 }

@@ -19,7 +19,7 @@ Status per 2026-11-28.
 - [x] Project save/load ke file JSON (format `.montela`), path source media disimpan relatif terhadap folder project
 - [x] Sistem keyframe generik (`keyframe.rs`): `AnimatedValue<T>` + easing (Linear/EaseIn/EaseOut/EaseInOut/CubicBezier). Fondasi reusable
 - [x] Pasang keyframe ke transform clip (opacity, posisi x/y, scale) — `Transform` di `timeline.rs`, diterapkan di `compositor.rs` saat render. Dievaluasi di waktu relatif clip (ikut saat clip digeser). Backward compatible dengan file project lama (`#[serde(default)]`)
-- [ ] Pasang keyframe ke speed ramping (kecepatan playback video)
+- [x] Pasang keyframe ke speed ramping (kecepatan playback video) — field `speed: AnimatedValue<f64>` di `Clip`, posisi source media dihitung lewat integrasi kurva speed (`AnimatedValue::integrate` + `Clip::source_position_at`), diterapkan di `compositor.rs`. Backward compatible dengan file project lama (`#[serde(default)]`)
 - [ ] Video decoder via FFmpeg (placeholder ada, implementasi nyata masih tertunda — butuh FFmpeg dev libs di environment build, lihat decisions.md)
 - [x] Setup WASM build pipeline — job CI `engine-wasm` menjalankan `cargo build --target wasm32-unknown-unknown` tiap push (tidak bisa divalidasi lokal di sesi dev ini karena network restriction, lihat decisions.md)
 

@@ -68,9 +68,12 @@ impl Compositor {
                     source_id: clip.source_id.clone(),
                 })?;
 
-            // Posisi dalam source media = posisi di timeline dikurangi start_at
-            // clip, ditambah titik trim in dari source aslinya.
-            let source_position = (position - clip.start_at) + clip.source_in;
+            // Posisi di source media: memperhitungkan titik trim (source_in)
+            // DAN speed ramping lewat integrasi kurva speed (lihat
+            // Clip::source_position_at di timeline.rs). Tanpa speed ramping
+            // (speed konstan 1.0x), ini setara dengan kalkulasi linear biasa
+            // (posisi timeline - start_at + source_in).
+            let source_position = clip.source_position_at(position);
             let frame = decoder
                 .decode_at(source_position)
                 .map_err(CompositeError::Decode)?;
@@ -262,6 +265,44 @@ mod tests {
     }
 
     impl SourceResolver for TestResolver {
+        fn resolve(&mut self, source_id: &str) -> Option<&mut dyn FrameDecoder> {
+            self.decoders
+                .get_mut(source_id)
+                .map(|d| d as &mut dyn FrameDecoder)
+        }
+    }
+
+    /// Decoder palsu khusus untuk test speed ramping: mencatat setiap
+    /// `position` (TimeUs) yang diminta lewat `decode_at`, supaya test bisa
+    /// memverifikasi compositor benar-benar meminta posisi source media yang
+    /// sudah dipercepat/diperlambat (bukan posisi timeline mentah).
+    struct RecordingDecoder {
+        size: Dimensions,
+        requested_positions: std::cell::RefCell<Vec<TimeUs>>,
+    }
+
+    impl FrameDecoder for RecordingDecoder {
+        fn metadata(&self) -> Result<MediaMetadata, MediaError> {
+            Ok(MediaMetadata {
+                kind: MediaKind::Image,
+                dimensions: self.size,
+                duration: None,
+                frame_rate: None,
+            })
+        }
+
+        fn decode_at(&mut self, position: TimeUs) -> Result<Frame, MediaError> {
+            self.requested_positions.borrow_mut().push(position);
+            let pixel_count = self.size.width as usize * self.size.height as usize;
+            Ok(Frame { dimensions: self.size, rgba: [255, 0, 0, 255].repeat(pixel_count) })
+        }
+    }
+
+    struct RecordingResolver {
+        decoders: HashMap<String, RecordingDecoder>,
+    }
+
+    impl SourceResolver for RecordingResolver {
         fn resolve(&mut self, source_id: &str) -> Option<&mut dyn FrameDecoder> {
             self.decoders
                 .get_mut(source_id)
@@ -520,5 +561,57 @@ mod tests {
 
         let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
         assert_eq!(&frame.rgba[0..4], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn render_at_uses_integrated_speed_curve_for_source_position() {
+        // Clip dengan speed konstan 2x: pada waktu timeline 300 (relatif
+        // terhadap start_at clip), posisi di source media seharusnya 600
+        // (2x lebih cepat), bukan 300 seperti kalkulasi linear biasa.
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "vid", 0, 1_000).unwrap();
+        clip.speed = crate::keyframe::AnimatedValue::constant(2.0);
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(size());
+        let mut resolver = RecordingResolver {
+            decoders: HashMap::from([(
+                "vid".to_string(),
+                RecordingDecoder { size: size(), requested_positions: std::cell::RefCell::new(Vec::new()) },
+            )]),
+        };
+
+        compositor.render_at(&project, 300, &mut resolver).unwrap();
+
+        let requested = resolver.decoders["vid"].requested_positions.borrow();
+        assert_eq!(requested.as_slice(), &[600]);
+    }
+
+    #[test]
+    fn render_at_without_speed_ramping_behaves_like_before() {
+        // Regresi: clip tanpa speed eksplisit (default 1.0x dari Clip::new)
+        // harus menghasilkan posisi source yang sama persis dengan kalkulasi
+        // linear lama (posisi timeline - start_at + source_in), supaya clip
+        // yang belum pernah di-keyframe speed-nya tidak berubah perilaku.
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "vid", 100, 1_000).unwrap()).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(size());
+        let mut resolver = RecordingResolver {
+            decoders: HashMap::from([(
+                "vid".to_string(),
+                RecordingDecoder { size: size(), requested_positions: std::cell::RefCell::new(Vec::new()) },
+            )]),
+        };
+
+        compositor.render_at(&project, 400, &mut resolver).unwrap();
+
+        // posisi timeline 400 - start_at 100 + source_in 0 = 300
+        let requested = resolver.decoders["vid"].requested_positions.borrow();
+        assert_eq!(requested.as_slice(), &[300]);
     }
 }

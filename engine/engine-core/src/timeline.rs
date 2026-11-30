@@ -100,6 +100,28 @@ pub struct Clip {
     /// diisi `Transform::default()` (= identity) alih-alih gagal deserialize.
     #[serde(default)]
     pub transform: Transform,
+    /// Kurva kecepatan playback (speed ramping): multiplier terhadap
+    /// kecepatan normal — 1.0 = normal, 2.0 = dua kali lebih cepat,
+    /// 0.5 = setengah kecepatan (slow motion), dst.
+    ///
+    /// Berbeda dari `transform` (yang nilainya dipakai langsung sebagai
+    /// posisi/opacity/scale pada satu waktu), `speed` adalah *rate* yang
+    /// harus **diintegrasikan** dari awal clip untuk tahu seberapa jauh
+    /// posisi di source media sudah berjalan — lihat
+    /// `AnimatedValue::integrate` di `keyframe.rs` dan pemakaiannya di
+    /// `compositor.rs`.
+    ///
+    /// `#[serde(default)]` dengan alasan sama seperti `transform`: file
+    /// project lama tanpa field ini akan terisi `AnimatedValue::constant(1.0)`.
+    #[serde(default = "default_speed")]
+    pub speed: AnimatedValue<f64>,
+}
+
+/// Nilai default untuk field `speed`: kecepatan normal (1.0x) konstan.
+/// Dipakai baik sebagai default saat membuat `Clip` baru maupun sebagai
+/// fallback `#[serde(default = ...)]` saat deserialize file project lama.
+fn default_speed() -> AnimatedValue<f64> {
+    AnimatedValue::constant(1.0)
 }
 
 impl Clip {
@@ -114,6 +136,7 @@ impl Clip {
             duration,
             source_in: 0,
             transform: Transform::identity(),
+            speed: default_speed(),
         })
     }
 
@@ -122,6 +145,18 @@ impl Clip {
     /// clip ini mulai (di-clamp, tidak negatif).
     pub fn relative_time(&self, absolute_time: TimeUs) -> TimeUs {
         (absolute_time - self.start_at).max(0)
+    }
+
+    /// Posisi di source media pada waktu timeline absolut `absolute_time`,
+    /// dengan memperhitungkan `source_in` (titik trim) dan `speed` (speed
+    /// ramping). Mengintegrasikan kurva speed dari awal clip (waktu
+    /// relatif 0) sampai `relative_time(absolute_time)`, supaya percepatan/
+    /// perlambatan yang terjadi SEBELUM waktu ini ikut terhitung, bukan
+    /// cuma mengalikan speed sesaat dengan waktu yang berlalu.
+    pub fn source_position_at(&self, absolute_time: TimeUs) -> TimeUs {
+        let relative = self.relative_time(absolute_time);
+        let elapsed_in_source = self.speed.integrate(0, relative);
+        self.source_in + elapsed_in_source.round() as TimeUs
     }
 
     /// Posisi akhir clip ini di timeline (eksklusif).

@@ -291,6 +291,10 @@ mod tests {
         // Transform yang hilang dari JSON harus terisi default (identity),
         // bukan menyebabkan error atau nilai yang tidak terduga.
         assert_eq!(clip.transform, crate::timeline::Transform::identity());
+        // Field `speed` juga belum ada di format lama ini (ditambahkan
+        // belakangan setelah `transform`) — harus terisi default 1.0x
+        // konstan, bukan menyebabkan error deserialize.
+        assert_eq!(clip.speed.value_at(0), Some(1.0));
 
         let _ = fs::remove_dir_all(&dir);
     }
