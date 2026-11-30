@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <!-- Varian monochrome/outline untuk dark background: putih solid, tanpa gradient -->
+  <g transform="translate(120 120) rotate(-12) translate(-78 -56)">
+    <rect x="0" y="0" width="156" height="112" rx="18" fill="none" stroke="#ffffff" stroke-width="6" stroke-opacity="0.55"/>
+  </g>
+
+  <g transform="translate(120 120) rotate(12) translate(-78 -56)">
+    <rect x="0" y="0" width="156" height="112" rx="18" fill="none" stroke="#ffffff" stroke-width="6"/>
+    <path d="M 62 36 L 62 76 L 98 56 Z" fill="#ffffff"/>
+    <circle cx="140" cy="20" r="5" fill="#ffffff"/>
+    <circle cx="140" cy="56" r="5" fill="#ffffff"/>
+    <circle cx="140" cy="92" r="5" fill="#ffffff"/>
+  </g>
+</svg>

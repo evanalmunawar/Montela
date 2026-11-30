@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <defs>
+    <linearGradient id="clipGradientBack" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#0E7490"/>
+    </linearGradient>
+    <linearGradient id="clipGradientFront" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Frame belakang: miring ke kiri, warna teal -->
+  <g transform="translate(120 120) rotate(-12) translate(-78 -56)">
+    <rect x="0" y="0" width="156" height="112" rx="18" fill="url(#clipGradientBack)"/>
+    <!-- lubang perforasi film di sisi kiri frame, ciri khas "clip" -->
+    <circle cx="16" cy="20" r="5" fill="#ffffff" fill-opacity="0.55"/>
+    <circle cx="16" cy="56" r="5" fill="#ffffff" fill-opacity="0.55"/>
+    <circle cx="16" cy="92" r="5" fill="#ffffff" fill-opacity="0.55"/>
+  </g>
+
+  <!-- Frame depan: miring ke kanan, warna ungu, menumpuk di atas -->
+  <g transform="translate(120 120) rotate(12) translate(-78 -56)">
+    <rect x="0" y="0" width="156" height="112" rx="18" fill="url(#clipGradientFront)"/>
+    <!-- segitiga play, menandakan ini editor video -->
+    <path d="M 62 36 L 62 76 L 98 56 Z" fill="#ffffff" fill-opacity="0.92"/>
+    <circle cx="140" cy="20" r="5" fill="#ffffff" fill-opacity="0.55"/>
+    <circle cx="140" cy="56" r="5" fill="#ffffff" fill-opacity="0.55"/>
+    <circle cx="140" cy="92" r="5" fill="#ffffff" fill-opacity="0.55"/>
+  </g>
+</svg>
