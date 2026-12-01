@@ -38,6 +38,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev libavdevice-dev clang ffmpeg
+      - name: Workaround avfft.h multiarch include path (ffmpeg-sys-next)
+        # ffmpeg-sys-next's build.rs mencari header lewat include path dari
+        # pkg-config, dan fallback ke /usr/include/<header> kalau tidak
+        # ketemu. Di Ubuntu, header libavcodec sebenarnya ada di path
+        # multiarch /usr/include/<triplet>/libavcodec/, bukan langsung di
+        # /usr/include/libavcodec/. Kalau include path dari pkg-config di
+        # runner tidak mencakup folder multiarch itu, bindgen gagal cari
+        # avfft.h. Symlink ini membuatnya selalu bisa ditemukan di kedua
+        # lokasi tanpa menyalin file.
+        run: |
+          sudo mkdir -p /usr/include/libavcodec
+          sudo ln -sf /usr/include/*/libavcodec/avfft.h /usr/include/libavcodec/avfft.h
       - run: cargo build --verbose --features ffmpeg
       - run: cargo test --verbose --features ffmpeg
       - run: cargo clippy --all-targets --features ffmpeg -- -D warnings
