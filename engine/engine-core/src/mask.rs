@@ -59,6 +59,25 @@ pub enum MaskShape {
     /// jadi desainer bisa pakai shape apapun yang bisa digambar di SVG
     /// (termasuk gradient untuk feather manual).
     Vector { source_id: String },
+    /// Track/alpha matte: memakai clip lain (`source_id`, di-resolve lewat
+    /// `SourceResolver` yang sama) sebagai sumber mask, dievaluasi pada
+    /// waktu yang sama (`relative_time`) dengan clip yang di-mask — mirip
+    /// "track matte" di After Effects/Premiere. `mode` menentukan bagaimana
+    /// frame sumber dikonversi jadi alpha: lewat alpha channel-nya sendiri
+    /// (`Alpha`) atau lewat luminance RGB-nya (`Luma`, untuk source yang
+    /// opaque penuh tapi polanya ada di kecerahan, mis. video hitam-putih).
+    Track { source_id: String, mode: TrackMaskMode },
+}
+
+/// Mode konversi frame sumber track mask jadi alpha mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrackMaskMode {
+    /// Pakai alpha channel frame sumber apa adanya.
+    Alpha,
+    /// Pakai luminance (ITU-R BT.601: 0.299R + 0.587G + 0.114B) frame sumber
+    /// sebagai alpha — berguna untuk source RGB opaque (video/gambar) yang
+    /// ingin dipakai sebagai mask berdasarkan terang-gelapnya.
+    Luma,
 }
 
 /// Mask yang menempel ke sebuah clip: bentuknya (`shape`), apakah areanya
@@ -87,6 +106,10 @@ impl Mask {
 
     pub fn vector(source_id: impl Into<String>) -> Self {
         Self { shape: MaskShape::Vector { source_id: source_id.into() }, invert: false, feather_px: 0.0 }
+    }
+
+    pub fn track(source_id: impl Into<String>, mode: TrackMaskMode) -> Self {
+        Self { shape: MaskShape::Track { source_id: source_id.into(), mode }, invert: false, feather_px: 0.0 }
     }
 
     pub fn inverted(mut self) -> Self {
@@ -217,17 +240,46 @@ fn distance_to_alpha(dist: f64, feather_px: f64) -> u8 {
     (t * 255.0).round() as u8
 }
 
+/// Resize sebuah buffer RGBA ke `target` lewat nearest-neighbor — dipakai
+/// saat frame sumber track mask berbeda dimensi dari frame yang di-mask.
+/// Nearest-neighbor dipilih (bukan bilinear) karena kesederhanaannya cukup
+/// untuk mask (yang nilainya akan di-feather terpisah jika perlu), dan
+/// menghindari duplikasi logic dengan `scale_frame` milik compositor yang
+/// bekerja dengan factor, bukan target dimensi eksplisit.
+fn resize_rgba_nearest(frame: &Frame, target: Dimensions) -> Frame {
+    if frame.dimensions == target {
+        return Frame { dimensions: frame.dimensions, rgba: frame.rgba.clone() };
+    }
+
+    let mut rgba = vec![0u8; target.width as usize * target.height as usize * 4];
+    for y in 0..target.height {
+        let src_y = (y as u64 * frame.dimensions.height as u64 / target.height.max(1) as u64)
+            .min(frame.dimensions.height.saturating_sub(1) as u64) as u32;
+        for x in 0..target.width {
+            let src_x = (x as u64 * frame.dimensions.width as u64 / target.width.max(1) as u64)
+                .min(frame.dimensions.width.saturating_sub(1) as u64) as u32;
+            let src_idx = (src_y as usize * frame.dimensions.width as usize + src_x as usize) * 4;
+            let dst_idx = (y as usize * target.width as usize + x as usize) * 4;
+            rgba[dst_idx..dst_idx + 4].copy_from_slice(&frame.rgba[src_idx..src_idx + 4]);
+        }
+    }
+
+    Frame { dimensions: target, rgba }
+}
+
 /// Evaluasi sebuah `Mask` jadi `AlphaMask` pada `relative_time`, untuk
-/// output berukuran `output_size`. `resolve_vector_alpha` dipanggil hanya
-/// untuk `MaskShape::Vector` — closure supaya modul ini tidak perlu
-/// bergantung langsung pada `SourceResolver`/`FrameDecoder` dari compositor
-/// (dependency diserahkan ke pemanggil, pola yang sama seperti trait
-/// `SourceResolver` di `compositor.rs`).
+/// output berukuran `output_size`. `resolve_source_frame` dipanggil untuk
+/// `MaskShape::Vector` (dengan waktu 0, karena SVG statis tidak bergantung
+/// waktu) maupun `MaskShape::Track` (dengan `relative_time`, supaya frame
+/// clip mask yang diambil sinkron dengan posisi clip yang di-mask) — closure
+/// supaya modul ini tidak perlu bergantung langsung pada
+/// `SourceResolver`/`FrameDecoder` dari compositor (dependency diserahkan ke
+/// pemanggil, pola yang sama seperti trait `SourceResolver` di `compositor.rs`).
 pub fn evaluate_mask(
     mask: &Mask,
     output_size: Dimensions,
     relative_time: TimeUs,
-    resolve_vector_frame: impl FnOnce(&str) -> Option<Frame>,
+    mut resolve_source_frame: impl FnMut(&str, TimeUs) -> Option<Frame>,
 ) -> AlphaMask {
     let mut values = match &mask.shape {
         MaskShape::Rect { geometry, corner_radius } => {
@@ -243,11 +295,31 @@ pub fn evaluate_mask(
             // sebagai mask — mendukung shape custom apapun yang bisa
             // digambar di SVG, termasuk gradient buatan tangan sebagai
             // feather manual, tanpa logic tambahan di sini.
-            match resolve_vector_frame(source_id) {
+            match resolve_source_frame(source_id, 0) {
                 Some(frame) if frame.dimensions == output_size => {
                     frame.rgba.chunks_exact(4).map(|p| p[3]).collect()
                 }
                 _ => vec![0u8; output_size.width as usize * output_size.height as usize],
+            }
+        }
+        MaskShape::Track { source_id, mode } => {
+            match resolve_source_frame(source_id, relative_time) {
+                Some(frame) => {
+                    let frame = resize_rgba_nearest(&frame, output_size);
+                    match mode {
+                        TrackMaskMode::Alpha => frame.rgba.chunks_exact(4).map(|p| p[3]).collect(),
+                        TrackMaskMode::Luma => frame
+                            .rgba
+                            .chunks_exact(4)
+                            .map(|p| {
+                                // ITU-R BT.601 luma, nilai pecahan dibulatkan.
+                                let luma = 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
+                                luma.round().clamp(0.0, 255.0) as u8
+                            })
+                            .collect(),
+                    }
+                }
+                None => vec![0u8; output_size.width as usize * output_size.height as usize],
             }
         }
     };
@@ -289,7 +361,7 @@ mod tests {
     #[test]
     fn rect_mask_hides_pixels_outside_geometry() {
         let mask = Mask::rect(ShapeGeometry::new(2.0, 2.0, 4.0, 4.0));
-        let alpha = evaluate_mask(&mask, size(), 0, |_| None);
+        let alpha = evaluate_mask(&mask, size(), 0, |_, _| None);
 
         // Pixel di tengah area rect (mis. x=3,y=3) harus tampil (alpha tinggi).
         assert_eq!(alpha.values[3 * 10 + 3], 255);
@@ -300,7 +372,7 @@ mod tests {
     #[test]
     fn ellipse_mask_hides_corners_of_its_bounding_box() {
         let mask = Mask::ellipse(ShapeGeometry::new(0.0, 0.0, 10.0, 10.0));
-        let alpha = evaluate_mask(&mask, size(), 0, |_| None);
+        let alpha = evaluate_mask(&mask, size(), 0, |_, _| None);
 
         // Pusat elips (5,5) harus tampil penuh.
         assert_eq!(alpha.values[5 * 10 + 5], 255);
@@ -311,7 +383,7 @@ mod tests {
     #[test]
     fn invert_flips_visible_and_hidden_areas() {
         let mask = Mask::rect(ShapeGeometry::new(2.0, 2.0, 4.0, 4.0)).inverted();
-        let alpha = evaluate_mask(&mask, size(), 0, |_| None);
+        let alpha = evaluate_mask(&mask, size(), 0, |_, _| None);
 
         // Dengan invert, pixel di DALAM rect jadi tersembunyi...
         assert_eq!(alpha.values[3 * 10 + 3], 0);
@@ -324,8 +396,8 @@ mod tests {
         let sharp = Mask::rect(ShapeGeometry::new(2.0, 2.0, 4.0, 4.0));
         let feathered = sharp.clone().with_feather(4.0);
 
-        let sharp_alpha = evaluate_mask(&sharp, size(), 0, |_| None);
-        let feathered_alpha = evaluate_mask(&feathered, size(), 0, |_| None);
+        let sharp_alpha = evaluate_mask(&sharp, size(), 0, |_, _| None);
+        let feathered_alpha = evaluate_mask(&feathered, size(), 0, |_, _| None);
 
         // Di tepi (mis. x=6,y=3, tepat di batas kanan rect x=2..6), versi
         // tajam akan langsung 0 atau 255, sedangkan versi feather harus ada
@@ -349,7 +421,7 @@ mod tests {
         }
         let fake_frame = Frame { dimensions: size(), rgba };
 
-        let alpha = evaluate_mask(&mask, size(), 0, |source_id| {
+        let alpha = evaluate_mask(&mask, size(), 0, |source_id, _time| {
             assert_eq!(source_id, "my-svg-mask");
             Some(fake_frame.clone())
         });
@@ -361,7 +433,76 @@ mod tests {
     #[test]
     fn vector_mask_falls_back_to_fully_hidden_when_unresolved() {
         let mask = Mask::vector("missing");
-        let alpha = evaluate_mask(&mask, size(), 0, |_| None);
+        let alpha = evaluate_mask(&mask, size(), 0, |_, _| None);
+        assert!(alpha.values.iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn track_mask_alpha_mode_uses_source_frame_alpha_channel() {
+        let mask = Mask::track("matte-clip", TrackMaskMode::Alpha);
+        let mut rgba = vec![0u8; size().width as usize * size().height as usize * 4];
+        for y in 0..10usize {
+            for x in 0..10usize {
+                let idx = (y * 10 + x) * 4;
+                rgba[idx + 3] = if x < 5 { 200 } else { 10 };
+            }
+        }
+        let source_frame = Frame { dimensions: size(), rgba };
+
+        let alpha = evaluate_mask(&mask, size(), 123, |source_id, time| {
+            assert_eq!(source_id, "matte-clip");
+            // Harus dipanggil dengan relative_time yang sama dipakai
+            // evaluate_mask, supaya frame clip mask sinkron dengan clip
+            // yang di-mask (bukan selalu waktu 0 seperti Vector).
+            assert_eq!(time, 123);
+            Some(source_frame.clone())
+        });
+
+        assert_eq!(alpha.values[5 * 10 + 2], 200);
+        assert_eq!(alpha.values[5 * 10 + 7], 10);
+    }
+
+    #[test]
+    fn track_mask_luma_mode_converts_brightness_to_alpha() {
+        let mask = Mask::track("matte-clip", TrackMaskMode::Luma);
+        let mut rgba = vec![255u8; size().width as usize * size().height as usize * 4];
+        // Pixel di (2,5): hitam penuh (luma 0). Pixel di (7,5): putih penuh (luma 255).
+        let black_idx = (5 * 10 + 2) * 4;
+        rgba[black_idx] = 0;
+        rgba[black_idx + 1] = 0;
+        rgba[black_idx + 2] = 0;
+        let source_frame = Frame { dimensions: size(), rgba };
+
+        let alpha = evaluate_mask(&mask, size(), 0, |_, _| Some(source_frame.clone()));
+
+        assert_eq!(alpha.values[5 * 10 + 2], 0, "pixel hitam harus jadi alpha 0");
+        assert_eq!(alpha.values[5 * 10 + 7], 255, "pixel putih harus jadi alpha 255");
+    }
+
+    #[test]
+    fn track_mask_resizes_source_frame_to_match_output_size() {
+        // Source frame 2x2 (lebih kecil dari output 10x10): harus di-resize
+        // dulu, bukan error atau diam-diam diabaikan.
+        let small = Frame {
+            dimensions: Dimensions { width: 2, height: 2 },
+            rgba: vec![
+                255, 0, 0, 255, // (0,0) merah
+                0, 255, 0, 255, // (1,0) hijau
+                0, 0, 255, 255, // (0,1) biru
+                255, 255, 0, 255, // (1,1) kuning
+            ],
+        };
+        let mask = Mask::track("small-matte", TrackMaskMode::Alpha);
+        let alpha = evaluate_mask(&mask, size(), 0, |_, _| Some(small.clone()));
+
+        // Semua pixel alpha source = 255, jadi hasil resize juga harus semua 255.
+        assert!(alpha.values.iter().all(|&v| v == 255));
+    }
+
+    #[test]
+    fn track_mask_falls_back_to_fully_hidden_when_unresolved() {
+        let mask = Mask::track("missing", TrackMaskMode::Alpha);
+        let alpha = evaluate_mask(&mask, size(), 0, |_, _| None);
         assert!(alpha.values.iter().all(|&v| v == 0));
     }
 

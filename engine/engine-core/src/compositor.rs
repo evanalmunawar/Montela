@@ -133,15 +133,23 @@ fn resolve_transform(transform: &Transform, relative_time: TimeUs) -> ResolvedTr
 /// `SourceResolver` yang sama dipakai untuk source_id clip utama — berarti
 /// mask vector harus didaftarkan sebagai source biasa (mis. lewat
 /// `SourceRegistry::register`) seperti source media lainnya.
+///
+/// Untuk `MaskShape::Track`, decoder clip mask di-`decode_at` langsung pakai
+/// `relative_time` clip yang DI-MASK (bukan `source_position_at` milik clip
+/// mask itu sendiri) — artinya versi saat ini belum memperhitungkan
+/// `source_in`/`speed` milik clip yang dipakai sebagai mask. Cukup untuk
+/// kasus umum (clip mask dimulai dari awal source-nya, tanpa speed ramping
+/// sendiri); dukungan penuh (clip mask py `Clip` asli dengan source_in/speed
+/// sendiri) adalah peningkatan lanjutan jika dibutuhkan.
 fn apply_clip_mask(
     frame: &Frame,
     mask: &Mask,
     relative_time: TimeUs,
     resolver: &mut dyn SourceResolver,
 ) -> Result<Frame, CompositeError> {
-    let alpha = evaluate_mask(mask, frame.dimensions, relative_time, |source_id| {
+    let alpha = evaluate_mask(mask, frame.dimensions, relative_time, |source_id, time| {
         let decoder = resolver.resolve(source_id)?;
-        decoder.decode_at(0).ok()
+        decoder.decode_at(time).ok()
     });
     Ok(apply_mask(frame, &alpha))
 }
@@ -584,6 +592,56 @@ mod tests {
 
         let _ = fs::remove_file(&mask_svg_path);
         let _ = fs::remove_file(&png_path);
+    }
+
+    /// Test integrasi end-to-end track mask: satu clip (PNG solid) jadi
+    /// mask untuk clip lain (PNG solid juga) lewat SourceRegistry nyata,
+    /// mode Alpha — membuktikan clip biasa bisa dipakai sebagai matte tanpa
+    /// perlakuan khusus apapun selain didaftarkan sebagai source biasa.
+    #[test]
+    fn render_at_applies_track_mask_alpha_mode_from_real_clip() {
+        use crate::mask::{Mask, TrackMaskMode};
+        use crate::media::SourceRegistry;
+        use std::fs;
+
+        let clip_png_path = std::env::temp_dir().join("montela_test_track_mask_clip.png");
+        let matte_png_path = std::env::temp_dir().join("montela_test_track_mask_matte.png");
+
+        // Clip utama: solid merah opaque.
+        let clip_img = ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([255, 0, 0, 255]));
+        clip_img.save(&clip_png_path).unwrap();
+
+        // Matte: separuh kiri alpha penuh, separuh kanan alpha 0.
+        let mut matte_buf = ::image::RgbaImage::new(4, 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                let alpha = if x < 2 { 255 } else { 0 };
+                matte_buf.put_pixel(x, y, ::image::Rgba([255, 255, 255, alpha]));
+            }
+        }
+        matte_buf.save(&matte_png_path).unwrap();
+
+        let mut registry = SourceRegistry::new(size());
+        registry.register("clip-source", &clip_png_path);
+        registry.register("matte-source", &matte_png_path);
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "clip-source", 0, 1_000).unwrap();
+        clip.mask = Some(Mask::track("matte-source", TrackMaskMode::Alpha));
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(size());
+        let frame = compositor.render_at(&project, 0, &mut registry).unwrap();
+
+        // Baris 0, kolom 0 (area matte opaque) harus menampilkan clip merah;
+        // baris 0, kolom 3 (area matte transparan) harus tersembunyi.
+        assert_eq!(frame.rgba[3], 255, "area matte opaque harus menampilkan clip");
+        assert_eq!(frame.rgba[3 * 4 + 3], 0, "area matte transparan harus menyembunyikan clip");
+
+        let _ = fs::remove_file(&clip_png_path);
+        let _ = fs::remove_file(&matte_png_path);
     }
 
     /// Test integrasi end-to-end khusus video: timeline + SourceRegistry +
