@@ -39,6 +39,21 @@ pub enum TimelineError {
     TrackNotFound(Id),
     /// Clip dengan ID tersebut tidak ditemukan di track.
     ClipNotFound(Id),
+    /// Grup dengan ID tersebut tidak ditemukan (tidak ada clip manapun yang
+    /// punya `group_id` tersebut) di project.
+    GroupNotFound(Id),
+    /// Minimal 2 clip referensi diperlukan untuk membentuk grup baru (grup
+    /// berisi 1 clip tidak ada gunanya, dan 0 clip bukan grup).
+    GroupNeedsAtLeastTwoClips,
+    /// Memindahkan sebuah grup akan menyebabkan salah satu anggotanya
+    /// bertumpuk dengan clip lain di track yang sama (bukan sesama anggota
+    /// grup) — seluruh pergerakan grup dibatalkan (atomic), bukan sebagian
+    /// clip pindah dan sebagian tidak.
+    GroupMoveWouldOverlap { clip_id: Id },
+    /// `group_id` yang diberikan ke `group_clips` sudah dipakai grup lain
+    /// yang masih ada di project. Panggil `ungroup` dulu kalau memang mau
+    /// membentuk ulang grup dengan id yang sama.
+    GroupIdAlreadyExists(Id),
 }
 
 /// Transform visual sebuah clip: opacity, posisi, dan scale, masing-masing
@@ -123,6 +138,18 @@ pub struct Clip {
     /// yang belum punya field ini.
     #[serde(default)]
     pub mask: Option<Mask>,
+    /// ID grup yang menaungi clip ini, jika ada. Clip dengan `group_id` yang
+    /// SAMA dianggap satu grup — bisa lintas track (mis. grup video+audio
+    /// sinkron) — dan dipindah/ditransform bersama lewat `Project::move_group`.
+    /// Grouping murni konsep timeline/UI (bukan hal yang mempengaruhi
+    /// rendering compositor), jadi disimpan di sini, bukan di `mask.rs`
+    /// atau `compositor.rs`.
+    ///
+    /// `None` berarti clip tidak tergabung grup apapun — default untuk clip
+    /// baru maupun file project lama (`#[serde(default)]`) yang belum punya
+    /// field ini.
+    #[serde(default)]
+    pub group_id: Option<Id>,
 }
 
 /// Nilai default untuk field `speed`: kecepatan normal (1.0x) konstan.
@@ -146,6 +173,7 @@ impl Clip {
             transform: Transform::identity(),
             speed: default_speed(),
             mask: None,
+            group_id: None,
         })
     }
 
@@ -287,6 +315,188 @@ impl Project {
             .max()
             .unwrap_or(0)
     }
+
+    /// Gabungkan clip-clip yang direferensikan lewat `(track_id, clip_id)`
+    /// jadi satu grup ber-`group_id`, supaya nanti bisa dipindah bersama
+    /// lewat `move_group`. Grup BOLEH lintas track (mis. menggabungkan clip
+    /// video dengan clip audio yang harus tetap sinkron).
+    ///
+    /// `group_id` diberikan oleh pemanggil (bukan di-generate di sini) —
+    /// konsisten dengan pola ID di seluruh engine ini, di mana semua ID
+    /// (`Clip::new`, `Track::new`, dst) juga diberikan oleh pemanggil,
+    /// bukan auto-generate, supaya UI/pemanggil yang mengendalikan skema
+    /// ID-nya sendiri.
+    ///
+    /// Gagal (tanpa mengubah apapun) jika: kurang dari 2 referensi clip
+    /// diberikan, ada referensi yang tidak ditemukan, atau `group_id` sudah
+    /// dipakai grup lain yang ada (untuk mencegah tertukar/gabung tanpa
+    /// sengaja — panggil `ungroup` dulu kalau memang mau membentuk ulang).
+    pub fn group_clips(&mut self, group_id: impl Into<Id>, refs: &[(Id, Id)]) -> Result<(), TimelineError> {
+        if refs.len() < 2 {
+            return Err(TimelineError::GroupNeedsAtLeastTwoClips);
+        }
+        let group_id = group_id.into();
+
+        if self
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips())
+            .any(|c| c.group_id.as_ref() == Some(&group_id))
+        {
+            return Err(TimelineError::GroupIdAlreadyExists(group_id));
+        }
+
+        // Validasi semua referensi ada SEBELUM mengubah apapun, supaya
+        // operasi ini atomic (semua clip ter-group, atau tidak ada yang
+        // berubah sama sekali).
+        for (track_id, clip_id) in refs {
+            let track = self.track_mut(track_id)?;
+            if !track.clips.iter().any(|c| &c.id == clip_id) {
+                return Err(TimelineError::ClipNotFound(clip_id.clone()));
+            }
+        }
+
+        for (track_id, clip_id) in refs {
+            let track = self.track_mut(track_id)?;
+            if let Some(clip) = track.clips.iter_mut().find(|c| &c.id == clip_id) {
+                clip.group_id = Some(group_id.clone());
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Lepaskan semua clip anggota `group_id` dari grup tersebut (set
+    /// `group_id`-nya jadi `None`), di track manapun mereka berada.
+    pub fn ungroup(&mut self, group_id: &str) -> Result<(), TimelineError> {
+        let mut found = false;
+        for track in &mut self.tracks {
+            for clip in &mut track.clips {
+                if clip.group_id.as_deref() == Some(group_id) {
+                    clip.group_id = None;
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            return Err(TimelineError::GroupNotFound(group_id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Daftar `(track_id, clip_id)` semua anggota grup `group_id`, di track
+    /// manapun mereka berada. Berguna buat UI yang ingin menyorot/memilih
+    /// seluruh anggota grup saat salah satu clip-nya diklik.
+    pub fn group_members(&self, group_id: &str) -> Vec<(Id, Id)> {
+        self.tracks
+            .iter()
+            .flat_map(|t| {
+                t.clips
+                    .iter()
+                    .filter(move |c| c.group_id.as_deref() == Some(group_id))
+                    .map(move |c| (t.id.clone(), c.id.clone()))
+            })
+            .collect()
+    }
+
+    /// Geser seluruh anggota grup `group_id` sebesar `delta` microseconds
+    /// (boleh negatif, untuk geser ke kiri). Operasi ini ATOMIC: divalidasi
+    /// dulu bahwa SEMUA anggota grup bisa pindah tanpa bertumpuk dengan clip
+    /// LAIN (di luar grup) di track yang sama — kalau ada satu saja yang
+    /// akan overlap, seluruh operasi dibatalkan dan tidak ada clip yang
+    /// berubah posisi sama sekali.
+    ///
+    /// Pergerakan dalam grup sendiri (antar sesama anggota) tidak dicek
+    /// overlap-nya di sini karena validasi dilakukan dengan cara
+    /// "keluarkan dulu semua anggota grup dari track-nya masing-masing,
+    /// cek posisi baru terhadap SISA clip (non-anggota), baru masukkan
+    /// lagi" — jadi anggota grup tidak akan saling memblokir satu sama
+    /// lain meskipun geraknya membuat mereka tetap bertampalan satu sama
+    /// lain (yang memang wajar untuk clip video+audio yang sengaja dibuat
+    /// bertumpukan waktu di track berbeda).
+    pub fn move_group(&mut self, group_id: &str, delta: TimeUs) -> Result<(), TimelineError> {
+        let members = self.group_members(group_id);
+        if members.is_empty() {
+            return Err(TimelineError::GroupNotFound(group_id.to_string()));
+        }
+
+        // Validasi dulu: delta tidak boleh membuat posisi manapun jadi
+        // negatif. Dicek sebelum mengeluarkan clip apapun dari track-nya,
+        // supaya kalau gagal, tidak ada state yang perlu di-restore sama
+        // sekali (operasi belum menyentuh apapun).
+        for (track_id, clip_id) in &members {
+            let track = self.track_mut(track_id)?;
+            let clip = track
+                .clips
+                .iter()
+                .find(|c| &c.id == clip_id)
+                .ok_or_else(|| TimelineError::ClipNotFound(clip_id.clone()))?;
+            if clip.start_at + delta < 0 {
+                return Err(TimelineError::InvalidDuration);
+            }
+        }
+
+        // Fase 1: keluarkan SEMUA anggota grup dari track-nya masing-masing,
+        // simpan clip ASLI (start_at belum diubah) berpasangan dengan
+        // track_id-nya. Dengan semua anggota keluar, Fase 2 bisa memvalidasi
+        // overlap posisi baru murni terhadap clip NON-anggota saja — anggota
+        // grup tidak akan saling memblokir satu sama lain, yang memang wajar
+        // untuk clip video+audio yang sengaja tetap bertumpukan di track
+        // berbeda.
+        let mut original: Vec<(Id, Clip)> = Vec::with_capacity(members.len());
+        for (track_id, clip_id) in &members {
+            let track = self.track_mut(track_id)?;
+            let idx = track
+                .clips
+                .iter()
+                .position(|c| &c.id == clip_id)
+                .expect("sudah divalidasi ada di langkah sebelumnya");
+            let clip = track.clips.remove(idx);
+            original.push((track_id.clone(), clip));
+        }
+
+        // Fase 2: coba masukkan lagi semua clip dengan start_at + delta.
+        // Kalau SATU SAJA gagal (overlap dengan clip non-anggota), batalkan
+        // total — masukkan ulang SEMUA anggota (termasuk yang belum sempat
+        // dicoba) dengan posisi ASLI-nya, baik yang sudah berhasil masuk
+        // dengan posisi baru maupun yang belum.
+        let mut inserted_with_new_position: Vec<Id> = Vec::with_capacity(original.len());
+        for (i, (track_id, original_clip)) in original.iter().enumerate() {
+            let mut moved_clip = original_clip.clone();
+            moved_clip.start_at += delta;
+
+            let insert_result = self.track_mut(track_id).and_then(|t| t.add_clip(moved_clip));
+
+            if let Err(_overlap_err) = insert_result {
+                let failing_clip_id = original_clip.id.clone();
+
+                // Batalkan clip yang SUDAH berhasil masuk dengan posisi baru
+                // (0..i): keluarkan lagi, lalu masukkan ulang dengan posisi asli.
+                for id in &inserted_with_new_position {
+                    if let Some((tid, orig)) = original.iter().find(|(_, c)| &c.id == id) {
+                        if let Ok(t) = self.track_mut(tid) {
+                            let _ = t.remove_clip(id);
+                            let _ = t.add_clip(orig.clone());
+                        }
+                    }
+                }
+                // Clip yang BELUM sempat dicoba sama sekali (i..) tidak
+                // pernah dikeluarkan ulang-masuk di loop ini, tapi SUDAH
+                // dikeluarkan di Fase 1 — masukkan kembali dengan posisi asli.
+                for (tid, orig) in original.iter().skip(i) {
+                    if let Ok(t) = self.track_mut(tid) {
+                        let _ = t.add_clip(orig.clone());
+                    }
+                }
+
+                return Err(TimelineError::GroupMoveWouldOverlap { clip_id: failing_clip_id });
+            }
+
+            inserted_with_new_position.push(original_clip.id.clone());
+        }
+
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -359,5 +569,192 @@ mod tests {
             project.track_mut("nonexistent"),
             Err(TimelineError::TrackNotFound("nonexistent".to_string()))
         );
+    }
+
+    // --- Grouping ---
+
+    fn project_with_two_tracks_two_clips_each() -> Project {
+        let mut project = Project::new("Test");
+
+        let mut video = Track::new("video", TrackKind::Video, "Video");
+        video.add_clip(Clip::new("v1", "src", 0, 1_000).unwrap()).unwrap();
+        video.add_clip(Clip::new("v2", "src", 5_000, 1_000).unwrap()).unwrap();
+        project.add_track(video);
+
+        let mut audio = Track::new("audio", TrackKind::Audio, "Audio");
+        audio.add_clip(Clip::new("a1", "src", 0, 1_000).unwrap()).unwrap();
+        audio.add_clip(Clip::new("a2", "src", 5_000, 1_000).unwrap()).unwrap();
+        project.add_track(audio);
+
+        project
+    }
+
+    #[test]
+    fn group_clips_sets_same_group_id_across_tracks() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        project
+            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .unwrap();
+
+        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
+        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
+        assert_eq!(v1.group_id.as_deref(), Some("g1"));
+        assert_eq!(a1.group_id.as_deref(), Some("g1"));
+
+        // Clip yang tidak direferensikan tidak ikut ter-group.
+        let v2 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v2").unwrap();
+        assert_eq!(v2.group_id, None);
+    }
+
+    #[test]
+    fn group_clips_fails_with_fewer_than_two_refs() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        let result = project.group_clips("g1", &[("video".to_string(), "v1".to_string())]);
+        assert_eq!(result, Err(TimelineError::GroupNeedsAtLeastTwoClips));
+    }
+
+    #[test]
+    fn group_clips_fails_and_changes_nothing_if_one_ref_missing() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        let result = project.group_clips(
+            "g1",
+            &[("video".to_string(), "v1".to_string()), ("video".to_string(), "does-not-exist".to_string())],
+        );
+        assert!(result.is_err());
+
+        // Atomic: v1 TIDAK boleh ter-group walau referensi pertamanya valid,
+        // karena referensi kedua gagal.
+        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
+        assert_eq!(v1.group_id, None);
+    }
+
+    #[test]
+    fn group_clips_fails_if_group_id_already_used() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        project
+            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .unwrap();
+
+        let result = project.group_clips("g1", &[("video".to_string(), "v2".to_string()), ("audio".to_string(), "a2".to_string())]);
+        assert_eq!(result, Err(TimelineError::GroupIdAlreadyExists("g1".to_string())));
+    }
+
+    #[test]
+    fn ungroup_clears_group_id_from_all_members() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        project
+            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .unwrap();
+
+        project.ungroup("g1").unwrap();
+
+        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
+        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
+        assert_eq!(v1.group_id, None);
+        assert_eq!(a1.group_id, None);
+    }
+
+    #[test]
+    fn ungroup_fails_for_nonexistent_group() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        assert_eq!(project.ungroup("does-not-exist"), Err(TimelineError::GroupNotFound("does-not-exist".to_string())));
+    }
+
+    #[test]
+    fn group_members_lists_all_clips_across_tracks() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        project
+            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .unwrap();
+
+        let mut members = project.group_members("g1");
+        members.sort();
+        assert_eq!(members, vec![("audio".to_string(), "a1".to_string()), ("video".to_string(), "v1".to_string())]);
+    }
+
+    #[test]
+    fn move_group_shifts_all_members_by_delta_across_tracks() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        project
+            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .unwrap();
+
+        project.move_group("g1", 2_000).unwrap();
+
+        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
+        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
+        assert_eq!(v1.start_at, 2_000);
+        assert_eq!(a1.start_at, 2_000);
+        // group_id tetap melekat setelah dipindah.
+        assert_eq!(v1.group_id.as_deref(), Some("g1"));
+    }
+
+    #[test]
+    fn move_group_rejects_negative_resulting_position_and_changes_nothing() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        project
+            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .unwrap();
+
+        let result = project.move_group("g1", -5_000); // v1/a1 start_at=0, delta=-5000 -> negatif
+        assert_eq!(result, Err(TimelineError::InvalidDuration));
+
+        // Tidak ada yang berubah sama sekali.
+        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
+        assert_eq!(v1.start_at, 0);
+    }
+
+    #[test]
+    fn move_group_is_atomic_when_one_member_would_overlap_non_member_clip() {
+        // v1 (start=0) dan a1 (start=0) digrup. Geser +5000 akan membuat
+        // v1 baru (start=5000) bertumpuk dengan v2 (start=5000, non-anggota)
+        // di track video — HARUS gagal dan TIDAK ada satupun clip berubah,
+        // termasuk a1 yang sendirinya tidak akan overlap di track audio.
+        let mut project = project_with_two_tracks_two_clips_each();
+        project
+            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .unwrap();
+
+        let result = project.move_group("g1", 5_000);
+        assert!(matches!(result, Err(TimelineError::GroupMoveWouldOverlap { .. })));
+
+        // Atomic: baik v1 MAUPUN a1 harus tetap di posisi semula (0), bukan
+        // hanya v1 yang gagal sementara a1 sudah terlanjur pindah.
+        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
+        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
+        assert_eq!(v1.start_at, 0, "v1 harus tetap di posisi semula setelah move_group dibatalkan");
+        assert_eq!(a1.start_at, 0, "a1 (anggota grup lain yg sempat berhasil pindah) harus di-restore juga");
+
+        // Clip non-anggota (v2) juga tidak boleh berubah.
+        let v2 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v2").unwrap();
+        assert_eq!(v2.start_at, 5_000);
+    }
+
+    #[test]
+    fn move_group_allows_members_to_remain_overlapping_each_other_across_tracks() {
+        // Anggota grup yang sengaja bertampalan waktu di track BERBEDA
+        // (video+audio sinkron) tidak boleh saling memblokir satu sama lain
+        // saat dipindah bersama.
+        let mut project = project_with_two_tracks_two_clips_each();
+        project
+            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .unwrap();
+
+        // v1 dan a1 sama-sama start_at=0..1000 (sudah bertampalan secara
+        // waktu, tapi beda track) — geser +1000 (masih di bawah v2/a2 yg di
+        // 5000) harus berhasil tanpa masalah.
+        let result = project.move_group("g1", 1_000);
+        assert!(result.is_ok());
+
+        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
+        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
+        assert_eq!(v1.start_at, 1_000);
+        assert_eq!(a1.start_at, 1_000);
+    }
+
+    #[test]
+    fn move_group_fails_for_nonexistent_group() {
+        let mut project = project_with_two_tracks_two_clips_each();
+        assert_eq!(project.move_group("does-not-exist", 1_000), Err(TimelineError::GroupNotFound("does-not-exist".to_string())));
     }
 }

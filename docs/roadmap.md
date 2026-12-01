@@ -24,7 +24,7 @@ Status per 2026-11-28.
 - [x] Setup WASM build pipeline — job CI `engine-wasm` menjalankan `cargo build --target wasm32-unknown-unknown` tiap push (tidak bisa divalidasi lokal di sesi dev ini karena network restriction, lihat decisions.md)
 - [x] Shape masking (`mask.rs`) — rect/ellipse (dengan feather & invert) dan custom vector path (SVG) sebagai mask alpha untuk clip. Field `mask: Option<Mask>` di `Clip`, dievaluasi & diterapkan di `compositor.rs` sebelum scale. Backward compatible dengan file project lama (`#[serde(default)]`)
 - [x] Track/alpha mask dari clip lain (`MaskShape::Track`) — mode Alpha (alpha channel clip sumber) atau Luma (luminance BT.601), dengan resize otomatis kalau dimensi beda. Didaftarkan sebagai source biasa lewat `SourceRegistry`, sama seperti mask vector
-- [ ] Group/ungroup clip (grouping beberapa clip supaya bisa ditransform bersama di timeline)
+- [x] Group/ungroup clip — field `group_id` di `Clip` + API `Project::group_clips/ungroup/group_members/move_group`, lintas track (video+audio sinkron), `move_group` atomic (divalidasi dulu semua anggota, dibatalkan total kalau ada yang akan overlap dengan clip non-anggota)
 
 ## Fase 1 — Web MVP
 

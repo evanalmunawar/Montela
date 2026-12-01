@@ -299,6 +299,11 @@ mod tests {
         // format lama ini — harus terisi default None (clip tampil penuh
         // tanpa masking), bukan menyebabkan error deserialize.
         assert_eq!(clip.mask, None);
+        // Field `group_id` (ditambahkan paling belakangan dari semuanya)
+        // juga belum ada di format lama ini — harus terisi default None
+        // (clip tidak tergabung grup apapun), bukan menyebabkan error
+        // deserialize.
+        assert_eq!(clip.group_id, None);
 
         let _ = fs::remove_dir_all(&dir);
     }
