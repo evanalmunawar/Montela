@@ -198,7 +198,7 @@ fn scale_frame(frame: &Frame, factor: f64) -> Frame {
 /// Kalikan channel alpha tiap pixel dengan `opacity` (0.0..=1.0).
 fn multiply_opacity(mut frame: Frame, opacity: f64) -> Frame {
     let opacity = opacity.clamp(0.0, 1.0);
-    for pixel in frame.rgba.chunks_exact_mut(4) {
+    for pixel in frame.rgba.as_chunks_mut::<4>().0 {
         pixel[3] = (pixel[3] as f64 * opacity).round() as u8;
     }
     frame

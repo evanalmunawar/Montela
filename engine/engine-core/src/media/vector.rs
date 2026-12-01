@@ -110,7 +110,7 @@ impl FrameDecoder for VectorDecoder {
 /// dua kali (sekali dari premultiply resvg, sekali dari blending kita)
 /// dan menghasilkan warna yang terlalu redup.
 fn unpremultiply(mut rgba: Vec<u8>) -> Vec<u8> {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let a = pixel[3];
         if a == 0 || a == 255 {
             continue;

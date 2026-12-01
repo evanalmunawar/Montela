@@ -297,7 +297,7 @@ pub fn evaluate_mask(
             // feather manual, tanpa logic tambahan di sini.
             match resolve_source_frame(source_id, 0) {
                 Some(frame) if frame.dimensions == output_size => {
-                    frame.rgba.chunks_exact(4).map(|p| p[3]).collect()
+                    frame.rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect()
                 }
                 _ => vec![0u8; output_size.width as usize * output_size.height as usize],
             }
@@ -307,10 +307,14 @@ pub fn evaluate_mask(
                 Some(frame) => {
                     let frame = resize_rgba_nearest(&frame, output_size);
                     match mode {
-                        TrackMaskMode::Alpha => frame.rgba.chunks_exact(4).map(|p| p[3]).collect(),
+                        TrackMaskMode::Alpha => {
+                            frame.rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect()
+                        }
                         TrackMaskMode::Luma => frame
                             .rgba
-                            .chunks_exact(4)
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
                             .map(|p| {
                                 // ITU-R BT.601 luma, nilai pecahan dibulatkan.
                                 let luma = 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
@@ -341,7 +345,7 @@ pub fn apply_mask(frame: &Frame, mask: &AlphaMask) -> Frame {
     debug_assert_eq!(frame.dimensions, mask.dimensions, "AlphaMask harus seukuran frame yang di-mask");
 
     let mut rgba = frame.rgba.clone();
-    for (pixel, &mask_alpha) in rgba.chunks_exact_mut(4).zip(mask.values.iter()) {
+    for (pixel, &mask_alpha) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(mask.values.iter()) {
         let original_a = pixel[3] as f64 / 255.0;
         let mask_a = mask_alpha as f64 / 255.0;
         pixel[3] = (original_a * mask_a * 255.0).round() as u8;
