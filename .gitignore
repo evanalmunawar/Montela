@@ -1,7 +1,13 @@
 # === Rust / Engine ===
 /engine/target/
 **/*.rs.bk
-Cargo.lock
+# Cargo.lock SENGAJA di-commit (bukan di-ignore) — engine ini adalah
+# aplikasi (dipakai lewat FFI/WASM di web/mobile/desktop), bukan library
+# yang didistribusikan lewat crates.io, jadi versi dependency harus
+# dikunci reproducible di semua tempat (dev lokal maupun CI). Tanpa ini,
+# CI pernah resolve versi ffmpeg-sys-next berbeda dari yang sudah
+# divalidasi lokal dan gagal build karena bug di versi tsb (lihat
+# decisions.md).
 
 # === Web (Node) ===
 /web/node_modules/

@@ -68,3 +68,13 @@ Log keputusan penting dan alasannya, supaya tidak perlu dijelaskan ulang nanti.
 - **Catatan lisensi** (perlu ditinjau ulang sebelum distribusi skala besar):
   - FFmpeg: build LGPL aman dipakai gratis asal linking dynamic (bukan static) dan ada disclosure penggunaan; build GPL lebih restriktif
   - HEVC/H.265: ada patent licensing fee dari MPEG LA/HEVC Advance/Access Advance untuk distribusi komersial dalam skala besar. Untuk app gratis/open-source saat ini dianggap aman, terutama kalau decode HEVC memakai hardware decoder bawaan OS (legal dipakai lewat sistem) daripada software decode sendiri
+
+## 2026-12-02 — Bug `ffmpeg-sys-next v7.1.3` + `Cargo.lock` di-commit
+
+- CI job `engine-ffmpeg` gagal build dengan error `fatal error: '/usr/include/libavcodec/avfft.h' file not found`, padahal build lokal sukses. Investigasi:
+  - `avfft.h` adalah header FFT API lama FFmpeg yang **sudah dihapus sejak FFmpeg 5.0** (digantikan `libavutil/tx.h`)
+  - `ffmpeg-sys-next v7.1.3` punya bug: build script-nya selalu mencoba bind `libavcodec/avfft.h` tanpa cek dulu apakah filenya ada — beda dengan header lain yang memang di-guard versi (mis. `vaapi.h` untuk FFmpeg < 5)
+  - Build lokal (sandbox dev) kebetulan lolos karena FFmpeg yang terinstal di situ (6.1.1, paket distro Ubuntu) masih menyertakan `avfft.h`; runner CI GitHub Actions dapat kombinasi lib yang tidak menyertakannya, jadi gagal
+  - Sempat dicoba workaround symlink manual di `ci.yml` (dua kali, beda pendekatan) — tidak menyelesaikan akar masalah dan ternyata filenya memang tidak ada sama sekali di runner
+  - **Fix sebenarnya**: upgrade `ffmpeg-next`/`ffmpeg-sys-next` dari v7 ke **v8** — versi ini sudah menambahkan pengecekan `Path::exists()` sebelum include `avfft.h`, jadi otomatis di-skip kalau tidak ada, tanpa perlu workaround apa pun
+- **`Cargo.lock` sekarang sengaja di-commit** (sebelumnya di-ignore). Engine ini aplikasi (dipakai via FFI/WASM di web/mobile/desktop), bukan library yang didistribusikan lewat crates.io, jadi semestinya dikunci reproducible dari awal — tanpa lockfile ter-commit, CI dan dev lokal bisa resolve versi dependency berbeda dan baru ketahuan gagal saat salah satu dapat versi yang buggy, seperti kasus ini
