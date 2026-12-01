@@ -38,18 +38,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev libavdevice-dev clang ffmpeg
-      - name: Workaround avfft.h multiarch include path (ffmpeg-sys-next)
-        # ffmpeg-sys-next's build.rs mencari header lewat include path dari
-        # pkg-config, dan fallback ke /usr/include/<header> kalau tidak
-        # ketemu. Di Ubuntu, header libavcodec sebenarnya ada di path
-        # multiarch /usr/include/<triplet>/libavcodec/, bukan langsung di
-        # /usr/include/libavcodec/. Kalau include path dari pkg-config di
-        # runner tidak mencakup folder multiarch itu, bindgen gagal cari
-        # avfft.h. Symlink ini membuatnya selalu bisa ditemukan di kedua
-        # lokasi tanpa menyalin file.
+      - name: Workaround avfft.h lookup (ffmpeg-sys-next)
+        # ffmpeg-sys-next's build.rs selalu mencoba generate binding untuk
+        # libavcodec/avfft.h tanpa guard versi, dan kalau tidak ketemu di
+        # include path dari pkg-config, fallback ke string hardcoded
+        # "/usr/include/libavcodec/avfft.h" sebagai path file langsung
+        # (bukan sekadar search path) — jadi file HARUS ada persis di situ.
+        # Dicari dulu lokasi aslinya pakai `find` (bisa di folder multiarch
+        # seperti /usr/include/x86_64-linux-gnu/, atau nama lain tergantung
+        # arch runner), lalu dipastikan juga ada di lokasi hardcoded itu.
         run: |
-          sudo mkdir -p /usr/include/libavcodec
-          sudo ln -sf /usr/include/*/libavcodec/avfft.h /usr/include/libavcodec/avfft.h
+          set -eu
+          FOUND="$(sudo find /usr/include -name avfft.h | head -n1)"
+          if [ -z "$FOUND" ]; then
+            echo "avfft.h tidak ditemukan sama sekali di /usr/include — cek apakah libavcodec-dev benar-benar terinstal" >&2
+            exit 1
+          fi
+          echo "avfft.h ditemukan di: $FOUND"
+          TARGET=/usr/include/libavcodec/avfft.h
+          if [ "$FOUND" != "$TARGET" ]; then
+            sudo mkdir -p /usr/include/libavcodec
+            sudo ln -sf "$FOUND" "$TARGET"
+          fi
+          sudo test -f "$TARGET" && echo "OK: $TARGET siap dipakai bindgen"
       - run: cargo build --verbose --features ffmpeg
       - run: cargo test --verbose --features ffmpeg
       - run: cargo clippy --all-targets --features ffmpeg -- -D warnings
