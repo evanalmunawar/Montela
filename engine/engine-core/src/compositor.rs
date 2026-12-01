@@ -12,6 +12,7 @@
 //! trait `SourceResolver`, supaya compositor ini tetap independen dari
 //! cara project menyimpan koleksi source media-nya.
 
+use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::timeline::{Clip, Project, TimeUs, Transform};
 
@@ -82,9 +83,20 @@ impl Compositor {
             // (bukan waktu absolut project) — lihat dokumentasi `Transform`
             // di timeline.rs untuk alasannya.
             let relative_time = clip.relative_time(position);
+
+            // Mask (jika ada) diterapkan pada frame ASLI (sebelum scale),
+            // karena geometrinya didefinisikan relatif terhadap dimensi
+            // source frame — konsisten dengan `position_x/y` yang juga
+            // relatif terhadap posisi asal, bukan terhadap hasil scale.
+            let masked = if let Some(mask) = &clip.mask {
+                apply_clip_mask(&frame, mask, relative_time, resolver)?
+            } else {
+                frame
+            };
+
             let resolved = resolve_transform(&clip.transform, relative_time);
 
-            let transformed = apply_transform(&frame, &resolved);
+            let transformed = apply_transform(&masked, &resolved);
             blend_onto(&mut canvas, &transformed, resolved.position_x, resolved.position_y);
         }
 
@@ -112,6 +124,26 @@ fn resolve_transform(transform: &Transform, relative_time: TimeUs) -> ResolvedTr
         position_y: transform.position_y.value_at(relative_time).unwrap_or(0.0),
         scale: transform.scale.value_at(relative_time).unwrap_or(1.0),
     }
+}
+
+/// Evaluasi mask sebuah clip pada `relative_time` (ukuran = dimensi
+/// `frame` yang di-mask) lalu kalikan ke alpha channel-nya.
+///
+/// Untuk `MaskShape::Vector`, source SVG mask-nya di-resolve lewat
+/// `SourceResolver` yang sama dipakai untuk source_id clip utama — berarti
+/// mask vector harus didaftarkan sebagai source biasa (mis. lewat
+/// `SourceRegistry::register`) seperti source media lainnya.
+fn apply_clip_mask(
+    frame: &Frame,
+    mask: &Mask,
+    relative_time: TimeUs,
+    resolver: &mut dyn SourceResolver,
+) -> Result<Frame, CompositeError> {
+    let alpha = evaluate_mask(mask, frame.dimensions, relative_time, |source_id| {
+        let decoder = resolver.resolve(source_id)?;
+        decoder.decode_at(0).ok()
+    });
+    Ok(apply_mask(frame, &alpha))
 }
 
 /// Terapkan scale dan opacity ke sebuah frame, menghasilkan frame baru.
@@ -462,6 +494,96 @@ mod tests {
 
         let _ = fs::remove_file(&png_path);
         let _ = fs::remove_file(&svg_path);
+    }
+
+    #[test]
+    fn render_at_applies_rect_mask_hiding_half_of_clip() {
+        use crate::mask::{Mask, ShapeGeometry};
+
+        // Clip solid merah 4x4, dengan rect mask hanya mencakup kolom x=0..2
+        // (separuh kiri) — separuh kanan harus tersembunyi (alpha 0).
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "s1", 0, 1_000).unwrap();
+        clip.mask = Some(Mask::rect(ShapeGeometry::new(0.0, 0.0, 2.0, 4.0)));
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(size());
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "s1".to_string(),
+                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+            )]),
+        };
+
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+
+        // Pixel di baris 0, kolom 0 (dalam area mask) harus tampil. Indexing
+        // alpha channel: (row * width + col) * 4 + 3, width=4.
+        let left_pixel_alpha = frame.rgba[3];
+        assert_eq!(left_pixel_alpha, 255, "pixel dalam area mask harus tampil penuh");
+
+        // Pixel di baris 0, kolom 3 (di luar area mask) harus tersembunyi.
+        let right_pixel_alpha = frame.rgba[3 * 4 + 3];
+        assert_eq!(right_pixel_alpha, 0, "pixel di luar area mask harus tersembunyi");
+    }
+
+    /// Test integrasi end-to-end masking dengan custom vector path: clip
+    /// solid di-mask oleh SVG yang di-resolve lewat SourceRegistry nyata
+    /// (bukan mock) — membuktikan `MaskShape::Vector` benar-benar terhubung
+    /// ke pipeline source resolution yang sama dipakai clip biasa.
+    #[test]
+    fn render_at_applies_vector_mask_from_real_svg_via_registry() {
+        use crate::mask::Mask;
+        use crate::media::SourceRegistry;
+        use std::fs;
+
+        let mask_svg_path = std::env::temp_dir().join("montela_test_vector_mask.svg");
+        // Mask SVG: hanya separuh kiri yang opaque (fill-opacity 1), separuh
+        // kanan transparan penuh -> alpha channel-nya jadi bentuk mask.
+        fs::write(
+            &mask_svg_path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
+                <rect x="0" y="0" width="2" height="4" fill="#ffffff" fill-opacity="1"/>
+                <rect x="2" y="0" width="2" height="4" fill="#ffffff" fill-opacity="0"/>
+            </svg>"##,
+        )
+        .unwrap();
+
+        let mut registry = SourceRegistry::new(size());
+        registry.register("clip-source", "/does/not/matter.png"); // diisi manual di bawah
+        registry.register("my-mask", &mask_svg_path);
+
+        // Untuk clip utama dipakai TestResolver gabungan: kita perlu decoder
+        // solid warna untuk "clip-source" DAN decoder vector asli untuk
+        // "my-mask" lewat registry yang sama. Supaya satu `resolve()` bisa
+        // melayani keduanya, pakai SourceRegistry langsung dan daftarkan
+        // "clip-source" sebagai PNG solid merah nyata di disk.
+        let png_path = std::env::temp_dir().join("montela_test_vector_mask_clip.png");
+        let img = ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([255, 0, 0, 255]));
+        img.save(&png_path).unwrap();
+        registry.register("clip-source", &png_path);
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "clip-source", 0, 1_000).unwrap();
+        clip.mask = Some(Mask::vector("my-mask"));
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(size());
+        let frame = compositor.render_at(&project, 0, &mut registry).unwrap();
+
+        // Baris 0, kolom 0 (area mask opaque) vs baris 0, kolom 3 (area mask
+        // transparan) — indexing sama seperti test rect mask di atas.
+        let left_pixel_alpha = frame.rgba[3];
+        let right_pixel_alpha = frame.rgba[3 * 4 + 3];
+        assert_eq!(left_pixel_alpha, 255, "area mask opaque harus menampilkan clip");
+        assert_eq!(right_pixel_alpha, 0, "area mask transparan harus menyembunyikan clip");
+
+        let _ = fs::remove_file(&mask_svg_path);
+        let _ = fs::remove_file(&png_path);
     }
 
     /// Test integrasi end-to-end khusus video: timeline + SourceRegistry +

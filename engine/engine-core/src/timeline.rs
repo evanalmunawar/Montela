@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::keyframe::AnimatedValue;
+use crate::mask::Mask;
 
 /// Posisi waktu dalam microseconds, dihitung dari awal timeline (0).
 pub type TimeUs = i64;
@@ -115,6 +116,13 @@ pub struct Clip {
     /// project lama tanpa field ini akan terisi `AnimatedValue::constant(1.0)`.
     #[serde(default = "default_speed")]
     pub speed: AnimatedValue<f64>,
+    /// Mask opsional yang menyembunyikan sebagian area clip ini (shape
+    /// rect/ellipse atau custom vector path) — lihat `mask.rs`. `None`
+    /// berarti clip tampil penuh tanpa masking, yang juga jadi default
+    /// untuk clip baru maupun file project lama (`#[serde(default)]`)
+    /// yang belum punya field ini.
+    #[serde(default)]
+    pub mask: Option<Mask>,
 }
 
 /// Nilai default untuk field `speed`: kecepatan normal (1.0x) konstan.
@@ -137,6 +145,7 @@ impl Clip {
             source_in: 0,
             transform: Transform::identity(),
             speed: default_speed(),
+            mask: None,
         })
     }
 

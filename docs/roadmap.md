@@ -22,6 +22,9 @@ Status per 2026-11-28.
 - [x] Pasang keyframe ke speed ramping (kecepatan playback video) — field `speed: AnimatedValue<f64>` di `Clip`, posisi source media dihitung lewat integrasi kurva speed (`AnimatedValue::integrate` + `Clip::source_position_at`), diterapkan di `compositor.rs`. Backward compatible dengan file project lama (`#[serde(default)]`)
 - [x] Video decoder via FFmpeg — implementasi nyata (`metadata()` + `decode_at()` dengan seek+decode+scale ke RGBA8) pakai `ffmpeg-next`, di balik feature flag `ffmpeg`. Terhubung ke `SourceRegistry` (otomatis dipilih untuk `.mp4`/`.mov`/`.mkv`). Divalidasi dengan video test nyata (generate via binary ffmpeg), termasuk test end-to-end video+watermark SVG lewat compositor. CI punya job terpisah (`engine-ffmpeg`) yang install dev libs & jalankan test+clippy feature ini
 - [x] Setup WASM build pipeline — job CI `engine-wasm` menjalankan `cargo build --target wasm32-unknown-unknown` tiap push (tidak bisa divalidasi lokal di sesi dev ini karena network restriction, lihat decisions.md)
+- [x] Shape masking (`mask.rs`) — rect/ellipse (dengan feather & invert) dan custom vector path (SVG) sebagai mask alpha untuk clip. Field `mask: Option<Mask>` di `Clip`, dievaluasi & diterapkan di `compositor.rs` sebelum scale. Backward compatible dengan file project lama (`#[serde(default)]`)
+- [ ] Track/alpha mask dari clip lain (satu clip jadi mask untuk clip lain berdasarkan alpha/luma-nya — sekunder, setelah shape masking)
+- [ ] Group/ungroup clip (grouping beberapa clip supaya bisa ditransform bersama di timeline)
 
 ## Fase 1 — Web MVP
 

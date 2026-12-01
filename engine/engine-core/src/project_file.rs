@@ -295,6 +295,10 @@ mod tests {
         // belakangan setelah `transform`) — harus terisi default 1.0x
         // konstan, bukan menyebabkan error deserialize.
         assert_eq!(clip.speed.value_at(0), Some(1.0));
+        // Field `mask` (ditambahkan paling belakangan) juga belum ada di
+        // format lama ini — harus terisi default None (clip tampil penuh
+        // tanpa masking), bukan menyebabkan error deserialize.
+        assert_eq!(clip.mask, None);
 
         let _ = fs::remove_dir_all(&dir);
     }
