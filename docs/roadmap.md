@@ -30,7 +30,7 @@ Status per 2026-12-03.
 
 - [x] Render preview sederhana ke canvas/UI (pakai compositor yang sudah ada) — proof-of-concept end-to-end: refactor decoder image/vector ke bytes-based (native + WASM compatible via `from_bytes`), binding `wasm_api.rs` (`Engine` lewat `wasm-bindgen`, target wasm-pack `bundler`), build pipeline (`wasm-pack` + Vite, job CI `engine-wasm` & `web` validasi full build), komponen `EnginePreview.tsx` gambar hasil render ke `<canvas>`. Belum ada UI timeline sungguhan di atasnya — lihat item berikutnya
 - [ ] Landing page terpisah buat SEO (bukan langsung masuk ke app editor) — struktur routing web belum digarap, dicatat sebagai requirement saat bangun routing/landing nanti
-- [ ] UI timeline dasar (drag-drop clip)
+- [x] UI timeline dasar (drag-drop clip) — `Timeline.tsx` render track/clip dari `ProjectData`, drag horizontal (pointer events) geser `start_at` clip di track yang sama, divalidasi tidak overlap (`timelineTypes.ts::canPlaceClipAt`, mirror `Clip::overlaps` Rust). `EnginePreview` jadi controlled component, render ulang tiap project berubah. Scope: baru geser dalam track yang sama, belum pindah antar track
 - [ ] Export video sederhana (satu format output)
 - [ ] Deploy ke `montela.evanalmunawar.my.id` (Cloudflare Pages)
 
