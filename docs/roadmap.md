@@ -1,6 +1,6 @@
 # Roadmap Montela
 
-Status per 2026-11-28.
+Status per 2026-12-03.
 
 ## Fase 0 — Fondasi (sedang berjalan)
 
@@ -28,7 +28,8 @@ Status per 2026-11-28.
 
 ## Fase 1 — Web MVP
 
-- [ ] Render preview sederhana ke canvas/UI (pakai compositor yang sudah ada)
+- [x] Render preview sederhana ke canvas/UI (pakai compositor yang sudah ada) — proof-of-concept end-to-end: refactor decoder image/vector ke bytes-based (native + WASM compatible via `from_bytes`), binding `wasm_api.rs` (`Engine` lewat `wasm-bindgen`, target wasm-pack `bundler`), build pipeline (`wasm-pack` + Vite, job CI `engine-wasm` & `web` validasi full build), komponen `EnginePreview.tsx` gambar hasil render ke `<canvas>`. Belum ada UI timeline sungguhan di atasnya — lihat item berikutnya
+- [ ] Landing page terpisah buat SEO (bukan langsung masuk ke app editor) — struktur routing web belum digarap, dicatat sebagai requirement saat bangun routing/landing nanti
 - [ ] UI timeline dasar (drag-drop clip)
 - [ ] Export video sederhana (satu format output)
 - [ ] Deploy ke `montela.evanalmunawar.my.id` (Cloudflare Pages)

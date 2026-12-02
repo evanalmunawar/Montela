@@ -28,7 +28,7 @@ montela/
 ## Engine (Rust)
 
 - Satu codebase Rust (`/engine/engine-core`) dipakai di semua platform:
-  - **Web**: dikompilasi ke WASM (`wasm-bindgen`)
+  - **Web**: dikompilasi ke WASM lewat `wasm-pack` (target `bundler` — modul siap pakai begitu diimpor, tidak ada `init()`/default export), API publik diekspos lewat `wasm_api.rs`
   - **Desktop**: native binary, diintegrasikan lewat Tauri
   - **Mobile**: via FFI (rencana: `uniffi` atau binding manual)
 - Alasan pilih Rust: performa mendekati native, memory-safe (penting untuk project solo jangka panjang), ekosistem graphics/video sudah cukup matang (`wgpu`, `symphonia`, dll) untuk dipakai sebagai fondasi tanpa menulis semuanya dari nol-nol.
@@ -38,12 +38,13 @@ montela/
 - `timeline.rs` — model data `Project` → `Track` → `Clip`, unit waktu microseconds
 - `media/` — decoder per jenis media, semua mengimplementasikan trait `FrameDecoder`:
   - `source.rs` — tipe umum (`Frame`, `MediaMetadata`, dst) & trait `FrameDecoder`
-  - `image.rs` — JPEG/PNG/WebP/GIF/BMP (pure Rust)
-  - `vector.rs` — SVG, rasterisasi ke ukuran target (pure Rust)
+  - `image.rs` — JPEG/PNG/WebP/GIF/BMP (pure Rust). `from_bytes()` adalah konstruktor inti (WASM-safe, tidak sentuh filesystem); `new(path)` adalah wrapper native-only (`#[cfg(not(target_arch = "wasm32"))]`) yang `fs::read` lalu delegasi ke `from_bytes`
+  - `vector.rs` — SVG, rasterisasi ke ukuran target (pure Rust). Pola bytes-vs-path sama seperti `image.rs`: `from_bytes()` inti, `new(path)` native-only
   - `video.rs` — MP4/MOV/MKV via FFmpeg (`ffmpeg-next`, native only, di belakang feature flag `ffmpeg`). `metadata()` baca dimensions/duration/frame_rate dari video stream terbaik; `decode_at()` seek ke posisi microseconds terdekat lalu decode maju sampai menemukan frame dengan PTS yang tepat, convert ke RGBA8 (`AV_PIX_FMT_RGBA`, straight alpha — sudah sesuai kontrak `Frame.rgba` tanpa perlu unpremultiply seperti `vector.rs`) lewat `swscale`. `SourceRegistry` otomatis memilih decoder ini untuk ekstensi `.mp4`/`.mov`/`.mkv` saat feature `ffmpeg` aktif; tanpa feature itu (target WASM web), ekstensi video dikenali tapi `resolve()` mengembalikan `None` sampai decoder pengganti untuk web (WebCodecs, rencana) ada.
-  - `registry.rs` — `SourceRegistry`, implementasi `SourceResolver` yang memetakan `source_id` ke file di disk dan otomatis memilih decoder yang tepat dari ekstensinya
+  - `registry.rs` — `SourceRegistry`, implementasi `SourceResolver` yang memetakan `source_id` ke sumber data dan otomatis memilih decoder yang tepat dari ekstensinya. Dua cara registrasi lewat `PendingSource`: `Path` (native-only, `register(source_id, path)`, baca dari disk saat `resolve()`) dan `Bytes` (universal, `register_bytes(source_id, extension, bytes)` — satu-satunya opsi di WASM karena browser tidak punya filesystem)
 - `compositor.rs` — menggabungkan frame dari beberapa track pada satu posisi waktu jadi satu output frame (alpha blending, track atas menumpuk track bawah). Tidak terikat ke jenis decoder tertentu — pencarian decoder per source diserahkan ke pemanggil lewat trait `SourceResolver`.
-- `project_file.rs` — save/load `Project` ke/dari file JSON (format `.montela`). Path source media disimpan relatif terhadap lokasi file project (bukan absolut), supaya folder project bisa dipindah/dicopy ke komputer lain tanpa merusak referensi media. Saat load, `SourceRegistry` langsung dibangun ulang dari daftar source yang tersimpan.
+- `project_file.rs` — save/load `Project` ke/dari file JSON (format `.montela`). Path source media disimpan relatif terhadap lokasi file project (bukan absolut), supaya folder project bisa dipindah/dicopy ke komputer lain tanpa merusak referensi media. Saat load, `SourceRegistry` langsung dibangun ulang dari daftar source yang tersimpan. Native-only (`#[cfg(not(target_arch = "wasm32"))]`) karena memanggil `SourceRegistry::register` (path-based) — browser tidak punya filesystem. Untuk web, lihat `wasm_api.rs`: `loadProjectJson`/`projectJson` lewat string JSON + `registerSource` lewat bytes in-memory
+- `wasm_api.rs` — lapisan binding `#[wasm_bindgen]` yang diekspos ke JS/web, struct `Engine` (bukan akses langsung ke `Project`/`Compositor`/`SourceRegistry` dari JS): `loadProjectJson`/`projectJson` (serialize/deserialize `Project` lewat string JSON), `registerSource` (daftarkan source lewat bytes, bukan path), `renderAt` (render satu frame di posisi microseconds tertentu lewat `Compositor`, kembalikan RGBA bytes), `outputWidth`/`outputHeight`/`duration`. Error pakai `String` (bukan `JsError`) di semua method publik, supaya tetap bisa dites native lewat `cargo test` biasa (`JsError::new()` panic di luar runtime JS/WASM nyata) sekaligus otomatis jadi JS exception oleh wasm-bindgen
 - `keyframe.rs` — fondasi animasi generik: `AnimatedValue<T>` (kumpulan `Keyframe<T>` terurut waktu) + `Easing` (Linear/EaseIn/EaseOut/EaseInOut/CubicBezier custom). Generik lewat trait `Interpolate`, supaya properti apa pun (opacity, posisi, scale, multiplier speed ramping) bisa dianimasikan tanpa duplikasi logic interpolasi.
 - `Transform` (di `timeline.rs`) — opacity/position_x/position_y/scale sebagai `AnimatedValue<f64>`, melekat ke tiap `Clip`. Dievaluasi di `compositor.rs` memakai **waktu relatif terhadap awal clip** (bukan waktu absolut project), supaya animasi ikut bergeser kalau clip dipindah di timeline. Default `Transform::identity()` untuk clip yang belum di-keyframe, dan field ini `#[serde(default)]` di `Clip` supaya file project lama (sebelum fitur ini ada) tetap bisa dibuka.
 - **Speed ramping** (kecepatan playback video) — field `speed: AnimatedValue<f64>` di `Clip` (`timeline.rs`), multiplier terhadap kecepatan normal (1.0 = normal, 2.0 = 2x lebih cepat, 0.5 = slow motion). Berbeda dari `Transform`: speed adalah *rate*, bukan nilai absolut, sehingga untuk tahu posisi di source media pada suatu waktu timeline, kurva speed harus **diintegrasikan** dari awal clip, bukan sekadar dibaca langsung (`value_at`). Diimplementasikan lewat `AnimatedValue<f64>::integrate()` (`keyframe.rs`), numerical integration (Riemann sum/trapesium, 64 langkah) karena kurva easing custom (CubicBezier) tidak selalu punya antiturunan tertutup. Dipakai lewat `Clip::source_position_at()`, yang dipanggil `compositor.rs` saat `render_at()` menggantikan kalkulasi posisi source linear yang lama. Default konstan 1.0x untuk clip yang belum di-keyframe speed-nya, `#[serde(default = "default_speed")]` untuk backward compatibility dengan file project lama.
@@ -58,8 +59,10 @@ Pola yang dipakai konsisten: setiap "kemampuan" (decode, composite) didefinisika
 
 ## Web (React + Vite)
 
-- Vite dipilih (bukan Next.js) karena Montela adalah aplikasi app-like (seperti Figma/CapCut web), bukan situs yang butuh SSR/SEO.
+- Vite dipilih (bukan Next.js) karena bagian app editor (timeline, compositing, render) adalah aplikasi app-like (seperti Figma/CapCut web), bukan halaman yang butuh SSR.
 - React untuk ekosistem UI kompleks (timeline drag-drop, virtualized list, state management berat).
+- Web punya landing page terpisah (bukan langsung masuk ke app editor) khusus untuk SEO — detail struktur routing menyusul saat dikerjakan, lihat `roadmap.md` Fase 1.
+- Engine Rust dikompilasi ke WASM lewat `wasm-pack` (lihat bagian Engine di atas), dibuild sebagai langkah terpisah sebelum `vite build` (`npm run build:wasm`). Hasil build (`web/src/wasm/*.js`/`*.wasm`) adalah build artifact, tidak dicommit — kecuali `montela_engine.d.ts` (placeholder type declaration, ditimpa wasm-pack tiap build nyata, lihat komentar di file itu & di `.gitignore`).
 
 ## Build & deployment
 
