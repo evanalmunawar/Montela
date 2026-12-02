@@ -14,6 +14,7 @@ pub mod mask;
 pub mod media;
 pub mod project_file;
 pub mod timeline;
+pub mod wasm_api;
 
 /// Placeholder: mengembalikan versi engine saat ini.
 /// Akan diganti dengan API nyata (timeline, clip, render) seiring progress.
