@@ -12,6 +12,13 @@ pub mod compositor;
 pub mod keyframe;
 pub mod mask;
 pub mod media;
+// Save/load Project ke/dari file JSON di disk, lewat path relatif/absolut
+// (std::fs penuh). Native only -- browser tidak punya filesystem, dan di
+// WASM pemanggilan SourceRegistry::register (path, juga native-only) di
+// dalam modul ini akan gagal compile. Untuk web, lihat wasm_api.rs
+// (loadProjectJson/projectJson lewat string JSON + registerSource lewat
+// bytes in-memory).
+#[cfg(not(target_arch = "wasm32"))]
 pub mod project_file;
 pub mod timeline;
 pub mod wasm_api;
