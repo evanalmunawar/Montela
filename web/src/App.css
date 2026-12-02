@@ -52,3 +52,60 @@
   color: #fecaca;
   max-width: 28rem;
 }
+
+.timeline {
+  margin-top: 1.5rem;
+  width: min(90vw, 640px);
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 0.5rem;
+  padding: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.timeline__track {
+  display: flex;
+  align-items: stretch;
+}
+
+.timeline__track-label {
+  width: 72px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.timeline__track-lane {
+  position: relative;
+  flex: 1;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 0.25rem;
+}
+
+.timeline__clip {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  background: #0ea5e9;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 0.25rem;
+  display: flex;
+  align-items: center;
+  padding: 0 0.4rem;
+  font-size: 0.75rem;
+  color: white;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.timeline__clip--dragging {
+  cursor: grabbing;
+  background: #38bdf8;
+  z-index: 1;
+}

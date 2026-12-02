@@ -1,71 +1,62 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ProjectData, TimeUs } from './timelineTypes'
+import type { Engine } from './wasm/montela_engine'
 
 /**
- * Proof-of-concept end-to-end: load engine WASM, render satu frame lewat
- * compositor, gambar hasilnya ke <canvas>.
+ * Import dinamis: paket WASM adalah build artifact (lihat package.json
+ * `build:wasm`), tidak ada di source control, jadi tidak boleh ada import
+ * statis yang bisa gagal resolve sebelum build itu dijalankan.
  *
- * Ini bukan UI editor sungguhan (belum ada timeline/drag-drop, lihat
- * roadmap Fase 1) -- cuma pembuktian bahwa rantai
- * Rust (wasm_api.rs) -> wasm-pack -> import JS -> <canvas> benar-benar
- * jalan, sebelum UI timeline dibangun di atasnya.
+ * Target wasm-pack yang dipakai adalah "bundler" (lihat package.json), yang
+ * tidak punya fungsi init()/default export -- modul WASM-nya dianggap sudah
+ * siap pakai begitu diimpor, loading .wasm ditangani otomatis oleh bundler
+ * (Vite/Rollup).
  */
-function EnginePreview() {
+function importWasm() {
+  return import('./wasm/montela_engine')
+}
+
+/**
+ * Render satu frame dari `project` (model timeline, lihat `timelineTypes.ts`)
+ * lewat engine WASM, gambar hasilnya ke <canvas>.
+ *
+ * Awalnya ini cuma proof-of-concept dengan project JSON hardcoded internal
+ * -- sekarang menerima `project` dari luar (App.tsx) supaya bisa dipakai
+ * bersama `Timeline.tsx`: user geser clip di timeline, `project` berubah,
+ * komponen ini re-render frame di posisi playhead saat ini.
+ *
+ * Instance `Engine` WASM & source yang sudah didaftarkan disimpan lewat ref
+ * supaya tidak perlu registerSource ulang/buat Engine baru tiap kali
+ * `project` berubah (register source cuma perlu sekali, render ulang tiap
+ * perubahan project/posisi cukup lewat loadProjectJson + renderAt).
+ */
+interface EnginePreviewProps {
+  project: ProjectData
+  positionUs: TimeUs
+}
+
+function EnginePreview({ project, positionUs }: EnginePreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const engineRef = useRef<Engine | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
+  const width = 64
+  const height = 64
+
+  // Setup sekali: load WASM, buat Engine, daftarkan source demo.
   useEffect(() => {
     let cancelled = false
 
-    async function run() {
+    async function setup() {
       try {
-        // Import dinamis: paket WASM adalah build artifact (lihat
-        // package.json `build:wasm`), tidak ada di source control, jadi
-        // tidak boleh ada import statis yang bisa gagal resolve sebelum
-        // build itu dijalankan.
-        //
-        // Target wasm-pack yang dipakai adalah "bundler" (lihat
-        // package.json), yang tidak punya fungsi init()/default export --
-        // modul WASM-nya dianggap sudah siap pakai begitu diimpor, loading
-        // .wasm ditangani otomatis oleh bundler (Vite/Rollup).
-        const wasm = await import('./wasm/montela_engine')
-
+        const wasm = await importWasm()
         if (cancelled) return
 
-        const width = 64
-        const height = 64
-        const engine = new wasm.Engine('Preview Test', width, height)
-
-        // Gambar 1x1 merah di-generate langsung sebagai bytes PNG minimal,
-        // didaftarkan sebagai source, lalu dipasang jadi satu clip supaya
-        // ada sesuatu yang bisa dirender (bukan cuma frame transparan kosong).
+        const engine = new wasm.Engine(project.name, width, height)
         const redPng = createRedPng1x1()
         engine.registerSource('demo-red', 'png', redPng)
-
-        const projectJson = JSON.stringify({
-          name: 'Preview Test',
-          tracks: [
-            {
-              id: 'v1',
-              kind: 'Video',
-              name: 'Video 1',
-              clips: [{ id: 'c1', source_id: 'demo-red', start_at: 0, duration: 1_000_000, source_in: 0 }],
-            },
-          ],
-        })
-        engine.loadProjectJson(projectJson)
-
-        const rgba = engine.renderAt(0)
-
-        const canvas = canvasRef.current
-        if (!canvas) return
-        canvas.width = width
-        canvas.height = height
-        const ctx = canvas.getContext('2d')
-        if (!ctx) throw new Error('canvas 2d context tidak tersedia')
-
-        const imageData = new ImageData(new Uint8ClampedArray(rgba), width, height)
-        ctx.putImageData(imageData, 0, 0)
+        engineRef.current = engine
 
         setStatus('ready')
       } catch (err) {
@@ -76,11 +67,37 @@ function EnginePreview() {
       }
     }
 
-    void run()
+    void setup()
     return () => {
       cancelled = true
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setup Engine sekali saja, tidak perlu ulang tiap project berubah
   }, [])
+
+  // Render ulang tiap kali project (mis. posisi clip digeser di timeline)
+  // atau posisi playhead berubah.
+  useEffect(() => {
+    const engine = engineRef.current
+    const canvas = canvasRef.current
+    if (!engine || !canvas || status !== 'ready') return
+
+    try {
+      engine.loadProjectJson(JSON.stringify(project))
+      const rgba = engine.renderAt(positionUs)
+
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('canvas 2d context tidak tersedia')
+
+      const imageData = new ImageData(new Uint8ClampedArray(rgba), width, height)
+      ctx.putImageData(imageData, 0, 0)
+    } catch (err) {
+      console.error(err)
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+      setStatus('error')
+    }
+  }, [project, positionUs, status])
 
   return (
     <div className="engine-preview">

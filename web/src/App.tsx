@@ -1,13 +1,43 @@
+import { useState } from 'react'
 import './App.css'
 import EnginePreview from './EnginePreview'
+import Timeline from './Timeline'
+import type { ProjectData } from './timelineTypes'
+
+/**
+ * Project demo awal untuk UI timeline MVP: satu track video berisi 2 clip
+ * yang keduanya memakai source demo yang sama ('demo-red', didaftarkan di
+ * EnginePreview) -- cukup untuk membuktikan drag-drop & render ulang
+ * bekerja, sebelum ada UI import media sungguhan.
+ */
+function createDemoProject(): ProjectData {
+  return {
+    name: 'Demo Project',
+    tracks: [
+      {
+        id: 'v1',
+        kind: 'Video',
+        name: 'Video 1',
+        clips: [
+          { id: 'c1', source_id: 'demo-red', start_at: 0, duration: 1_000_000, source_in: 0 },
+          { id: 'c2', source_id: 'demo-red', start_at: 1_500_000, duration: 1_000_000, source_in: 0 },
+        ],
+      },
+    ],
+  }
+}
 
 function App() {
+  const [project, setProject] = useState<ProjectData>(createDemoProject)
+  const [positionUs] = useState(0)
+
   return (
     <main className="placeholder">
       <h1>Montela</h1>
       <p>Video editor profesional, gratis, dibangun dari nol.</p>
       <p className="status">🚧 Dalam pengembangan awal</p>
-      <EnginePreview />
+      <EnginePreview project={project} positionUs={positionUs} />
+      <Timeline project={project} onChange={setProject} />
     </main>
   )
 }
