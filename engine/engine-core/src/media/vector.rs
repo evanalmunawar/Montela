@@ -8,8 +8,8 @@
 //! Pakai crate `resvg` + `usvg` (pure Rust) — bukan library native — supaya
 //! tetap bisa dikompilasi ke WASM seperti image decoder.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 
 use resvg::tiny_skia;
 use resvg::usvg::{Options, Transform, Tree};
@@ -18,7 +18,7 @@ use super::source::{Dimensions, Frame, FrameDecoder, MediaError, MediaKind, Medi
 use crate::timeline::TimeUs;
 
 pub struct VectorDecoder {
-    path: PathBuf,
+    bytes: Vec<u8>,
     /// Ukuran output rasterisasi. SVG tidak punya resolusi pixel intrinsik,
     /// jadi ukuran ini wajib ditentukan di awal (lihat `with_target_size`).
     target_size: Dimensions,
@@ -31,11 +31,24 @@ impl VectorDecoder {
         height: 1080,
     };
 
-    pub fn new(path: impl AsRef<Path>) -> Self {
+    /// Buat decoder langsung dari bytes isi file SVG. Satu-satunya cara di
+    /// target WASM; di native ini juga dipakai di belakang layar oleh `new`.
+    pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Self {
         Self {
-            path: path.as_ref().to_path_buf(),
+            bytes: bytes.into(),
             target_size: Self::DEFAULT_SIZE,
         }
+    }
+
+    /// Baca SVG dari path di disk. Hanya tersedia di native (non-WASM).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new(path: impl AsRef<Path>) -> Result<Self, MediaError> {
+        let path = path.as_ref();
+        if !path.exists() {
+            return Err(MediaError::NotFound(path.display().to_string()));
+        }
+        let bytes = std::fs::read(path).map_err(|e| MediaError::MetadataReadFailed(e.to_string()))?;
+        Ok(Self::from_bytes(bytes))
     }
 
     /// Set ukuran rasterisasi output. Panggil ini sebelum `decode_at` kalau
@@ -47,13 +60,7 @@ impl VectorDecoder {
     }
 
     fn load_tree(&self) -> Result<Tree, MediaError> {
-        if !self.path.exists() {
-            return Err(MediaError::NotFound(self.path.display().to_string()));
-        }
-
-        let data = fs::read(&self.path).map_err(|e| MediaError::MetadataReadFailed(e.to_string()))?;
-
-        Tree::from_data(&data, &Options::default())
+        Tree::from_data(&self.bytes, &Options::default())
             .map_err(|e| MediaError::UnsupportedFormat(e.to_string()))
     }
 }
@@ -126,40 +133,34 @@ fn unpremultiply(mut rgba: Vec<u8>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     const SAMPLE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
         <rect width="10" height="10" fill="#ff0000"/>
     </svg>"##;
 
-    fn write_sample(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(name);
-        fs::write(&path, SAMPLE_SVG).expect("failed to write test svg");
-        path
-    }
-
     #[test]
-    fn metadata_fails_for_nonexistent_file() {
-        let decoder = VectorDecoder::new("/tmp/montela-test-does-not-exist.svg");
-        assert!(matches!(decoder.metadata(), Err(MediaError::NotFound(_))));
+    fn new_fails_for_nonexistent_file() {
+        assert!(matches!(
+            VectorDecoder::new("/tmp/montela-test-does-not-exist.svg"),
+            Err(MediaError::NotFound(_))
+        ));
     }
 
     #[test]
     fn metadata_reads_intrinsic_svg_dimensions() {
-        let path = write_sample("montela_test_vector_metadata.svg");
-        let decoder = VectorDecoder::new(&path);
+        let decoder = VectorDecoder::from_bytes(SAMPLE_SVG.as_bytes().to_vec());
 
         let meta = decoder.metadata().unwrap();
         assert_eq!(meta.kind, MediaKind::Vector);
         assert_eq!(meta.dimensions, Dimensions { width: 10, height: 10 });
         assert_eq!(meta.duration, None);
-
-        let _ = fs::remove_file(&path);
     }
 
     #[test]
     fn decode_rasterizes_to_requested_target_size() {
-        let path = write_sample("montela_test_vector_decode.svg");
-        let mut decoder = VectorDecoder::new(&path).with_target_size(Dimensions { width: 20, height: 20 });
+        let mut decoder = VectorDecoder::from_bytes(SAMPLE_SVG.as_bytes().to_vec())
+            .with_target_size(Dimensions { width: 20, height: 20 });
 
         let frame = decoder.decode_at(0).unwrap();
         assert_eq!(frame.dimensions, Dimensions { width: 20, height: 20 });
@@ -167,19 +168,14 @@ mod tests {
         // Pixel di tengah persegi merah harus didominasi channel merah.
         let center_offset = (10 * 20 + 10) * 4;
         assert!(frame.rgba[center_offset] > 200);
-
-        let _ = fs::remove_file(&path);
     }
 
     #[test]
     fn decode_uses_default_size_when_not_set() {
-        let path = write_sample("montela_test_vector_default_size.svg");
-        let mut decoder = VectorDecoder::new(&path);
+        let mut decoder = VectorDecoder::from_bytes(SAMPLE_SVG.as_bytes().to_vec());
 
         let frame = decoder.decode_at(0).unwrap();
         assert_eq!(frame.dimensions, VectorDecoder::DEFAULT_SIZE);
-
-        let _ = fs::remove_file(&path);
     }
 
     /// Regresi: output `decode_at` harus straight alpha (bukan premultiplied
@@ -188,14 +184,9 @@ mod tests {
     /// `unpremultiply()` untuk penjelasan lengkap.
     #[test]
     fn decode_output_is_straight_alpha_not_premultiplied() {
-        let path = std::env::temp_dir().join("montela_test_vector_straight_alpha.svg");
-        fs::write(
-            &path,
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#ff0000" fill-opacity="0.5"/></svg>"##,
-        )
-        .unwrap();
-
-        let mut decoder = VectorDecoder::new(&path).with_target_size(Dimensions { width: 4, height: 4 });
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#ff0000" fill-opacity="0.5"/></svg>"##;
+        let mut decoder =
+            VectorDecoder::from_bytes(svg.as_bytes().to_vec()).with_target_size(Dimensions { width: 4, height: 4 });
         let frame = decoder.decode_at(0).unwrap();
 
         // Merah solid dengan alpha ~50%: straight alpha -> R mendekati 255,
@@ -204,6 +195,20 @@ mod tests {
         let a = frame.rgba[3];
         assert!(r > 200, "R harus straight alpha (~255), didapat: {r}");
         assert!((100..160).contains(&a), "alpha harus ~50%, didapat: {a}");
+    }
+
+    /// Regresi: `new` (path, native) harus tetap menghasilkan output yang
+    /// identik dengan `from_bytes` (WASM) — jalur path hanya `fs::read` lalu
+    /// delegasi, tidak ada logic decode yang berbeda.
+    #[test]
+    fn new_from_path_matches_from_bytes() {
+        let path = std::env::temp_dir().join("montela_test_vector_new_vs_bytes.svg");
+        fs::write(&path, SAMPLE_SVG).unwrap();
+
+        let mut from_path = VectorDecoder::new(&path).unwrap();
+        let mut from_bytes = VectorDecoder::from_bytes(SAMPLE_SVG.as_bytes().to_vec());
+
+        assert_eq!(from_path.decode_at(0).unwrap().rgba, from_bytes.decode_at(0).unwrap().rgba);
 
         let _ = fs::remove_file(&path);
     }

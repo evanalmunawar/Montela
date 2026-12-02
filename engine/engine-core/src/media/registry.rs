@@ -10,6 +10,7 @@
 //! perlu membuka ulang file tiap kali sebuah frame diminta.
 
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
 use super::image::ImageDecoder;
@@ -36,17 +37,21 @@ enum FileKind {
     Unsupported,
 }
 
-fn classify_extension(path: &Path) -> FileKind {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return FileKind::Unsupported;
-    };
-
+fn classify_extension(ext: &str) -> FileKind {
     match ext.to_ascii_lowercase().as_str() {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => FileKind::Image,
         "svg" => FileKind::Vector,
         "mp4" | "mov" | "mkv" => FileKind::Video,
         _ => FileKind::Unsupported,
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn classify_path(path: &Path) -> FileKind {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return FileKind::Unsupported;
+    };
+    classify_extension(ext)
 }
 
 /// Decoder konkret yang sudah dipilih & dibuat untuk satu source.
@@ -68,11 +73,26 @@ impl ResolvedDecoder {
     }
 }
 
-/// Registry source media untuk satu project: memetakan `source_id` ke path
-/// file, dan membuat decoder yang sesuai secara otomatis saat dibutuhkan.
+/// Sumber media yang terdaftar tapi belum dibuatkan decoder-nya.
+///
+/// Dua jalur registrasi dengan kebutuhan platform berbeda:
+/// - `Path`: native/desktop/testing, baca dari disk via `fs::read` saat
+///   di-resolve. Tidak tersedia di WASM (tidak ada filesystem).
+/// - `Bytes`: universal — dipakai WASM (bytes dari file yang di-drop/dipilih
+///   user di browser, lewat JS), dan bisa juga dipakai native kalau
+///   pemanggil sudah punya bytes di tangan.
+enum PendingSource {
+    #[cfg(not(target_arch = "wasm32"))]
+    Path(PathBuf),
+    Bytes { bytes: Vec<u8>, extension: String },
+}
+
+/// Registry source media untuk satu project: memetakan `source_id` ke
+/// sumbernya (path atau bytes), dan membuat decoder yang sesuai secara
+/// otomatis saat dibutuhkan.
 pub struct SourceRegistry {
-    /// Path file terdaftar, belum tentu sudah dibuatkan decoder-nya.
-    paths: HashMap<String, PathBuf>,
+    /// Sumber terdaftar, belum tentu sudah dibuatkan decoder-nya.
+    sources: HashMap<String, PendingSource>,
     /// Decoder yang sudah dibuat (lazy, dibuat saat pertama kali di-resolve).
     decoders: HashMap<String, ResolvedDecoder>,
     /// Ukuran target rasterisasi untuk source berjenis vektor (SVG).
@@ -82,38 +102,73 @@ pub struct SourceRegistry {
 impl SourceRegistry {
     pub fn new(vector_target_size: Dimensions) -> Self {
         Self {
-            paths: HashMap::new(),
+            sources: HashMap::new(),
             decoders: HashMap::new(),
             vector_target_size,
         }
     }
 
-    /// Daftarkan sebuah source media. Decoder belum dibuat di sini — baru
-    /// dibuat lazy saat pertama kali diakses lewat `resolve`.
+    /// Daftarkan sebuah source media lewat path di disk. Decoder belum
+    /// dibuat di sini — baru dibuat lazy saat pertama kali diakses lewat
+    /// `resolve`. Hanya tersedia di native (non-WASM).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn register(&mut self, source_id: impl Into<String>, path: impl AsRef<Path>) {
-        self.paths.insert(source_id.into(), path.as_ref().to_path_buf());
+        self.sources
+            .insert(source_id.into(), PendingSource::Path(path.as_ref().to_path_buf()));
+    }
+
+    /// Daftarkan sebuah source media lewat bytes in-memory, dengan
+    /// `extension` (tanpa titik, mis. "png"/"svg") untuk menentukan decoder
+    /// mana yang dipakai — sama seperti ekstensi file di `register`.
+    ///
+    /// Ini satu-satunya cara registrasi di WASM (tidak ada filesystem di
+    /// browser): source media berasal dari file yang di-drop/dipilih user,
+    /// dibaca jadi bytes lewat JS (mis. `File.arrayBuffer()`), lalu
+    /// diserahkan ke sini.
+    pub fn register_bytes(&mut self, source_id: impl Into<String>, extension: impl Into<String>, bytes: impl Into<Vec<u8>>) {
+        self.sources.insert(
+            source_id.into(),
+            PendingSource::Bytes {
+                bytes: bytes.into(),
+                extension: extension.into(),
+            },
+        );
     }
 
     /// Cek apakah sebuah source_id terdaftar.
     pub fn contains(&self, source_id: &str) -> bool {
-        self.paths.contains_key(source_id)
+        self.sources.contains_key(source_id)
     }
 }
 
 impl SourceResolver for SourceRegistry {
     fn resolve(&mut self, source_id: &str) -> Option<&mut dyn FrameDecoder> {
         if !self.decoders.contains_key(source_id) {
-            let path = self.paths.get(source_id)?;
-            let decoder = match classify_extension(path) {
-                FileKind::Image => ResolvedDecoder::Image(ImageDecoder::new(path)),
-                FileKind::Vector => {
-                    ResolvedDecoder::Vector(VectorDecoder::new(path).with_target_size(self.vector_target_size))
-                }
-                #[cfg(feature = "ffmpeg")]
-                FileKind::Video => ResolvedDecoder::Video(FfmpegVideoDecoder::new(path)),
-                #[cfg(not(feature = "ffmpeg"))]
-                FileKind::Video => return None,
-                FileKind::Unsupported => return None,
+            let source = self.sources.get(source_id)?;
+            let decoder = match source {
+                #[cfg(not(target_arch = "wasm32"))]
+                PendingSource::Path(path) => match classify_path(path) {
+                    FileKind::Image => ResolvedDecoder::Image(ImageDecoder::new(path).ok()?),
+                    FileKind::Vector => {
+                        ResolvedDecoder::Vector(VectorDecoder::new(path).ok()?.with_target_size(self.vector_target_size))
+                    }
+                    #[cfg(feature = "ffmpeg")]
+                    FileKind::Video => ResolvedDecoder::Video(FfmpegVideoDecoder::new(path)),
+                    #[cfg(not(feature = "ffmpeg"))]
+                    FileKind::Video => return None,
+                    FileKind::Unsupported => return None,
+                },
+                PendingSource::Bytes { bytes, extension } => match classify_extension(extension) {
+                    FileKind::Image => ResolvedDecoder::Image(ImageDecoder::from_bytes(bytes.clone())),
+                    FileKind::Vector => ResolvedDecoder::Vector(
+                        VectorDecoder::from_bytes(bytes.clone()).with_target_size(self.vector_target_size),
+                    ),
+                    // Video dari bytes in-memory (mis. decoder WebCodecs di WASM)
+                    // belum diimplementasikan — FFmpeg (satu-satunya decoder video
+                    // saat ini) butuh path file, bukan bytes. Lihat docs/architecture.md.
+                    FileKind::Video => return None,
+                    FileKind::Unsupported => return None,
+                },
             };
             self.decoders.insert(source_id.to_string(), decoder);
         }
@@ -209,6 +264,46 @@ mod tests {
         assert!(!registry.contains("s1"));
         registry.register("s1", "/some/path.png");
         assert!(registry.contains("s1"));
+    }
+
+    /// Jalur `register_bytes` adalah satu-satunya cara registrasi di WASM
+    /// (tidak ada filesystem) — harus menghasilkan decoder yang berfungsi
+    /// sama persis dengan `register` (path), tanpa menyentuh disk sama sekali.
+    #[test]
+    fn register_bytes_resolves_image_decoder_without_touching_disk() {
+        let img = ::image::RgbaImage::from_pixel(2, 2, ::image::Rgba([255, 0, 255, 255]));
+        let mut png_bytes: Vec<u8> = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), ::image::ImageFormat::Png)
+            .unwrap();
+
+        let mut registry = SourceRegistry::new(target_size());
+        assert!(!registry.contains("s1"));
+        registry.register_bytes("s1", "png", png_bytes);
+        assert!(registry.contains("s1"));
+
+        let decoder = registry.resolve("s1").expect("should resolve to a decoder");
+        let frame = decoder.decode_at(0).unwrap();
+        assert_eq!(frame.dimensions, Dimensions { width: 2, height: 2 });
+        assert_eq!(&frame.rgba[0..4], &[255, 0, 255, 255]);
+    }
+
+    #[test]
+    fn register_bytes_resolves_vector_decoder() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#00ff00"/></svg>"##;
+
+        let mut registry = SourceRegistry::new(target_size());
+        registry.register_bytes("s1", "svg", svg.as_bytes().to_vec());
+
+        let decoder = registry.resolve("s1").expect("should resolve to a decoder");
+        let frame = decoder.decode_at(0).unwrap();
+        assert_eq!(frame.dimensions, target_size());
+    }
+
+    #[test]
+    fn register_bytes_returns_none_for_unsupported_extension() {
+        let mut registry = SourceRegistry::new(target_size());
+        registry.register_bytes("s1", "xyz", b"not a real media file".to_vec());
+        assert!(registry.resolve("s1").is_none());
     }
 
     #[cfg(feature = "ffmpeg")]
