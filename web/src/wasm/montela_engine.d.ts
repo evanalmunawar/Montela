@@ -20,6 +20,9 @@
  * bentuk kelas `Engine` di bawah ini secara manual.
  */
 
+// Target wasm-pack yang dipakai adalah "bundler" -- tidak ada fungsi
+// init()/default export, modul dianggap siap pakai begitu diimpor (loading
+// .wasm ditangani otomatis oleh bundler).
 export class Engine {
   constructor(name: string, outputWidth: number, outputHeight: number)
   loadProjectJson(projectJson: string): void
@@ -31,6 +34,3 @@ export class Engine {
   duration(): number
   free(): void
 }
-
-/** Inisialisasi modul WASM. Wajib di-await sebelum memakai `Engine`. */
-export default function init(): Promise<void>

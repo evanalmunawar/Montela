@@ -23,8 +23,12 @@ function EnginePreview() {
         // package.json `build:wasm`), tidak ada di source control, jadi
         // tidak boleh ada import statis yang bisa gagal resolve sebelum
         // build itu dijalankan.
+        //
+        // Target wasm-pack yang dipakai adalah "bundler" (lihat
+        // package.json), yang tidak punya fungsi init()/default export --
+        // modul WASM-nya dianggap sudah siap pakai begitu diimpor, loading
+        // .wasm ditangani otomatis oleh bundler (Vite/Rollup).
         const wasm = await import('./wasm/montela_engine')
-        await wasm.default()
 
         if (cancelled) return
 
