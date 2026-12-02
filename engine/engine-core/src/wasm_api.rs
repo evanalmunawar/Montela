@@ -192,6 +192,32 @@ mod tests {
         assert_eq!(other.project.tracks().len(), 1);
     }
 
+    /// Regresi: JSON ini harus identik persis dengan yang ditulis manual di
+    /// `web/src/EnginePreview.tsx` (proof-of-concept render ke canvas).
+    /// Kalau test ini gagal karena perubahan skema `Project`/`Clip`, JSON di
+    /// sisi web itu juga harus diupdate mengikuti.
+    #[test]
+    fn hand_written_project_json_from_web_demo_deserializes_correctly() {
+        let json = r#"{
+            "name": "Preview Test",
+            "tracks": [
+                {
+                    "id": "v1",
+                    "kind": "Video",
+                    "name": "Video 1",
+                    "clips": [{"id": "c1", "source_id": "demo-red", "start_at": 0, "duration": 1000000, "source_in": 0}]
+                }
+            ]
+        }"#;
+
+        let mut engine = Engine::new("Placeholder", 64, 64);
+        engine.load_project_json(json).unwrap();
+
+        assert_eq!(engine.project.tracks().len(), 1);
+        assert_eq!(engine.project.tracks()[0].clips().len(), 1);
+        assert_eq!(engine.duration(), 1_000_000.0);
+    }
+
     #[test]
     fn load_project_json_rejects_invalid_json() {
         let mut engine = Engine::new("Test", 10, 10);

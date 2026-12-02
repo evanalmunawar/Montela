@@ -45,9 +45,6 @@ jobs:
   engine-wasm:
     name: Build engine to WASM
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -56,20 +53,36 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
-      - run: cargo build --target wasm32-unknown-unknown --verbose -p montela-engine-core
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      # Pakai wasm-pack (bukan cuma `cargo build --target wasm32-unknown-unknown`)
+      # supaya binding wasm-bindgen (wasm_api.rs) benar-benar di-generate jadi
+      # .js/.d.ts, bukan cuma dicek bisa dikompilasi -- ini jalur yang sama
+      # persis dipakai job `web` di bawah dan `npm run build:wasm` di lokal.
+      - run: wasm-pack build engine/engine-core --target bundler --out-dir ../../web/src/wasm --out-name montela_engine
 
   web:
     name: Build web (React + Vite)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
+    # Tidak depend ke job `engine-wasm` -- keduanya membangun WASM
+    # masing-masing secara independen (tidak share artifact), jadi dibiarkan
+    # jalan paralel supaya CI lebih cepat.
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npm run build
+      - working-directory: web
+        run: npm ci
+      - working-directory: web
+        run: npm run build

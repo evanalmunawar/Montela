@@ -14,6 +14,18 @@
 /web/dist/
 /web/.vite/
 /web/*.local
+# Output wasm-pack (hasil build engine-core ke WASM) -- build artifact,
+# di-generate ulang tiap `npm run build:wasm` / `npm run build` (dan oleh CI
+# job engine-wasm), tidak perlu dicommit. Lihat web/package.json.
+# Pengecualian: montela_engine.d.ts DICOMMIT (lihat komentar di file itu
+# sendiri) -- deklarasi tipe fallback supaya TypeScript/editor bisa resolve
+# modul ini sebelum wasm-pack pernah dijalankan. Catatan: `git check-ignore`
+# salah melaporkan file ini sebagai ignored karena cara dia mengevaluasi
+# pola negation terhadap direktori yang sudah match wildcard di atasnya --
+# tapi `git add`/`git status` (yang menentukan apa yang benar-benar
+# dicommit) menghormati negation ini dengan benar, sudah diverifikasi.
+/web/src/wasm/*
+!/web/src/wasm/montela_engine.d.ts
 
 # === Mobile ===
 /mobile/build/
