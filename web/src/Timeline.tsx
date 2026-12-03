@@ -108,9 +108,17 @@ function Timeline({ project, onChange }: TimelineProps) {
           <div className="timeline__track-label">{track.name}</div>
           <div className="timeline__track-lane">
             {track.clips.map((clip) => (
+              // Wrapper luar: hitbox drag & posisi sesungguhnya (left/width
+              // persis dari data start_at/duration, TANPA inset) -- supaya
+              // logic drag/snap (clampClipStartAt) selalu akurat terhadap
+              // posisi data asli. Kotak visual (.timeline__clip, di dalam)
+              // dikasih sedikit inset kiri-kanan supaya ada celah terlihat
+              // antar clip yang menempel pas (start_at bersebelahan persis),
+              // karena tanpa celah ini border dua clip yang numpuk jadi
+              // kelihatan menyatu/overlap padahal datanya sudah benar.
               <div
                 key={clip.id}
-                className={`timeline__clip${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}`}
+                className={`timeline__clip-hitbox${draggingClipId === clip.id ? ' timeline__clip-hitbox--dragging' : ''}`}
                 style={{
                   left: usToPx(clip.start_at),
                   width: usToPx(clip.duration),
@@ -119,7 +127,11 @@ function Timeline({ project, onChange }: TimelineProps) {
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
               >
-                {clip.source_id}
+                <div
+                  className={`timeline__clip${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}`}
+                >
+                  {clip.source_id}
+                </div>
               </div>
             ))}
           </div>
