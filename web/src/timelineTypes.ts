@@ -58,3 +58,47 @@ export function canPlaceClipAt(track: TrackData, clipId: string, newStartAt: Tim
   const moved: ClipData = { ...clip, start_at: newStartAt }
   return !track.clips.some((other) => other.id !== clipId && clipsOverlap(moved, other))
 }
+
+/**
+ * Posisi `start_at` terdekat ke `desiredStartAt` yang masih valid (tidak
+ * overlap clip lain, tidak negatif) untuk `clip` di `track`.
+ *
+ * Dipakai supaya drag terasa "menempel" ke tepi clip tetangga alih-alih
+ * macet di posisi valid terakhir: `canPlaceClipAt` saja bersifat
+ * all-or-nothing (menolak seluruh pergerakan begitu kandidat overlap),
+ * sehingga saat kursor terus bergerak melewati titik mentok, posisi clip
+ * berhenti ter-update padahal kursor mouse sudah jauh dari situ -- begitu
+ * user menggeser balik sedikit, clip terasa "melompat" karena delta
+ * pointer tidak lagi sinkron dengan posisi clip yang sebenarnya. Dengan
+ * clamp ke tepi terdekat di sini, posisi clip selalu sinkron dengan posisi
+ * kursor (menempel pas di batas), bukan nyangkut di titik sembarang.
+ */
+export function clampClipStartAt(track: TrackData, clipId: string, desiredStartAt: TimeUs): TimeUs {
+  const clip = track.clips.find((c) => c.id === clipId)
+  if (!clip) return desiredStartAt
+
+  let candidate = Math.max(0, desiredStartAt)
+
+  for (const other of track.clips) {
+    if (other.id === clipId) continue
+    const otherEnd = other.start_at + other.duration
+    const candidateEnd = candidate + clip.duration
+    const overlapsOther = candidate < otherEnd && other.start_at < candidateEnd
+    if (!overlapsOther) continue
+
+    // Tempel ke sisi yang lebih dekat dengan arah gerak: kalau posisi yang
+    // diinginkan ada di kiri other, tempel ke kiri other (candidateEnd =
+    // other.start_at); kalau di kanan, tempel ke kanan other (candidate =
+    // otherEnd). Dibandingkan posisi asal clip (bukan posisi yang diinginkan)
+    // supaya arah "menempel"-nya konsisten dengan arah drag.
+    if (desiredStartAt < clip.start_at) {
+      // Menggeser ke kiri: tempel tepat di kanan `other`.
+      candidate = Math.max(candidate, otherEnd)
+    } else {
+      // Menggeser ke kanan: tempel tepat di kiri `other`.
+      candidate = Math.min(candidate, other.start_at - clip.duration)
+    }
+  }
+
+  return Math.max(0, candidate)
+}

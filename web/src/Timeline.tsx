@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import type { ProjectData, TimeUs } from './timelineTypes'
-import { canPlaceClipAt } from './timelineTypes'
+import { clampClipStartAt } from './timelineTypes'
 
 /**
  * UI timeline dasar: menampilkan track & clip dari `ProjectData`, dan
@@ -9,9 +9,11 @@ import { canPlaceClipAt } from './timelineTypes'
  * `docs/roadmap.md` Fase 1).
  *
  * Drag dibatasi (clamped) supaya clip tidak bisa ditumpuk dengan clip lain
- * di track yang sama (`canPlaceClipAt`), dan tidak bisa ke `start_at` < 0.
- * Validasi dilakukan di sisi JS secara optimis saat drag (untuk feedback
- * instan), mengikuti aturan `Clip::overlaps` yang sama persis dengan Rust.
+ * di track yang sama, dan tidak bisa ke `start_at` < 0 -- lihat
+ * `clampClipStartAt` di `timelineTypes.ts` untuk alasan dipakai clamp-ke-tepi
+ * (bukan sekadar tolak pergerakan) supaya drag terasa menempel presisi ke
+ * batas clip tetangga, bukan "macet"/melompat. Mengikuti aturan
+ * `Clip::overlaps` yang sama persis dengan Rust.
  *
  * Pakai Pointer Events (bukan native HTML5 Drag and Drop API) supaya lebih
  * mudah mengontrol posisi kontinu dalam piksel dan konversinya ke
@@ -68,12 +70,12 @@ function Timeline({ project, onChange }: TimelineProps) {
 
       const deltaPx = event.clientX - drag.startPointerX
       const deltaUs = pxToUs(deltaPx)
-      const candidateStartAt = Math.max(0, drag.originalStartAt + deltaUs)
+      const desiredStartAt = Math.max(0, drag.originalStartAt + deltaUs)
 
       const track = project.tracks.find((t) => t.id === drag.trackId)
       if (!track) return
 
-      if (!canPlaceClipAt(track, drag.clipId, candidateStartAt)) return
+      const candidateStartAt = clampClipStartAt(track, drag.clipId, desiredStartAt)
 
       const nextProject: ProjectData = {
         ...project,
