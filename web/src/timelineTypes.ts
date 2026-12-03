@@ -102,3 +102,21 @@ export function clampClipStartAt(track: TrackData, clipId: string, desiredStartA
 
   return Math.max(0, candidate)
 }
+
+/**
+ * Total durasi project: posisi akhir clip paling jauh di seluruh track.
+ * Mirror persis `Project::duration` di `timeline.rs`. Dihitung murni di
+ * sisi JS (bukan lewat `Engine.duration()` WASM) supaya transport playback
+ * (lihat `PlaybackTransport.tsx`) tidak terikat harus ada instance Engine
+ * siap -- durasi project adalah properti data timeline murni, tidak perlu
+ * render apapun untuk dihitung.
+ */
+export function projectDurationUs(project: ProjectData): TimeUs {
+  let maxEnd = 0
+  for (const track of project.tracks) {
+    for (const clip of track.clips) {
+      maxEnd = Math.max(maxEnd, clip.start_at + clip.duration)
+    }
+  }
+  return maxEnd
+}

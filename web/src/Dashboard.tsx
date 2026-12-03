@@ -4,6 +4,7 @@ import EnginePreview from './EnginePreview'
 import Timeline from './Timeline'
 import ExportButton from './ExportButton'
 import AudioImport from './AudioImport'
+import PlaybackTransport from './PlaybackTransport'
 import type { ProjectData } from './timelineTypes'
 
 /**
@@ -43,7 +44,7 @@ function createDemoProject(): ProjectData {
 
 function Dashboard() {
   const [project, setProject] = useState<ProjectData>(createDemoProject)
-  const [positionUs] = useState(0)
+  const [positionUs, setPositionUs] = useState(0)
 
   return (
     <main className="placeholder">
@@ -51,6 +52,7 @@ function Dashboard() {
       <p>Video editor profesional, gratis, dibangun dari nol.</p>
       <p className="status">🚧 Dalam pengembangan awal</p>
       <EnginePreview project={project} positionUs={positionUs} />
+      <PlaybackTransport project={project} positionUs={positionUs} onPositionChange={setPositionUs} />
       <Timeline project={project} onChange={setProject} />
       <AudioImport project={project} onChange={setProject} />
       <ExportButton project={project} />

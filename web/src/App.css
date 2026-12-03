@@ -203,6 +203,35 @@
   background: #f59e0b;
 }
 
+.playback-transport {
+  margin-top: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.playback-transport button {
+  background: white;
+  color: #312e81;
+  font-weight: 600;
+  padding: 0.4rem 1.25rem;
+  border: none;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.playback-transport button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.playback-transport__time {
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.85);
+  font-variant-numeric: tabular-nums;
+}
+
 .audio-import {
   margin-top: 1rem;
 }
