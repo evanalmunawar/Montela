@@ -66,7 +66,10 @@ Pola yang dipakai konsisten: setiap "kemampuan" (decode, composite) didefinisika
 
 ## Build & deployment
 
-- Build web dan dokumentasi ke-host di `montela.evanalmunawar.my.id` (subdomain, bukan domain terpisah untuk saat ini).
+- Build web dan dokumentasi ke-host di `montela.evanalmunawar.my.id` (subdomain, bukan domain terpisah untuk saat ini), lewat **Cloudflare Pages** (Git integration, auto-deploy tiap push ke `main`).
+  - Root directory: `web`. Build output directory: `dist`.
+  - Build command: `bash scripts/cf-build.sh` (BUKAN `npm run build` langsung) — environment build Cloudflare Pages tidak punya Rust/wasm-pack terpasang secara default, padahal `npm run build` butuh itu (step `build:wasm`, lihat `package.json`). Script `web/scripts/cf-build.sh` install rustup + target `wasm32-unknown-unknown` + wasm-pack dulu (pola sama seperti di `.github/workflows/ci.yml`, sudah terbukti jalan di CI), baru menjalankan `npm run build` seperti biasa.
+  - Butuh `web/public/_redirects` (lihat poin landing page di atas) supaya routing SPA (`/dashboard`) tidak 404.
 - Build mobile/desktop dijalankan lewat **GitHub Actions**, bukan lokal, karena keterbatasan resource komputer development.
 
 ## Status saat ini
