@@ -2,6 +2,7 @@ import { useState } from 'react'
 import './App.css'
 import EnginePreview from './EnginePreview'
 import Timeline from './Timeline'
+import ExportButton from './ExportButton'
 import type { ProjectData } from './timelineTypes'
 
 /**
@@ -43,6 +44,7 @@ function Dashboard() {
       <p className="status">🚧 Dalam pengembangan awal</p>
       <EnginePreview project={project} positionUs={positionUs} />
       <Timeline project={project} onChange={setProject} />
+      <ExportButton project={project} />
     </main>
   )
 }
