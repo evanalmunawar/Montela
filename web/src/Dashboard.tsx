@@ -11,10 +11,11 @@ import type { ProjectData } from './timelineTypes'
  */
 
 /**
- * Project demo awal untuk UI timeline MVP: satu track video berisi 2 clip
- * yang keduanya memakai source demo yang sama ('demo-red', didaftarkan di
- * EnginePreview) -- cukup untuk membuktikan drag-drop & render ulang
- * bekerja, sebelum ada UI import media sungguhan.
+ * Project demo awal untuk UI timeline MVP: dua track video, keduanya
+ * berisi clip yang memakai source demo yang sama ('demo-red', didaftarkan
+ * di EnginePreview) -- cukup untuk membuktikan drag-drop (dalam track &
+ * antar track) dan render ulang bekerja, sebelum ada UI import media
+ * sungguhan.
  */
 function createDemoProject(): ProjectData {
   return {
@@ -28,6 +29,12 @@ function createDemoProject(): ProjectData {
           { id: 'c1', source_id: 'demo-red', start_at: 0, duration: 1_000_000, source_in: 0 },
           { id: 'c2', source_id: 'demo-red', start_at: 1_500_000, duration: 1_000_000, source_in: 0 },
         ],
+      },
+      {
+        id: 'v2',
+        kind: 'Video',
+        name: 'Video 2',
+        clips: [{ id: 'c3', source_id: 'demo-red', start_at: 500_000, duration: 800_000, source_in: 0 }],
       },
     ],
   }

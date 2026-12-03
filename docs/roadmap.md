@@ -36,7 +36,9 @@ Status per 2026-12-03.
 
 ## Fase 2 — Web fitur lanjutan
 
-- [ ] Multi-track (video + audio + teks)
+- [x] UI timeline multi-track (tambah/hapus track, drag clip antar track) — `Timeline.tsx`: drag vertikal pindah clip ke track lain (deteksi track di bawah kursor lewat bounding rect tiap lane), tetap snap presisi ke tepi clip tetangga di track tujuan (`clampClipStartAt`). Tombol tambah track (Video/Audio/Teks) & hapus track. **Catatan**: ini baru UI/data model saja — engine Rust belum punya decoder audio maupun text rendering (compositor baru handle visual: image/vector/video), jadi track Audio/Text yang ditambah di UI belum menghasilkan apa-apa saat render/export. Lihat 2 sub-item baru di bawah
+- [ ] Audio: decoder + mixing multi-track + sinkronisasi ke video
+- [ ] Text layer: render teks (posisi/font/warna dasar) ke frame
 - [ ] Transisi & efek dasar
 - [ ] Import/baca format template dari aplikasi lain (riset format dulu)
 - [ ] Export berbagai format/resolusi

@@ -1,19 +1,14 @@
 import { useCallback, useRef, useState } from 'react'
-import type { ProjectData, TimeUs } from './timelineTypes'
+import type { ProjectData, TimeUs, TrackData, TrackKind } from './timelineTypes'
 import { clampClipStartAt } from './timelineTypes'
 
 /**
- * UI timeline dasar: menampilkan track & clip dari `ProjectData`, dan
- * mendukung drag horizontal untuk menggeser `start_at` sebuah clip DI DALAM
- * track yang sama (belum mendukung pindah antar track -- lihat
- * `docs/roadmap.md` Fase 1).
- *
- * Drag dibatasi (clamped) supaya clip tidak bisa ditumpuk dengan clip lain
- * di track yang sama, dan tidak bisa ke `start_at` < 0 -- lihat
- * `clampClipStartAt` di `timelineTypes.ts` untuk alasan dipakai clamp-ke-tepi
- * (bukan sekadar tolak pergerakan) supaya drag terasa menempel presisi ke
- * batas clip tetangga, bukan "macet"/melompat. Mengikuti aturan
- * `Clip::overlaps` yang sama persis dengan Rust.
+ * UI timeline: menampilkan track & clip dari `ProjectData`, mendukung:
+ * - drag horizontal untuk menggeser `start_at` sebuah clip di dalam track
+ *   yang sama (snap presisi ke tepi clip tetangga, lihat `clampClipStartAt`)
+ * - drag vertikal untuk MEMINDAHKAN clip ke track lain (lihat
+ *   `findTrackIdAtPointerY` & penanganannya di `handlePointerMove`)
+ * - tambah track baru (pilih kind Video/Audio/Text) dan hapus track
  *
  * Pakai Pointer Events (bukan native HTML5 Drag and Drop API) supaya lebih
  * mudah mengontrol posisi kontinu dalam piksel dan konversinya ke
@@ -32,7 +27,7 @@ function pxToUs(px: number): TimeUs {
 }
 
 interface DragState {
-  trackId: string
+  originTrackId: string
   clipId: string
   pointerId: number
   startPointerX: number
@@ -44,15 +39,46 @@ interface TimelineProps {
   onChange: (project: ProjectData) => void
 }
 
+let nextTrackSeq = 1
+
 function Timeline({ project, onChange }: TimelineProps) {
   const dragRef = useRef<DragState | null>(null)
   const [draggingClipId, setDraggingClipId] = useState<string | null>(null)
+  // Posisi track lane (id -> bounding rect) dikumpulkan tiap pointer move
+  // lewat ref callback, dipakai untuk menentukan track mana yang ada di
+  // bawah kursor saat drag vertikal (pindah track) -- lihat
+  // `findTrackIdAtPointerY`.
+  const laneRectsRef = useRef<Map<string, DOMRect>>(new Map())
+
+  const registerLaneRef = useCallback(
+    (trackId: string) => (el: HTMLDivElement | null) => {
+      if (el) {
+        laneRectsRef.current.set(trackId, el.getBoundingClientRect())
+      } else {
+        laneRectsRef.current.delete(trackId)
+      }
+    },
+    [],
+  )
+
+  const findTrackIdAtPointerY = useCallback((clientY: number): string | null => {
+    for (const [trackId, rect] of laneRectsRef.current) {
+      if (clientY >= rect.top && clientY <= rect.bottom) return trackId
+    }
+    return null
+  }, [])
 
   const handlePointerDown = useCallback(
     (trackId: string, clipId: string, startAt: TimeUs) => (event: React.PointerEvent<HTMLDivElement>) => {
       event.currentTarget.setPointerCapture(event.pointerId)
+      // Refresh posisi semua lane di awal drag (bisa berubah kalau timeline
+      // baru di-scroll/track ditambah sejak render terakhir).
+      for (const trackId of project.tracks.map((t) => t.id)) {
+        const el = document.querySelector<HTMLDivElement>(`[data-track-lane="${trackId}"]`)
+        if (el) laneRectsRef.current.set(trackId, el.getBoundingClientRect())
+      }
       dragRef.current = {
-        trackId,
+        originTrackId: trackId,
         clipId,
         pointerId: event.pointerId,
         startPointerX: event.clientX,
@@ -60,7 +86,7 @@ function Timeline({ project, onChange }: TimelineProps) {
       }
       setDraggingClipId(clipId)
     },
-    [],
+    [project.tracks],
   )
 
   const handlePointerMove = useCallback(
@@ -68,29 +94,62 @@ function Timeline({ project, onChange }: TimelineProps) {
       const drag = dragRef.current
       if (!drag || drag.pointerId !== event.pointerId) return
 
+      const sourceTrack = project.tracks.find((t) => t.id === drag.originTrackId)
+      const clip = sourceTrack?.clips.find((c) => c.id === drag.clipId)
+      if (!sourceTrack || !clip) return
+
       const deltaPx = event.clientX - drag.startPointerX
       const deltaUs = pxToUs(deltaPx)
       const desiredStartAt = Math.max(0, drag.originalStartAt + deltaUs)
 
-      const track = project.tracks.find((t) => t.id === drag.trackId)
-      if (!track) return
+      // Track tujuan: track yang ada di bawah kursor saat ini, kalau tidak
+      // ketemu (kursor di luar semua lane) tetap pakai track asal clip
+      // (drag.originTrackId), BUKAN track tempat clip berada sekarang
+      // (which, setelah pindah, sudah berubah) -- supaya kalau kursor
+      // kembali ke track asal, clip juga kembali, bukan nyangkut di track
+      // yang terakhir sempat disinggahi.
+      const targetTrackId = findTrackIdAtPointerY(event.clientY) ?? drag.originTrackId
+      const targetTrack = project.tracks.find((t) => t.id === targetTrackId) ?? sourceTrack
 
-      const candidateStartAt = clampClipStartAt(track, drag.clipId, desiredStartAt)
+      const isSameTrack = targetTrack.id === sourceTrack.id
+      // Saat mengevaluasi constraint overlap di track tujuan: kalau pindah
+      // track, clip ini belum ada di sana sama sekali, jadi tidak perlu
+      // exclude id-nya sendiri (clampClipStartAt sudah menangani "exclude
+      // by id" dengan aman walau id tidak ditemukan di track tujuan).
+      const candidateStartAt = clampClipStartAt(targetTrack, clip.id, desiredStartAt)
 
       const nextProject: ProjectData = {
         ...project,
-        tracks: project.tracks.map((t) =>
-          t.id !== drag.trackId
-            ? t
-            : {
-                ...t,
-                clips: t.clips.map((c) => (c.id === drag.clipId ? { ...c, start_at: candidateStartAt } : c)),
-              },
-        ),
+        tracks: project.tracks.map((t) => {
+          if (isSameTrack) {
+            if (t.id !== sourceTrack.id) return t
+            return {
+              ...t,
+              clips: t.clips.map((c) => (c.id === clip.id ? { ...c, start_at: candidateStartAt } : c)),
+            }
+          }
+          if (t.id === sourceTrack.id) {
+            return { ...t, clips: t.clips.filter((c) => c.id !== clip.id) }
+          }
+          if (t.id === targetTrack.id) {
+            return { ...t, clips: [...t.clips, { ...clip, start_at: candidateStartAt }] }
+          }
+          return t
+        }),
       }
       onChange(nextProject)
+
+      // Drag berikutnya harus dihitung dari track yang sekarang jadi rumah
+      // clip ini, supaya delta horizontal tetap benar kalau clip sudah
+      // pindah track.
+      dragRef.current = {
+        ...drag,
+        originTrackId: targetTrack.id,
+        startPointerX: event.clientX,
+        originalStartAt: candidateStartAt,
+      }
     },
-    [project, onChange],
+    [project, onChange, findTrackIdAtPointerY],
   )
 
   const handlePointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
@@ -101,12 +160,39 @@ function Timeline({ project, onChange }: TimelineProps) {
     }
   }, [])
 
+  const handleAddTrack = useCallback(
+    (kind: TrackKind) => {
+      const id = `track-${nextTrackSeq++}`
+      const newTrack: TrackData = { id, kind, name: `${kind} ${project.tracks.length + 1}`, clips: [] }
+      onChange({ ...project, tracks: [...project.tracks, newTrack] })
+    },
+    [project, onChange],
+  )
+
+  const handleRemoveTrack = useCallback(
+    (trackId: string) => {
+      onChange({ ...project, tracks: project.tracks.filter((t) => t.id !== trackId) })
+    },
+    [project, onChange],
+  )
+
   return (
     <div className="timeline">
       {project.tracks.map((track) => (
         <div key={track.id} className="timeline__track" style={{ height: TRACK_HEIGHT }}>
-          <div className="timeline__track-label">{track.name}</div>
-          <div className="timeline__track-lane">
+          <div className="timeline__track-label">
+            <span>{track.name}</span>
+            <button
+              type="button"
+              className="timeline__track-remove"
+              onClick={() => handleRemoveTrack(track.id)}
+              aria-label={`Hapus track ${track.name}`}
+              title={`Hapus track ${track.name}`}
+            >
+              ×
+            </button>
+          </div>
+          <div className="timeline__track-lane" data-track-lane={track.id} ref={registerLaneRef(track.id)}>
             {track.clips.map((clip) => (
               // Wrapper luar: hitbox drag & posisi sesungguhnya (left/width
               // persis dari data start_at/duration, TANPA inset) -- supaya
@@ -137,6 +223,19 @@ function Timeline({ project, onChange }: TimelineProps) {
           </div>
         </div>
       ))}
+
+      <div className="timeline__add-track">
+        <span>Tambah track:</span>
+        <button type="button" onClick={() => handleAddTrack('Video')}>
+          + Video
+        </button>
+        <button type="button" onClick={() => handleAddTrack('Audio')}>
+          + Audio
+        </button>
+        <button type="button" onClick={() => handleAddTrack('Text')}>
+          + Teks
+        </button>
+      </div>
     </div>
   )
 }
