@@ -61,7 +61,7 @@ Pola yang dipakai konsisten: setiap "kemampuan" (decode, composite) didefinisika
 
 - Vite dipilih (bukan Next.js) karena bagian app editor (timeline, compositing, render) adalah aplikasi app-like (seperti Figma/CapCut web), bukan halaman yang butuh SSR.
 - React untuk ekosistem UI kompleks (timeline drag-drop, virtualized list, state management berat).
-- Web punya landing page terpisah (bukan langsung masuk ke app editor) khusus untuk SEO — detail struktur routing menyusul saat dikerjakan, lihat `roadmap.md` Fase 1.
+- Web punya landing page untuk SEO (bukan langsung masuk ke app editor) — **satu domain, beda path**, bukan domain/subdomain terpisah: `montela.evanalmunawar.my.id/` = landing (`Landing.tsx`), `montela.evanalmunawar.my.id/dashboard` = app editor (`Dashboard.tsx`). Routing client-side pakai `react-router-dom` (`App.tsx` jadi router shell berisi `<BrowserRouter>`/`<Routes>`). Karena ini SPA (bukan SSR), deploy ke Cloudflare Pages perlu `web/public/_redirects` (`/* /index.html 200`) supaya path seperti `/dashboard` tidak 404 saat diakses langsung (reload, direct link) — Cloudflare Pages harus tetap serve `index.html` dan biarkan react-router yang menentukan halaman mana yang dirender.
 - Engine Rust dikompilasi ke WASM lewat `wasm-pack` (lihat bagian Engine di atas), dibuild sebagai langkah terpisah sebelum `vite build` (`npm run build:wasm`). Hasil build (`web/src/wasm/*.js`/`*.wasm`) adalah build artifact, tidak dicommit — kecuali `montela_engine.d.ts` (placeholder type declaration, ditimpa wasm-pack tiap build nyata, lihat komentar di file itu & di `.gitignore`).
 
 ## Build & deployment

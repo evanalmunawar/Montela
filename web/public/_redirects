@@ -1,0 +1,5 @@
+# Cloudflare Pages SPA fallback: route non-file requests ke index.html
+# supaya client-side routing (react-router, lihat App.tsx) menangani path
+# seperti /dashboard, bukan Cloudflare Pages mengembalikan 404 saat path itu
+# diakses langsung (reload browser / direct link / shared link).
+/*  /index.html  200

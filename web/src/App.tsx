@@ -1,44 +1,23 @@
-import { useState } from 'react'
-import './App.css'
-import EnginePreview from './EnginePreview'
-import Timeline from './Timeline'
-import type { ProjectData } from './timelineTypes'
+import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import Landing from './Landing'
+import Dashboard from './Dashboard'
 
 /**
- * Project demo awal untuk UI timeline MVP: satu track video berisi 2 clip
- * yang keduanya memakai source demo yang sama ('demo-red', didaftarkan di
- * EnginePreview) -- cukup untuk membuktikan drag-drop & render ulang
- * bekerja, sebelum ada UI import media sungguhan.
+ * Root routing: landing SEO-friendly di '/' (lihat Landing.tsx), app editor
+ * di '/dashboard' (lihat Dashboard.tsx) -- satu domain, beda path, sesuai
+ * keputusan arsitektur (lihat docs/architecture.md). Dideploy sebagai SPA
+ * ke Cloudflare Pages dengan fallback _redirects supaya /dashboard (dan
+ * path lain) tetap serve index.html, bukan 404, saat diakses langsung
+ * (reload / direct link) -- lihat public/_redirects.
  */
-function createDemoProject(): ProjectData {
-  return {
-    name: 'Demo Project',
-    tracks: [
-      {
-        id: 'v1',
-        kind: 'Video',
-        name: 'Video 1',
-        clips: [
-          { id: 'c1', source_id: 'demo-red', start_at: 0, duration: 1_000_000, source_in: 0 },
-          { id: 'c2', source_id: 'demo-red', start_at: 1_500_000, duration: 1_000_000, source_in: 0 },
-        ],
-      },
-    ],
-  }
-}
-
 function App() {
-  const [project, setProject] = useState<ProjectData>(createDemoProject)
-  const [positionUs] = useState(0)
-
   return (
-    <main className="placeholder">
-      <h1>Montela</h1>
-      <p>Video editor profesional, gratis, dibangun dari nol.</p>
-      <p className="status">🚧 Dalam pengembangan awal</p>
-      <EnginePreview project={project} positionUs={positionUs} />
-      <Timeline project={project} onChange={setProject} />
-    </main>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/dashboard" element={<Dashboard />} />
+      </Routes>
+    </BrowserRouter>
   )
 }
 
