@@ -1,14 +1,20 @@
 import { useRef, useState } from 'react'
-import { BufferTarget, CanvasSource, Output, Quality, WebMOutputFormat } from 'mediabunny'
+import { AudioBufferSource, BufferTarget, CanvasSource, Output, Quality, WebMOutputFormat } from 'mediabunny'
 import type { ProjectData } from './timelineTypes'
+import { projectDurationUs } from './timelineTypes'
 import { importWasm, createRedPng1x1 } from './engineDemoSource'
 import { isExportSupported } from './webCodecsSupport'
+import { mixdownProjectAudio } from './audioMixdown'
 
 /**
- * Export video sederhana: render SELURUH durasi `project` frame-by-frame
- * lewat engine WASM (reuse pola yang sama seperti EnginePreview: Engine ->
- * renderAt -> RGBA -> canvas), lalu encode jadi satu file WebM (VP9) lewat
- * Mediabunny (wrapper di atas WebCodecs API browser) dan trigger download.
+ * Export video (+ audio kalau ada): render SELURUH durasi `project`
+ * frame-by-frame lewat engine WASM (reuse pola yang sama seperti
+ * EnginePreview: Engine -> renderAt -> RGBA -> canvas) untuk video, dan
+ * mixdown semua track Audio jadi satu AudioBuffer (lihat
+ * `audioMixdown.ts`) untuk audio, lalu encode jadi satu file WebM
+ * (VP9 + Opus) lewat Mediabunny (wrapper di atas WebCodecs API browser)
+ * dan trigger download. Kalau tidak ada clip audio sama sekali, audio
+ * track di-skip -- export tetap video-only seperti sebelumnya.
  *
  * Kenapa WebM + Mediabunny (bukan ffmpeg.wasm): WebCodecs adalah encoder
  * NATIVE browser (tidak perlu download library encoder ~20-30MB seperti
@@ -53,7 +59,10 @@ function ExportButton({ project }: ExportButtonProps) {
       engine.registerSource('demo-red', 'png', redPng)
       engine.loadProjectJson(JSON.stringify(project))
 
-      const durationUs = engine.duration()
+      // Dihitung dari data project (projectDurationUs), bukan engine.duration()
+      // -- satu sumber kebenaran yang sama dipakai juga oleh PlaybackTransport,
+      // dan tidak terikat instance Engine WASM tertentu.
+      const durationUs = projectDurationUs(project)
       if (durationUs <= 0) {
         throw new Error('Project kosong (durasi 0), tidak ada yang bisa di-export')
       }
@@ -67,6 +76,12 @@ function ExportButton({ project }: ExportButtonProps) {
       const ctx = canvas.getContext('2d')
       if (!ctx) throw new Error('canvas 2d context tidak tersedia')
 
+      // Mixdown audio SEBELUM output dibuat: kalau tidak ada clip audio sama
+      // sekali (atau semua source belum ter-decode), audioBuffer bernilai
+      // null dan audio track di-skip -- export tetap jalan video-only,
+      // sama seperti sebelum fitur audio ada.
+      const audioBuffer = await mixdownProjectAudio(project, durationUs)
+
       const output = new Output({
         format: new WebMOutputFormat(),
         target: new BufferTarget(),
@@ -76,7 +91,19 @@ function ExportButton({ project }: ExportButtonProps) {
         quality: new Quality('medium'),
       })
       output.addVideoTrack(videoSource)
+
+      let audioSource: AudioBufferSource | null = null
+      if (audioBuffer) {
+        audioSource = new AudioBufferSource({ codec: 'opus', quality: new Quality('medium') })
+        output.addAudioTrack(audioSource)
+      }
+
       await output.start()
+
+      if (audioSource && audioBuffer) {
+        await audioSource.add(audioBuffer)
+        audioSource.close()
+      }
 
       const frameDurationUs = 1_000_000 / FPS
       const totalFrames = Math.max(1, Math.ceil(durationUs / frameDurationUs))
