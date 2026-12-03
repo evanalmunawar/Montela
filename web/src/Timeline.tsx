@@ -214,9 +214,9 @@ function Timeline({ project, onChange }: TimelineProps) {
                 onPointerUp={handlePointerUp}
               >
                 <div
-                  className={`timeline__clip${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}`}
+                  className={`timeline__clip timeline__clip--${track.kind.toLowerCase()}${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}`}
                 >
-                  {clip.source_id}
+                  {typeof clip.source_name === 'string' ? clip.source_name : clip.source_id}
                 </div>
               </div>
             ))}

@@ -194,3 +194,42 @@
 .timeline__clip--dragging {
   background: #38bdf8;
 }
+
+.timeline__clip--audio {
+  background: #22c55e;
+}
+
+.timeline__clip--text {
+  background: #f59e0b;
+}
+
+.audio-import {
+  margin-top: 1rem;
+}
+
+.audio-import button {
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: white;
+  border-radius: 999px;
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.audio-import button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.audio-import__hint {
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.audio-import__error {
+  color: #fecaca;
+  max-width: 28rem;
+  margin-top: 0.5rem;
+}
