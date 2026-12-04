@@ -12,10 +12,16 @@
 //!   konsep "satu frame pada satu posisi waktu" -- lihat komentar di
 //!   `audio.rs`. Jalur web menangani audio di sisi JS (Web Audio API),
 //!   BUKAN lewat modul ini -- lihat `docs/architecture.md`.
+//! - `text` — rendering teks (`TextLayer` di `timeline.rs`) ke frame RGBA
+//!   lewat resvg (bangun SVG `<text>` + font di-embed, pure Rust, WASM-safe).
+//!   Bukan `FrameDecoder` (tidak ada file eksternal/`source_id` yang
+//!   di-resolve) -- dipanggil langsung oleh `compositor.rs` untuk clip yang
+//!   punya field `text: Some(..)`.
 //! - `registry` — `SourceRegistry`, menghubungkan `source_id` di timeline ke
 //!   decoder konkret yang tepat (otomatis dipilih dari ekstensi file).
 //!   Scope saat ini: hanya media visual (image/vector/video) -- audio belum
-//!   diintegrasikan ke registry/compositor, lihat `docs/roadmap.md`.
+//!   diintegrasikan ke registry/compositor, lihat `docs/roadmap.md`. Teks
+//!   tidak lewat registry sama sekali (lihat poin `text` di atas).
 //!
 //! Semua decoder VISUAL mengimplementasikan trait `FrameDecoder` (lihat
 //! `source.rs`) supaya compositing/timeline tidak perlu tahu detail decoder
@@ -26,9 +32,11 @@ pub mod audio;
 pub mod image;
 pub mod registry;
 pub mod source;
+pub mod text;
 pub mod vector;
 pub mod video;
 
 pub use audio::{AudioData, AudioDecoder, AudioError, AudioMetadata};
 pub use registry::SourceRegistry;
 pub use source::{Dimensions, FrameDecoder, MediaError, MediaKind, MediaMetadata};
+pub use text::render_text_layer;

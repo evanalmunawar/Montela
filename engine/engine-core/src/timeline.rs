@@ -96,6 +96,51 @@ impl Default for Transform {
     }
 }
 
+/// Horizontal alignment teks relatif terhadap lebar frame output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Konten & gaya satu layer teks, melekat langsung ke sebuah `Clip` (bukan
+/// file eksternal lewat `source_id`/`SourceRegistry` seperti media lain).
+///
+/// Dirender lewat `media/text.rs::render_text_layer()`, dipanggil langsung
+/// oleh `compositor.rs` saat sebuah clip punya `text: Some(..)` -- lihat
+/// komentar di `Clip::text` untuk kenapa field ini terpisah dari `source_id`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextLayer {
+    /// Isi teks yang ditampilkan. Boleh multi-baris (`\n`).
+    pub content: String,
+    /// Ukuran font dalam pixel (tinggi em), bukan "point" seperti di software
+    /// desain grafis cetak -- konsisten dengan satuan semua geometri lain di
+    /// engine ini (pixel, lihat `ShapeGeometry` di `mask.rs`).
+    pub font_size: f64,
+    /// Warna teks RGBA8 (bukan `AnimatedValue` -- keyframe warna teks adalah
+    /// peningkatan lanjutan, belum didukung fase ini).
+    pub color: [u8; 4],
+    pub align: TextAlign,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl TextLayer {
+    /// Buat `TextLayer` dengan gaya default yang masuk akal: putih solid,
+    /// rata tengah, tidak bold/italic.
+    pub fn new(content: impl Into<String>, font_size: f64) -> Self {
+        Self {
+            content: content.into(),
+            font_size,
+            color: [255, 255, 255, 255],
+            align: TextAlign::Center,
+            bold: false,
+            italic: false,
+        }
+    }
+}
+
 /// Satu potongan media di dalam track.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
@@ -150,6 +195,21 @@ pub struct Clip {
     /// field ini.
     #[serde(default)]
     pub group_id: Option<Id>,
+    /// Layer teks opsional. Kalau `Some`, clip ini dirender sebagai teks
+    /// (lewat `media/text.rs::render_text_layer`) alih-alih mencoba
+    /// me-resolve `source_id` lewat `SourceResolver` seperti clip media
+    /// biasa — lihat `compositor.rs::render_at`.
+    ///
+    /// `source_id` tetap wajib diisi (konsisten dengan constructor
+    /// `Clip::new`, dan supaya UI tetap bisa memakainya sebagai identifier
+    /// unik clip teks di timeline kalau perlu), tapi TIDAK dipakai untuk
+    /// resolve decoder saat `text` ada — isinya diabaikan compositor untuk
+    /// clip semacam ini.
+    ///
+    /// `None` adalah default untuk clip media biasa maupun file project
+    /// lama (`#[serde(default)]`) yang belum punya field ini.
+    #[serde(default)]
+    pub text: Option<TextLayer>,
 }
 
 /// Nilai default untuk field `speed`: kecepatan normal (1.0x) konstan.
@@ -174,7 +234,19 @@ impl Clip {
             speed: default_speed(),
             mask: None,
             group_id: None,
+            text: None,
         })
+    }
+
+    /// Helper untuk membuat clip teks: `source_id` di-generate otomatis
+    /// (lihat dokumentasi `Clip::text`, tidak dipakai untuk resolve decoder),
+    /// `text` langsung diisi. Dipakai supaya pemanggil tidak perlu
+    /// memikirkan `source_id` palsu untuk clip teks secara manual.
+    pub fn new_text(id: impl Into<Id>, start_at: TimeUs, duration: TimeUs, text: TextLayer) -> Result<Self, TimelineError> {
+        let id = id.into();
+        let mut clip = Self::new(id.clone(), format!("text:{id}"), start_at, duration)?;
+        clip.text = Some(text);
+        Ok(clip)
     }
 
     /// Waktu relatif terhadap awal clip ini, dipakai untuk mengevaluasi

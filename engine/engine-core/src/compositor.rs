@@ -14,6 +14,7 @@
 
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
+use crate::media::text::render_text_layer;
 use crate::timeline::{Clip, Project, TimeUs, Transform};
 
 /// Menyediakan akses ke `FrameDecoder` berdasarkan `source_id` sebuah clip.
@@ -63,21 +64,33 @@ impl Compositor {
                 continue;
             };
 
-            let decoder = resolver
-                .resolve(&clip.source_id)
-                .ok_or_else(|| CompositeError::SourceNotResolved {
-                    source_id: clip.source_id.clone(),
-                })?;
+            // Clip teks (`clip.text: Some(..)`) dirender langsung dari
+            // konten/style yang disimpan di timeline, TIDAK lewat
+            // SourceResolver -- tidak ada file eksternal untuk di-resolve,
+            // `source_id`-nya diabaikan di sini (lihat dokumentasi
+            // `Clip::text` di timeline.rs). Ukuran frame teks selalu
+            // mengikuti `output_size` compositor (bukan ukuran source
+            // intrinsik seperti video/gambar), supaya posisi/alignment-nya
+            // konsisten dengan kanvas output.
+            let frame = if let Some(text_layer) = &clip.text {
+                render_text_layer(text_layer, self.output_size).map_err(CompositeError::Decode)?
+            } else {
+                let decoder = resolver
+                    .resolve(&clip.source_id)
+                    .ok_or_else(|| CompositeError::SourceNotResolved {
+                        source_id: clip.source_id.clone(),
+                    })?;
 
-            // Posisi di source media: memperhitungkan titik trim (source_in)
-            // DAN speed ramping lewat integrasi kurva speed (lihat
-            // Clip::source_position_at di timeline.rs). Tanpa speed ramping
-            // (speed konstan 1.0x), ini setara dengan kalkulasi linear biasa
-            // (posisi timeline - start_at + source_in).
-            let source_position = clip.source_position_at(position);
-            let frame = decoder
-                .decode_at(source_position)
-                .map_err(CompositeError::Decode)?;
+                // Posisi di source media: memperhitungkan titik trim (source_in)
+                // DAN speed ramping lewat integrasi kurva speed (lihat
+                // Clip::source_position_at di timeline.rs). Tanpa speed ramping
+                // (speed konstan 1.0x), ini setara dengan kalkulasi linear biasa
+                // (posisi timeline - start_at + source_in).
+                let source_position = clip.source_position_at(position);
+                decoder
+                    .decode_at(source_position)
+                    .map_err(CompositeError::Decode)?
+            };
 
             // Evaluasi keyframe transform pada waktu relatif terhadap clip
             // (bukan waktu absolut project) — lihat dokumentasi `Transform`
@@ -825,6 +838,81 @@ mod tests {
 
         let requested = resolver.decoders["vid"].requested_positions.borrow();
         assert_eq!(requested.as_slice(), &[600]);
+    }
+
+    /// Test integrasi end-to-end clip teks: compositor merender `TextLayer`
+    /// langsung (tanpa lewat SourceResolver sama sekali, resolver kosong
+    /// sengaja dipakai untuk membuktikan itu) dan hasilnya bisa di-blend
+    /// bersama clip media biasa di track lain, sama seperti overlay lainnya.
+    #[test]
+    fn render_at_renders_text_clip_without_source_resolver() {
+        use crate::timeline::{TextAlign, TextLayer};
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Text, "Teks");
+        let text = TextLayer {
+            content: "Hi".to_string(),
+            font_size: 20.0,
+            color: [255, 255, 255, 255],
+            align: TextAlign::Center,
+            bold: false,
+            italic: false,
+        };
+        track
+            .add_clip(Clip::new_text("c1", 0, 1_000, text).unwrap())
+            .unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(Dimensions { width: 50, height: 30 });
+        // Resolver kosong -- kalau compositor keliru memanggil resolve()
+        // untuk clip teks, test ini akan gagal dengan SourceNotResolved.
+        let mut resolver = TestResolver { decoders: HashMap::new() };
+
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        let has_visible_pixel = frame.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 10);
+        assert!(has_visible_pixel, "teks seharusnya menghasilkan pixel yang terlihat di canvas output");
+    }
+
+    /// Test integrasi: clip teks di track atas di-blend di atas clip media
+    /// biasa di track bawah, membuktikan teks ikut pipeline blend_onto yang
+    /// sama seperti overlay visual lainnya (image/vector/video).
+    #[test]
+    fn render_at_blends_text_clip_over_media_track() {
+        use crate::timeline::{TextAlign, TextLayer};
+
+        let mut project = Project::new("Test");
+
+        let mut bottom = Track::new("t1", TrackKind::Video, "Background");
+        bottom.add_clip(Clip::new("c1", "red", 0, 1_000).unwrap()).unwrap();
+        project.add_track(bottom);
+
+        let mut top = Track::new("t2", TrackKind::Text, "Teks");
+        let text = TextLayer {
+            content: "Overlay".to_string(),
+            font_size: 15.0,
+            color: [255, 255, 255, 255],
+            align: TextAlign::Center,
+            bold: false,
+            italic: false,
+        };
+        top.add_clip(Clip::new_text("c2", 0, 1_000, text).unwrap()).unwrap();
+        project.add_track(top);
+
+        let compositor = Compositor::new(Dimensions { width: 60, height: 30 });
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "red".to_string(),
+                SolidColorDecoder {
+                    size: Dimensions { width: 60, height: 30 },
+                    rgba: [255, 0, 0, 255],
+                },
+            )]),
+        };
+
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        // Background merah harus tetap terlihat di pojok (area tanpa teks),
+        // membuktikan background tidak tertimpa penuh oleh canvas teks.
+        assert_eq!(&frame.rgba[0..4], &[255, 0, 0, 255], "background merah seharusnya tetap terlihat di pojok");
     }
 
     #[test]
