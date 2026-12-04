@@ -9,6 +9,7 @@
 use wasm_bindgen::prelude::*;
 
 pub mod compositor;
+pub mod effects;
 pub mod keyframe;
 pub mod mask;
 pub mod media;

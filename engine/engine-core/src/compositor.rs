@@ -12,6 +12,7 @@
 //! trait `SourceResolver`, supaya compositor ini tetap independen dari
 //! cara project menyimpan koleksi source media-nya.
 
+use crate::effects::{apply_effects, resolve_effects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::text::render_text_layer;
@@ -174,8 +175,19 @@ fn render_clip_frame(
         frame
     };
 
+    // Efek warna/blur (jika ada) diterapkan pada frame ASLI (sebelum
+    // scale), sama alasannya seperti mask: blur beroperasi di resolusi
+    // pixel source, bukan hasil scale, supaya radius blur dalam pixel
+    // konsisten tidak peduli berapapun scale clip-nya.
+    let with_effects = if let Some(effects) = &clip.effects {
+        let resolved_effects = resolve_effects(effects, relative_time);
+        apply_effects(&masked, &resolved_effects)
+    } else {
+        masked
+    };
+
     let resolved = resolve_transform(&clip.transform, relative_time);
-    let transformed = apply_transform(&masked, &resolved);
+    let transformed = apply_transform(&with_effects, &resolved);
     Ok((transformed, resolved))
 }
 
@@ -911,6 +923,38 @@ mod tests {
 
         let requested = resolver.decoders["vid"].requested_positions.borrow();
         assert_eq!(requested.as_slice(), &[600]);
+    }
+
+    /// Test integrasi end-to-end: clip dengan `effects.grayscale = 1.0`
+    /// harus menghasilkan output grayscale penuh lewat `render_at`, bukan
+    /// cuma lewat pemanggilan langsung `apply_effects` -- membuktikan
+    /// `render_clip_frame` benar-benar mengevaluasi & menerapkan `clip.effects`.
+    #[test]
+    fn render_at_applies_clip_effects_grayscale() {
+        use crate::effects::Effects;
+        use crate::keyframe::AnimatedValue;
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "V1");
+        let mut clip = Clip::new("c1", "orange", 0, 1_000).unwrap();
+        clip.effects = Some(Effects {
+            grayscale: AnimatedValue::constant(1.0),
+            ..Effects::identity()
+        });
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "orange".to_string(),
+                SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [255, 128, 0, 255] },
+            )]),
+        };
+
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        assert_eq!(frame.rgba[0], frame.rgba[1], "grayscale penuh: R harus sama dengan G di output akhir");
+        assert_eq!(frame.rgba[1], frame.rgba[2], "grayscale penuh: G harus sama dengan B di output akhir");
     }
 
     /// Test integrasi crossfade: dua clip warna solid berbeda (merah lalu

@@ -221,6 +221,12 @@ pub struct Clip {
     /// sama seperti `transition_in`.
     #[serde(default)]
     pub transition_out: Option<crate::transition::TransitionOut>,
+    /// Efek warna & blur dasar (brightness/contrast/saturation/grayscale/
+    /// blur), semua bisa di-keyframe -- lihat `effects.rs`. `None` (default
+    /// clip baru maupun file project lama, `#[serde(default)]`) berarti
+    /// tidak ada efek diterapkan sama sekali.
+    #[serde(default)]
+    pub effects: Option<crate::effects::Effects>,
 }
 
 /// Nilai default untuk field `speed`: kecepatan normal (1.0x) konstan.
@@ -248,6 +254,7 @@ impl Clip {
             text: None,
             transition_in: None,
             transition_out: None,
+            effects: None,
         })
     }
 
