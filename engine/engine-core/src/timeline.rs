@@ -210,6 +210,17 @@ pub struct Clip {
     /// lama (`#[serde(default)]`) yang belum punya field ini.
     #[serde(default)]
     pub text: Option<TextLayer>,
+    /// Transisi di AWAL clip ini (crossfade dengan clip sebelumnya di track
+    /// yang sama, atau fade-from-black) -- lihat `transition.rs` untuk
+    /// penjelasan lengkap kenapa ini tidak membuat clip benar-benar overlap
+    /// di data timeline. `None` (default clip baru maupun file project lama,
+    /// `#[serde(default)]`) berarti clip muncul langsung tanpa transisi.
+    #[serde(default)]
+    pub transition_in: Option<crate::transition::TransitionIn>,
+    /// Transisi di AKHIR clip ini (fade-to-black). `None` adalah default,
+    /// sama seperti `transition_in`.
+    #[serde(default)]
+    pub transition_out: Option<crate::transition::TransitionOut>,
 }
 
 /// Nilai default untuk field `speed`: kecepatan normal (1.0x) konstan.
@@ -235,6 +246,8 @@ impl Clip {
             mask: None,
             group_id: None,
             text: None,
+            transition_in: None,
+            transition_out: None,
         })
     }
 

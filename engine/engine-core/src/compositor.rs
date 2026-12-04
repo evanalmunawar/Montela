@@ -16,6 +16,7 @@ use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::text::render_text_layer;
 use crate::timeline::{Clip, Project, TimeUs, Transform};
+use crate::transition::{transition_progress, TransitionIn};
 
 /// Menyediakan akses ke `FrameDecoder` berdasarkan `source_id` sebuah clip.
 ///
@@ -64,57 +65,129 @@ impl Compositor {
                 continue;
             };
 
-            // Clip teks (`clip.text: Some(..)`) dirender langsung dari
-            // konten/style yang disimpan di timeline, TIDAK lewat
-            // SourceResolver -- tidak ada file eksternal untuk di-resolve,
-            // `source_id`-nya diabaikan di sini (lihat dokumentasi
-            // `Clip::text` di timeline.rs). Ukuran frame teks selalu
-            // mengikuti `output_size` compositor (bukan ukuran source
-            // intrinsik seperti video/gambar), supaya posisi/alignment-nya
-            // konsisten dengan kanvas output.
-            let frame = if let Some(text_layer) = &clip.text {
-                render_text_layer(text_layer, self.output_size).map_err(CompositeError::Decode)?
-            } else {
-                let decoder = resolver
-                    .resolve(&clip.source_id)
-                    .ok_or_else(|| CompositeError::SourceNotResolved {
-                        source_id: clip.source_id.clone(),
-                    })?;
-
-                // Posisi di source media: memperhitungkan titik trim (source_in)
-                // DAN speed ramping lewat integrasi kurva speed (lihat
-                // Clip::source_position_at di timeline.rs). Tanpa speed ramping
-                // (speed konstan 1.0x), ini setara dengan kalkulasi linear biasa
-                // (posisi timeline - start_at + source_in).
-                let source_position = clip.source_position_at(position);
-                decoder
-                    .decode_at(source_position)
-                    .map_err(CompositeError::Decode)?
-            };
-
-            // Evaluasi keyframe transform pada waktu relatif terhadap clip
-            // (bukan waktu absolut project) — lihat dokumentasi `Transform`
-            // di timeline.rs untuk alasannya.
             let relative_time = clip.relative_time(position);
+            let (mut transformed, resolved) = render_clip_frame(clip, position, self.output_size, resolver)?;
 
-            // Mask (jika ada) diterapkan pada frame ASLI (sebelum scale),
-            // karena geometrinya didefinisikan relatif terhadap dimensi
-            // source frame — konsisten dengan `position_x/y` yang juga
-            // relatif terhadap posisi asal, bukan terhadap hasil scale.
-            let masked = if let Some(mask) = &clip.mask {
-                apply_clip_mask(&frame, mask, relative_time, resolver)?
-            } else {
-                frame
-            };
+            // Transisi MASUK: selama `duration` pertama clip ini, blend
+            // dengan clip sebelumnya (Crossfade) atau fade dari hitam
+            // (FadeFromBlack) -- lihat `transition.rs` untuk kenapa ini
+            // tidak butuh clip-clip yang overlap di data timeline.
+            if let Some(transition) = &clip.transition_in {
+                let progress = transition_progress(relative_time, transition.duration());
+                match transition {
+                    TransitionIn::Crossfade { .. } => {
+                        if let Some(previous) = previous_clip_in_track(track.clips(), clip) {
+                            // Clip sebelumnya dirender pada posisi AKHIRNYA
+                            // (akhir durasinya sendiri) -- bukan posisi
+                            // waktu project saat ini, karena clip
+                            // sebelumnya sudah tidak aktif lagi di posisi
+                            // ini secara data timeline. Crossfade murni
+                            // efek visual transisi, bukan clip sebelumnya
+                            // benar-benar "masih berjalan".
+                            let (prev_transformed, prev_resolved) = render_clip_frame(
+                                previous,
+                                previous.end_at().saturating_sub(1).max(previous.start_at),
+                                self.output_size,
+                                resolver,
+                            )?;
+                            let prev_faded = multiply_opacity(prev_transformed, 1.0 - progress);
+                            blend_onto(&mut canvas, &prev_faded, prev_resolved.position_x, prev_resolved.position_y);
+                        }
+                        // Clip ini sendiri fade-in (progress 0 -> 1), baik
+                        // ada clip sebelumnya maupun tidak (fallback
+                        // FadeFromBlack kalau ini clip pertama di track).
+                        transformed = multiply_opacity(transformed, progress);
+                    }
+                    TransitionIn::FadeFromBlack { .. } => {
+                        transformed = multiply_opacity(transformed, progress);
+                    }
+                }
+            }
 
-            let resolved = resolve_transform(&clip.transform, relative_time);
+            // Transisi KELUAR: selama `duration` terakhir clip ini, fade ke
+            // hitam. Dihitung dari sisa waktu menuju akhir clip (bukan dari
+            // relative_time langsung) supaya progress 0 di awal window
+            // transisi dan 1 tepat di akhir clip.
+            if let Some(transition) = &clip.transition_out {
+                let time_until_end = clip.end_at().saturating_sub(position);
+                let progress = 1.0 - transition_progress(time_until_end, transition.duration());
+                transformed = multiply_opacity(transformed, 1.0 - progress);
+            }
 
-            let transformed = apply_transform(&masked, &resolved);
             blend_onto(&mut canvas, &transformed, resolved.position_x, resolved.position_y);
         }
 
         Ok(canvas)
     }
+}
+
+/// Render satu clip pada posisi waktu `position`: decode/render frame
+/// (media biasa atau teks), terapkan mask, lalu resolve+terapkan transform
+/// (scale+opacity, TANPA posisi -- posisi dikembalikan terpisah untuk
+/// dipakai pemanggil saat `blend_onto`). Diekstrak dari `render_at` supaya
+/// bisa dipakai ulang untuk merender clip SEBELUMNYA saat crossfade (lihat
+/// `TransitionIn::Crossfade` di atas).
+fn render_clip_frame(
+    clip: &Clip,
+    position: TimeUs,
+    output_size: Dimensions,
+    resolver: &mut dyn SourceResolver,
+) -> Result<(Frame, ResolvedTransform), CompositeError> {
+    // Clip teks (`clip.text: Some(..)`) dirender langsung dari
+    // konten/style yang disimpan di timeline, TIDAK lewat
+    // SourceResolver -- tidak ada file eksternal untuk di-resolve,
+    // `source_id`-nya diabaikan di sini (lihat dokumentasi
+    // `Clip::text` di timeline.rs). Ukuran frame teks selalu
+    // mengikuti `output_size` compositor (bukan ukuran source
+    // intrinsik seperti video/gambar), supaya posisi/alignment-nya
+    // konsisten dengan kanvas output.
+    let frame = if let Some(text_layer) = &clip.text {
+        render_text_layer(text_layer, output_size).map_err(CompositeError::Decode)?
+    } else {
+        let decoder = resolver
+            .resolve(&clip.source_id)
+            .ok_or_else(|| CompositeError::SourceNotResolved {
+                source_id: clip.source_id.clone(),
+            })?;
+
+        // Posisi di source media: memperhitungkan titik trim (source_in)
+        // DAN speed ramping lewat integrasi kurva speed (lihat
+        // Clip::source_position_at di timeline.rs). Tanpa speed ramping
+        // (speed konstan 1.0x), ini setara dengan kalkulasi linear biasa
+        // (posisi timeline - start_at + source_in).
+        let source_position = clip.source_position_at(position);
+        decoder.decode_at(source_position).map_err(CompositeError::Decode)?
+    };
+
+    // Evaluasi keyframe transform pada waktu relatif terhadap clip
+    // (bukan waktu absolut project) — lihat dokumentasi `Transform`
+    // di timeline.rs untuk alasannya.
+    let relative_time = clip.relative_time(position);
+
+    // Mask (jika ada) diterapkan pada frame ASLI (sebelum scale),
+    // karena geometrinya didefinisikan relatif terhadap dimensi
+    // source frame — konsisten dengan `position_x/y` yang juga
+    // relatif terhadap posisi asal, bukan terhadap hasil scale.
+    let masked = if let Some(mask) = &clip.mask {
+        apply_clip_mask(&frame, mask, relative_time, resolver)?
+    } else {
+        frame
+    };
+
+    let resolved = resolve_transform(&clip.transform, relative_time);
+    let transformed = apply_transform(&masked, &resolved);
+    Ok((transformed, resolved))
+}
+
+/// Cari clip SEBELUMNYA di track yang sama relatif terhadap `clip` --
+/// clip dengan `end_at()` terbesar yang masih `<= clip.start_at` (karena
+/// `Track::add_clip` menolak overlap, ini selalu clip yang tepat berakhir
+/// sebelum `clip` dimulai, atau lebih jauh sebelumnya kalau ada celah).
+fn previous_clip_in_track<'a>(clips: &'a [Clip], clip: &Clip) -> Option<&'a Clip> {
+    clips
+        .iter()
+        .filter(|c| c.id != clip.id && c.end_at() <= clip.start_at)
+        .max_by_key(|c| c.end_at())
 }
 
 /// Nilai transform yang sudah dievaluasi (bukan lagi keyframe, tapi angka
@@ -838,6 +911,112 @@ mod tests {
 
         let requested = resolver.decoders["vid"].requested_positions.borrow();
         assert_eq!(requested.as_slice(), &[600]);
+    }
+
+    /// Test integrasi crossfade: dua clip warna solid berbeda (merah lalu
+    /// biru) bersebelahan TANPA overlap di data (lihat `transition.rs`),
+    /// clip kedua punya `transition_in: Crossfade`. Di tengah-tengah window
+    /// transisi, hasilnya harus campuran merah+biru (bukan murni salah satu).
+    #[test]
+    fn render_at_crossfade_blends_previous_and_current_clip() {
+        use crate::transition::TransitionIn;
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "V1");
+
+        let mut first = Clip::new("c1", "red", 0, 1_000).unwrap();
+        first.transition_out = None; // out tidak perlu diisi, in di clip kedua sudah cukup
+        track.add_clip(first).unwrap();
+
+        let mut second = Clip::new("c2", "blue", 1_000, 1_000).unwrap();
+        second.transition_in = Some(TransitionIn::Crossfade { duration: 400 });
+        track.add_clip(second).unwrap();
+
+        project.add_track(track);
+
+        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([
+                ("red".to_string(), SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [255, 0, 0, 255] }),
+                ("blue".to_string(), SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [0, 0, 255, 255] }),
+            ]),
+        };
+
+        // Posisi 1200 = 200us ke dalam window transisi 400us milik clip
+        // kedua (progress 50%) -- hasil blend harus mengandung komponen
+        // merah DAN biru, bukan salah satu murni.
+        let frame = compositor.render_at(&project, 1_200, &mut resolver).unwrap();
+        let pixel = &frame.rgba[0..4];
+        assert!(pixel[0] > 0, "harus ada sisa komponen merah (clip sebelumnya) saat progress transisi di tengah, didapat R={}", pixel[0]);
+        assert!(pixel[2] > 0, "harus ada komponen biru (clip saat ini) saat progress transisi di tengah, didapat B={}", pixel[2]);
+
+        // Di luar window transisi (progress 100%, cukup jauh dari awal clip
+        // kedua), hasil harus murni biru -- transisi sudah selesai.
+        let frame_after = compositor.render_at(&project, 1_900, &mut resolver).unwrap();
+        assert_eq!(&frame_after.rgba[0..4], &[0, 0, 255, 255], "setelah window transisi selesai, harus murni biru");
+    }
+
+    /// Test fade-from-black: clip tanpa clip sebelumnya di track (clip
+    /// pertama), `transition_in: FadeFromBlack`. Di awal clip (progress 0),
+    /// opacity harus 0 (hasil blend dengan canvas transparan = tetap
+    /// transparan di channel alpha hasil akhir).
+    #[test]
+    fn render_at_fade_from_black_ramps_opacity_from_zero() {
+        use crate::transition::TransitionIn;
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "V1");
+        let mut clip = Clip::new("c1", "red", 0, 1_000).unwrap();
+        clip.transition_in = Some(TransitionIn::FadeFromBlack { duration: 500 });
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "red".to_string(),
+                SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [255, 0, 0, 255] },
+            )]),
+        };
+
+        // Tepat di posisi 0 (awal clip, progress transisi 0%): alpha harus 0.
+        let frame_start = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        assert_eq!(frame_start.rgba[3], 0, "di awal fade-from-black, alpha harus 0 (belum terlihat)");
+
+        // Di akhir window transisi (500us): alpha sudah penuh (opaque).
+        let frame_end = compositor.render_at(&project, 500, &mut resolver).unwrap();
+        assert_eq!(frame_end.rgba[3], 255, "setelah window fade selesai, alpha harus penuh (255)");
+    }
+
+    /// Test fade-to-black: clip dengan `transition_out`, opacity harus turun
+    /// mendekati akhir clip.
+    #[test]
+    fn render_at_fade_to_black_ramps_opacity_to_zero() {
+        use crate::transition::TransitionOut;
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "V1");
+        let mut clip = Clip::new("c1", "red", 0, 1_000).unwrap();
+        clip.transition_out = Some(TransitionOut::FadeToBlack { duration: 500 });
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "red".to_string(),
+                SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [255, 0, 0, 255] },
+            )]),
+        };
+
+        // Sebelum window fade-out dimulai (500us pertama dari 1000us total,
+        // window fade dimulai di t=500): alpha masih penuh.
+        let frame_before = compositor.render_at(&project, 300, &mut resolver).unwrap();
+        assert_eq!(frame_before.rgba[3], 255, "sebelum window fade-to-black, alpha harus masih penuh");
+
+        // Tepat di akhir clip (t=999, 1us sebelum habis): alpha mendekati 0.
+        let frame_end = compositor.render_at(&project, 999, &mut resolver).unwrap();
+        assert!(frame_end.rgba[3] < 10, "di akhir clip, alpha harus mendekati 0 (hampir sepenuhnya fade), didapat {}", frame_end.rgba[3]);
     }
 
     /// Test integrasi end-to-end clip teks: compositor merender `TextLayer`

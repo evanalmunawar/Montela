@@ -21,6 +21,7 @@ pub mod media;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod project_file;
 pub mod timeline;
+pub mod transition;
 pub mod wasm_api;
 
 /// Placeholder: mengembalikan versi engine saat ini.
