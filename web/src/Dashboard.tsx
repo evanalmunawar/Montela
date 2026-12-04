@@ -4,6 +4,7 @@ import EnginePreview from './EnginePreview'
 import Timeline from './Timeline'
 import ExportButton from './ExportButton'
 import AudioImport from './AudioImport'
+import TextEditor from './TextEditor'
 import PlaybackTransport from './PlaybackTransport'
 import type { ProjectData } from './timelineTypes'
 
@@ -45,6 +46,9 @@ function createDemoProject(): ProjectData {
 function Dashboard() {
   const [project, setProject] = useState<ProjectData>(createDemoProject)
   const [positionUs, setPositionUs] = useState(0)
+  // Clip teks yang sedang dipilih untuk diedit (lihat Timeline.tsx::onSelectClip
+  // & TextEditor.tsx). `null` berarti TextEditor dalam mode "tambah baru".
+  const [selectedTextClip, setSelectedTextClip] = useState<{ trackId: string; clipId: string } | null>(null)
 
   return (
     <main className="placeholder">
@@ -53,8 +57,24 @@ function Dashboard() {
       <p className="status">🚧 Dalam pengembangan awal</p>
       <EnginePreview project={project} positionUs={positionUs} />
       <PlaybackTransport project={project} positionUs={positionUs} onPositionChange={setPositionUs} />
-      <Timeline project={project} onChange={setProject} />
+      <Timeline
+        project={project}
+        onChange={setProject}
+        onSelectClip={(selection) => {
+          const track = project.tracks.find((t) => t.id === selection.trackId)
+          // Hanya clip di track Text yang membuka panel edit -- klik clip
+          // video/audio tidak melakukan apapun untuk sekarang.
+          if (track?.kind === 'Text') setSelectedTextClip(selection)
+        }}
+      />
       <AudioImport project={project} onChange={setProject} />
+      <TextEditor
+        key={selectedTextClip?.clipId ?? 'new'}
+        project={project}
+        selectedClip={selectedTextClip}
+        onChange={setProject}
+        onDoneEditing={() => setSelectedTextClip(null)}
+      />
       <ExportButton project={project} />
     </main>
   )

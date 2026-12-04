@@ -37,13 +37,21 @@ interface DragState {
 interface TimelineProps {
   project: ProjectData
   onChange: (project: ProjectData) => void
+  /** Dipanggil saat user mengklik sebuah clip (tanpa menggesernya) -- dipakai
+   * `Dashboard.tsx` untuk membuka panel edit `TextEditor.tsx` ketika clip
+   * yang diklik ada di track Text. */
+  onSelectClip?: (selection: { trackId: string; clipId: string }) => void
 }
 
 let nextTrackSeq = 1
 
-function Timeline({ project, onChange }: TimelineProps) {
+function Timeline({ project, onChange, onSelectClip }: TimelineProps) {
   const dragRef = useRef<DragState | null>(null)
   const [draggingClipId, setDraggingClipId] = useState<string | null>(null)
+  // Dipakai untuk membedakan klik (pilih clip) vs drag (geser clip) --
+  // pointerdown selalu terjadi duluan untuk keduanya, jadi klik murni hanya
+  // diketahui dari TIDAK adanya pergerakan signifikan sebelum pointerup.
+  const pointerMovedRef = useRef(false)
   // Posisi track lane (id -> bounding rect) dikumpulkan tiap pointer move
   // lewat ref callback, dipakai untuk menentukan track mana yang ada di
   // bawah kursor saat drag vertikal (pindah track) -- lihat
@@ -84,6 +92,7 @@ function Timeline({ project, onChange }: TimelineProps) {
         startPointerX: event.clientX,
         originalStartAt: startAt,
       }
+      pointerMovedRef.current = false
       setDraggingClipId(clipId)
     },
     [project.tracks],
@@ -99,6 +108,11 @@ function Timeline({ project, onChange }: TimelineProps) {
       if (!sourceTrack || !clip) return
 
       const deltaPx = event.clientX - drag.startPointerX
+      // Threshold kecil (3px) supaya klik yang sedikit "goyang" (jitter
+      // mouse alami) masih dianggap klik murni, bukan drag -- dipakai
+      // handlePointerUp untuk memutuskan apakah ini seleksi clip atau
+      // akhir dari penggeseran.
+      if (Math.abs(deltaPx) > 3) pointerMovedRef.current = true
       const deltaUs = pxToUs(deltaPx)
       const desiredStartAt = Math.max(0, drag.originalStartAt + deltaUs)
 
@@ -152,13 +166,19 @@ function Timeline({ project, onChange }: TimelineProps) {
     [project, onChange, findTrackIdAtPointerY],
   )
 
-  const handlePointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current
-    if (drag && drag.pointerId === event.pointerId) {
-      dragRef.current = null
-      setDraggingClipId(null)
-    }
-  }, [])
+  const handlePointerUp = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current
+      if (drag && drag.pointerId === event.pointerId) {
+        if (!pointerMovedRef.current) {
+          onSelectClip?.({ trackId: drag.originTrackId, clipId: drag.clipId })
+        }
+        dragRef.current = null
+        setDraggingClipId(null)
+      }
+    },
+    [onSelectClip],
+  )
 
   const handleAddTrack = useCallback(
     (kind: TrackKind) => {
@@ -216,7 +236,7 @@ function Timeline({ project, onChange }: TimelineProps) {
                 <div
                   className={`timeline__clip timeline__clip--${track.kind.toLowerCase()}${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}`}
                 >
-                  {typeof clip.source_name === 'string' ? clip.source_name : clip.source_id}
+                  {clip.text ? clip.text.content || '(teks kosong)' : typeof clip.source_name === 'string' ? clip.source_name : clip.source_id}
                 </div>
               </div>
             ))}

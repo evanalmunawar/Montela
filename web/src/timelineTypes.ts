@@ -14,12 +14,31 @@ export type TimeUs = number
 
 export type TrackKind = 'Video' | 'Audio' | 'Text'
 
+export type TextAlign = 'Left' | 'Center' | 'Right'
+
+/**
+ * Mirror `TextLayer` di `timeline.rs`. Berbeda dari field lain yang
+ * sengaja tidak dideklarasikan (lihat catatan di atas), `text` DIDEKLARASIKAN
+ * eksplisit di sini karena UI (`TextEditor.tsx`) perlu membaca & menulis
+ * field-field ini secara type-safe -- bukan sekadar dipertahankan apa adanya
+ * seperti transform/speed/mask/group_id yang UI ini tidak sentuh sama sekali.
+ */
+export interface TextLayerData {
+  content: string
+  font_size: number
+  color: [number, number, number, number]
+  align: TextAlign
+  bold: boolean
+  italic: boolean
+}
+
 export interface ClipData {
   id: string
   source_id: string
   start_at: TimeUs
   duration: TimeUs
   source_in: TimeUs
+  text?: TextLayerData
   // Field lain (transform, speed, mask, group_id) sengaja tidak dideklarasikan
   // di sini -- lihat catatan di atas. Dipertahankan apa adanya lewat index
   // signature saat project di-parse dari JSON mentah.
