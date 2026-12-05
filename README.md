@@ -6,11 +6,13 @@ Video editor profesional, gratis, dibangun dari nol — engine custom sendiri, b
 
 | Folder | Isi | Status |
 |---|---|---|
-| `engine/` | Core engine video (Rust) — timeline, compositing, rendering | 🚧 Skeleton |
-| `web/` | Aplikasi web (React + Vite) | 🚧 Skeleton |
+| `engine/` | Core engine video (Rust) — timeline, compositing, rendering | ✅ Fitur inti selesai (image/vector/video, audio, text, mask, transform, speed ramp, transisi, efek — semua keyframeable) |
+| `web/` | Aplikasi web (React + Vite) | ✅ MVP lengkap — timeline multi-track, preview, export |
 | `mobile/` | Aplikasi Android | ⏳ Belum dimulai |
 | `desktop/` | Aplikasi desktop | ⏳ Belum dimulai |
 | `docs/` | Dokumentasi arsitektur, roadmap, dan catatan keputusan | 📖 |
+
+Lihat [`docs/roadmap.md`](docs/roadmap.md) untuk detail fitur yang sudah selesai per fase.
 
 ## Development
 
