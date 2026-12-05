@@ -51,13 +51,66 @@ Status per 2026-12-03.
 - [ ] Import/baca format template dari aplikasi lain (riset format dulu) — ditunda, lebih relevan setelah software dipakai pengguna nyata
 - [x] Export berbagai format/resolusi — `ExportButton.tsx`: dropdown format (MP4/H.264+AAC, WebM/VP9+Opus — `EXPORT_FORMATS`, keduanya didukung Mediabunny tanpa dependency baru) dan resolusi (preset 720p/1080p/4K — `RESOLUTION_PRESETS` — atau custom width/height). Resolusi dikirim langsung ke konstruktor `Engine` WASM (`new Engine(name, width, height)`, sudah menerima width/height sejak awal) jadi tidak perlu perubahan apapun di sisi Rust. Canvas dibuat baru tiap export (bukan reuse via ref) supaya selalu cocok ukuran yang dipilih saat itu.
 
-## Fase 3 — Mobile (Android)
+## Fase 3 — Web jadi editor profesional (dipakai serius, bukan cuma demo)
+
+Disusun dari analisis fitur standar NLE (non-linear editor) modern, gratis maupun berbayar (CapCut, DaVinci Resolve, Shotcut, OpenShot, Kdenlive, Premiere Pro, Final Cut Pro) — fokus ke editing manual klasik (bukan AI-generative). Urutan sub-bagian = urutan prioritas.
+
+### 3.0 — Persistensi & keamanan kerja (prioritas tertinggi)
+
+Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useState` React — hilang total kalau refresh/tutup tab, dan tidak ada undo/redo sama sekali. Ini lebih mendasar dari fitur manapun di bawah — tanpa ini, resiko kehilangan kerja membuat software belum layak "dipakai serius" walau fitur editingnya lengkap.
+
+- [ ] Simpan project otomatis (autosave ke `localStorage`/IndexedDB dulu — sebelum ada backend/akun)
+- [ ] Undo/redo multi-level (riwayat perubahan `ProjectData`, bukan cuma field tertentu)
+- [ ] Export/import project sebagai file (`.montela` JSON, sudah ada formatnya di engine Rust Fase 0 — tinggal UI web untuk save-as/open)
+
+### 3.1 — Timeline & manipulasi clip
+
+- [ ] Split/cut clip di posisi playhead — operasi paling dasar NLE, belum ada sama sekali di Montela
+- [ ] Ripple delete (hapus clip + geser otomatis clip sesudahnya, tutup gap) berpasangan dengan "lift" (hapus, sisakan gap, perilaku sekarang)
+- [ ] Snapping saat drag (ke tepi clip tetangga, playhead, marker) — fondasi `clampClipStartAt` sudah ada untuk resolve overlap, tinggal diperluas jadi snap visual/UX
+- [ ] Multi-select clip (shift/ctrl+klik, drag-select area) untuk operasi massal (hapus/pindah/grup)
+- [ ] Lock & mute/hide per track (lock terutama — supaya track yang sudah final tidak tergeser tidak sengaja)
+- [ ] Reorder track (z-order/layer depan-belakang) — urutan render compositor Rust sudah mengikuti urutan `Vec<Track>` di project, tapi belum ada UI untuk mengubah urutannya setelah track dibuat
+- [ ] UI pilih & group/ungroup clip di timeline — engine Rust sudah lengkap (`group_clips`/`ungroup`/`move_group`, Fase 0), baru belum ada UI web untuk memicunya (pilih beberapa clip lalu tombol group)
+
+### 3.2 — Transform & layer lanjutan
+
+- [ ] Rotasi objek (video/gambar/teks/shape) — tambah field `rotation: AnimatedValue<f64>` ke `Transform` (Rust), keyframeable seperti field lain di struct yang sama
+- [ ] Anchor point custom (titik pusat rotasi/scale, bukan selalu tengah objek) — ditambah bareng rotasi supaya rotasi presisi (mis. dari sudut objek)
+- [ ] UI web untuk transform (posisi/scale/rotasi/anchor) — `Transform` di Rust sudah ada (opacity/posisi/scale sejak Fase 0) tapi belum ada panel UI untuk mengaturnya di `ClipPropertiesPanel.tsx`, beda dari Effects yang sudah dapat UI
+
+### 3.3 — Audio
+
+- [ ] Volume per-clip (keyframeable, pakai `AnimatedValue<f64>` seperti Effects/Transform)
+- [ ] Fade in/out audio lewat handle drag di ujung clip timeline (UX lebih cepat dari keyframe manual untuk kasus paling umum)
+- [ ] Mute/solo per track audio
+- [ ] Waveform display di timeline — `audioSources.ts` sudah punya `AudioBuffer` penuh untuk tiap clip audio, tinggal render visualnya, tidak perlu decode baru
+
+### 3.4 — Export lanjutan
+
+- [ ] Preset aspect ratio per-platform (9:16 TikTok/Reels/Shorts, 1:1 Instagram feed, 16:9 YouTube) — dibangun di atas preset resolusi yang sudah ada (Fase 2)
+
+### 3.5 — Ditunda (dicatat, bukan prioritas sekarang)
+
+- Blending modes (Multiply/Screen/Overlay/dll, di luar alpha blend biasa)
+- Nested sequences
+- Chroma key
+- 3-point editing / rolling edit dari source player
+- Color wheels 3-way (lift/gamma/gain) & 3D LUT — versi dasar (brightness/contrast/saturation) sudah ada sejak Fase 2
+- Animated text presets & title templates (teks dasar sudah ada sejak Fase 2)
+- Auto-caption/speech-to-text (masuk kategori AI-generative, di luar scope editing manual)
+- Audio ducking otomatis
+- Proxy/preview rendah untuk editing lancar di file besar/4K (optimisasi performa, bukan fungsional)
+- Keyboard shortcuts (menyusul setelah fitur inti ada)
+- Import/baca format template dari aplikasi lain (lihat item Fase 2 — tetap ditunda sampai ada pengguna nyata)
+
+## Fase 4 — Mobile (Android)
 
 - [ ] Riset binding Rust engine ke Android (FFI/uniffi)
 - [ ] UI mobile dasar
 - [ ] Build pipeline via GitHub Actions
 
-## Fase 4 — Desktop
+## Fase 5 — Desktop
 
 - [ ] Integrasi engine ke Tauri
 - [ ] UI desktop (reuse sebagian komponen web bila memungkinkan)
