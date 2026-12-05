@@ -32,6 +32,75 @@ export interface TextLayerData {
   italic: boolean
 }
 
+/**
+ * Mirror `Keyframe<T>` di `keyframe.rs`. UI keyframe editor di sini hanya
+ * mengekspos easing `Linear` (paling umum dipakai) -- `EaseIn`/`EaseOut`/
+ * `EaseInOut`/`CubicBezier` tetap valid untuk DIBACA (project lama atau
+ * dibuat fitur lain) tapi tidak ada kontrol UI untuk menulisnya di sini.
+ */
+export interface KeyframeData {
+  at: TimeUs
+  value: number
+  easing: 'Linear' | 'EaseIn' | 'EaseOut' | 'EaseInOut' | { CubicBezier: [number, number, number, number] }
+}
+
+/** Mirror `AnimatedValue<f64>` di `keyframe.rs` -- field `keyframes` privat
+ * di Rust tapi tetap ikut serialize apa adanya lewat derive serde standar. */
+export interface AnimatedValueData {
+  keyframes: KeyframeData[]
+}
+
+export function constantAnimatedValue(value: number): AnimatedValueData {
+  return { keyframes: [{ at: 0, value, easing: 'Linear' }] }
+}
+
+/** Nilai `AnimatedValueData` pada satu waktu tertentu, mirror `AnimatedValue::value_at`
+ * di Rust (clamp ke keyframe pertama/terakhir di luar rentang, interpolasi
+ * LINEAR SAJA di antaranya -- gaya easing lain tidak dihitung ulang di UI
+ * preview, cukup didiamkan nanti mengikuti compositor Rust yang sebenarnya). */
+export function animatedValueAt(animated: AnimatedValueData | undefined, defaultValue: number, time: TimeUs): number {
+  const kfs = animated?.keyframes
+  if (!kfs || kfs.length === 0) return defaultValue
+  if (kfs.length === 1) return kfs[0].value
+  if (time <= kfs[0].at) return kfs[0].value
+  const last = kfs[kfs.length - 1]
+  if (time >= last.at) return last.value
+  for (let i = 0; i < kfs.length - 1; i++) {
+    const a = kfs[i]
+    const b = kfs[i + 1]
+    if (time >= a.at && time <= b.at) {
+      const t = b.at === a.at ? 0 : (time - a.at) / (b.at - a.at)
+      return a.value + (b.value - a.value) * t
+    }
+  }
+  return last.value
+}
+
+export type TransitionInData =
+  | { Crossfade: { duration: TimeUs } }
+  | { FadeFromBlack: { duration: TimeUs } }
+
+export type TransitionOutData = { FadeToBlack: { duration: TimeUs } }
+
+/** Mirror `Effects` di `effects.rs`: 5 parameter efek, semua `AnimatedValueData`. */
+export interface EffectsData {
+  brightness: AnimatedValueData
+  contrast: AnimatedValueData
+  saturation: AnimatedValueData
+  grayscale: AnimatedValueData
+  blur: AnimatedValueData
+}
+
+export function identityEffects(): EffectsData {
+  return {
+    brightness: constantAnimatedValue(0.0),
+    contrast: constantAnimatedValue(1.0),
+    saturation: constantAnimatedValue(1.0),
+    grayscale: constantAnimatedValue(0.0),
+    blur: constantAnimatedValue(0.0),
+  }
+}
+
 export interface ClipData {
   id: string
   source_id: string
@@ -39,6 +108,9 @@ export interface ClipData {
   duration: TimeUs
   source_in: TimeUs
   text?: TextLayerData
+  transition_in?: TransitionInData
+  transition_out?: TransitionOutData
+  effects?: EffectsData
   // Field lain (transform, speed, mask, group_id) sengaja tidak dideklarasikan
   // di sini -- lihat catatan di atas. Dipertahankan apa adanya lewat index
   // signature saat project di-parse dari JSON mentah.

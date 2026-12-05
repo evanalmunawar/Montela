@@ -5,6 +5,7 @@ import Timeline from './Timeline'
 import ExportButton from './ExportButton'
 import AudioImport from './AudioImport'
 import TextEditor from './TextEditor'
+import ClipPropertiesPanel from './ClipPropertiesPanel'
 import PlaybackTransport from './PlaybackTransport'
 import type { ProjectData } from './timelineTypes'
 
@@ -49,6 +50,10 @@ function Dashboard() {
   // Clip teks yang sedang dipilih untuk diedit (lihat Timeline.tsx::onSelectClip
   // & TextEditor.tsx). `null` berarti TextEditor dalam mode "tambah baru".
   const [selectedTextClip, setSelectedTextClip] = useState<{ trackId: string; clipId: string } | null>(null)
+  // Clip video/audio yang sedang dipilih untuk dibuka ClipPropertiesPanel
+  // (transisi & efek) -- lihat `onSelectClip` di bawah untuk pembagian
+  // dengan `selectedTextClip`.
+  const [selectedMediaClip, setSelectedMediaClip] = useState<{ trackId: string; clipId: string } | null>(null)
 
   return (
     <main className="placeholder">
@@ -62,9 +67,15 @@ function Dashboard() {
         onChange={setProject}
         onSelectClip={(selection) => {
           const track = project.tracks.find((t) => t.id === selection.trackId)
-          // Hanya clip di track Text yang membuka panel edit -- klik clip
-          // video/audio tidak melakukan apapun untuk sekarang.
-          if (track?.kind === 'Text') setSelectedTextClip(selection)
+          // Clip teks membuka TextEditor; clip video/audio membuka
+          // ClipPropertiesPanel (transisi & efek). Keduanya saling eksklusif.
+          if (track?.kind === 'Text') {
+            setSelectedTextClip(selection)
+            setSelectedMediaClip(null)
+          } else if (track?.kind === 'Video' || track?.kind === 'Audio') {
+            setSelectedMediaClip(selection)
+            setSelectedTextClip(null)
+          }
         }}
       />
       <AudioImport project={project} onChange={setProject} />
@@ -75,6 +86,16 @@ function Dashboard() {
         onChange={setProject}
         onDoneEditing={() => setSelectedTextClip(null)}
       />
+      {selectedMediaClip && (
+        <ClipPropertiesPanel
+          key={selectedMediaClip.clipId}
+          project={project}
+          selectedClip={selectedMediaClip}
+          positionUs={positionUs}
+          onChange={setProject}
+          onClose={() => setSelectedMediaClip(null)}
+        />
+      )}
       <ExportButton project={project} />
     </main>
   )
