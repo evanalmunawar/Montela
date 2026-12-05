@@ -148,6 +148,48 @@
 
 .export-button {
   margin-top: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.export-button__options {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.export-button__options label,
+.export-button__custom-resolution label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.85);
+  text-align: left;
+}
+
+.export-button__options select,
+.export-button__custom-resolution input {
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: white;
+  border-radius: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.85rem;
+  font-family: inherit;
+}
+
+.export-button__custom-resolution {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.export-button__custom-resolution input {
+  width: 5rem;
 }
 
 .export-button__trigger {
