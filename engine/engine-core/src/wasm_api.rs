@@ -91,6 +91,26 @@ impl Engine {
         self.registry.register_bytes(source_id, extension, bytes.to_vec());
     }
 
+    /// Daftarkan (atau ganti) satu frame RGBA mentah yang sudah di-decode di
+    /// LUAR engine ini — dipakai VIDEO di web: FFmpeg (satu-satunya decoder
+    /// video) tidak bisa dikompilasi ke WASM, jadi video di-decode di sisi JS
+    /// (Mediabunny/WebCodecs) per posisi waktu, lalu hasil pixel-nya
+    /// diserahkan ke sini sebagai "foto" satu frame — lihat `media/rawframe.rs`.
+    ///
+    /// `rgba` harus berpanjang persis `width * height * 4` (RGBA8 straight
+    /// alpha, sama format dengan hasil `render_at`), kalau tidak source ini
+    /// gagal di-resolve secara diam-diam (dianggap transparan oleh compositor,
+    /// sama seperti source_id lain yang tidak bisa di-resolve) — tidak panic.
+    ///
+    /// Pemanggil (sisi JS) bertanggung jawab memanggil ini ULANG setiap kali
+    /// posisi playhead berubah dan ada clip video aktif di posisi itu, SEBELUM
+    /// `render_at`/`load_project_json` dipanggil pada frame yang sama — lihat
+    /// `EnginePreview.tsx`/`ExportButton.tsx`.
+    #[wasm_bindgen(js_name = registerRawRgba)]
+    pub fn register_raw_rgba(&mut self, source_id: &str, width: u32, height: u32, rgba: &[u8]) {
+        self.registry.register_raw_rgba(source_id, width, height, rgba.to_vec());
+    }
+
     /// Render satu frame pada posisi waktu `position_us` (microseconds sejak
     /// awal timeline), mengembalikan buffer RGBA8 mentah (4 byte per pixel,
     /// row-major, straight alpha) dengan panjang `output_width * output_height * 4`.
@@ -172,6 +192,41 @@ mod tests {
 
         let rgba = engine.render_at(0.0).unwrap();
         assert_eq!(rgba, vec![255, 0, 0, 255], "PNG merah solid harus tampil penuh di frame");
+    }
+
+    #[test]
+    fn register_raw_rgba_and_render_shows_registered_pixel() {
+        use crate::timeline::{Clip, Track, TrackKind};
+
+        let mut engine = Engine::new("Test Project", 1, 1);
+        engine.register_raw_rgba("vid1", 1, 1, &[0, 255, 0, 255]);
+
+        let mut track = Track::new("v1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "vid1", 0, 1_000_000).unwrap()).unwrap();
+        engine.project.add_track(track);
+
+        let rgba = engine.render_at(0.0).unwrap();
+        assert_eq!(rgba, vec![0, 255, 0, 255], "frame RGBA mentah harus tampil penuh");
+    }
+
+    #[test]
+    fn register_raw_rgba_called_again_updates_the_rendered_frame() {
+        use crate::timeline::{Clip, Track, TrackKind};
+
+        let mut engine = Engine::new("Test Project", 1, 1);
+        engine.register_raw_rgba("vid1", 1, 1, &[0, 255, 0, 255]);
+
+        let mut track = Track::new("v1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "vid1", 0, 1_000_000).unwrap()).unwrap();
+        engine.project.add_track(track);
+
+        assert_eq!(engine.render_at(0.0).unwrap(), vec![0, 255, 0, 255]);
+
+        // Register ulang source_id yang sama dengan frame baru (simulasi
+        // playhead berpindah ke posisi lain di dalam clip video) -- hasil
+        // render berikutnya harus pakai frame BARU, bukan cache frame lama.
+        engine.register_raw_rgba("vid1", 1, 1, &[0, 0, 255, 255]);
+        assert_eq!(engine.render_at(0.0).unwrap(), vec![0, 0, 255, 255]);
     }
 
     #[test]

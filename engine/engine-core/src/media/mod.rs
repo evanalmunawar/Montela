@@ -17,8 +17,14 @@
 //!   Bukan `FrameDecoder` (tidak ada file eksternal/`source_id` yang
 //!   di-resolve) -- dipanggil langsung oleh `compositor.rs` untuk clip yang
 //!   punya field `text: Some(..)`.
+//! - `rawframe` — decoder "pass-through" untuk satu frame RGBA yang SUDAH
+//!   di-decode di luar engine ini (lihat `registry.rs::register_raw_rgba`).
+//!   Jalur ini yang dipakai video di WASM: FFmpeg tidak bisa dikompilasi ke
+//!   WASM, jadi video di-decode di sisi JS (Mediabunny/WebCodecs) per posisi
+//!   waktu, lalu hasil pixel-nya diserahkan ke sini sebagai "foto" satu frame.
 //! - `registry` — `SourceRegistry`, menghubungkan `source_id` di timeline ke
-//!   decoder konkret yang tepat (otomatis dipilih dari ekstensi file).
+//!   decoder konkret yang tepat (otomatis dipilih dari ekstensi file, atau
+//!   lewat `register_raw_rgba` untuk frame video yang sudah di-decode di JS).
 //!   Scope saat ini: hanya media visual (image/vector/video) -- audio belum
 //!   diintegrasikan ke registry/compositor, lihat `docs/roadmap.md`. Teks
 //!   tidak lewat registry sama sekali (lihat poin `text` di atas).
@@ -30,6 +36,7 @@
 
 pub mod audio;
 pub mod image;
+pub mod rawframe;
 pub mod registry;
 pub mod source;
 pub mod text;

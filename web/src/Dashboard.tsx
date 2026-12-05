@@ -5,6 +5,7 @@ import Timeline from './Timeline'
 import ExportButton from './ExportButton'
 import AudioImport from './AudioImport'
 import ImageImport from './ImageImport'
+import VideoImport from './VideoImport'
 import TextEditor from './TextEditor'
 import ClipPropertiesPanel from './ClipPropertiesPanel'
 import PlaybackTransport from './PlaybackTransport'
@@ -80,6 +81,7 @@ function Dashboard() {
         }}
       />
       <ImageImport project={project} onChange={setProject} />
+      <VideoImport project={project} onChange={setProject} />
       <AudioImport project={project} onChange={setProject} />
       <TextEditor
         key={selectedTextClip?.clipId ?? 'new'}

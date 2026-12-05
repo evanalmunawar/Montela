@@ -53,6 +53,18 @@ export async function registerAudioSource(sourceId: string, file: File): Promise
   return audioBuffer
 }
 
+/**
+ * Daftarkan `AudioBuffer` yang SUDAH JADI (bukan hasil decode langsung dari
+ * `File` lewat `decodeAudioData`) ke registry ini. Dipakai `videoSources.ts`
+ * untuk mendaftarkan audio yang di-extract dari track audio file video
+ * (dirakit dari beberapa `WrappedAudioBuffer` Mediabunny jadi satu buffer
+ * utuh di sana) -- tanpa fungsi ini, `videoSources.ts` perlu akses langsung
+ * ke `Map` privat `audioBuffers` atau duplikasi registry terpisah.
+ */
+export function registerPrebuiltAudioBuffer(sourceId: string, audioBuffer: AudioBuffer): void {
+  audioBuffers.set(sourceId, audioBuffer)
+}
+
 export function getAudioSource(sourceId: string): AudioBuffer | undefined {
   return audioBuffers.get(sourceId)
 }

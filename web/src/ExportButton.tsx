@@ -13,6 +13,7 @@ import type { ProjectData } from './timelineTypes'
 import { projectDurationUs } from './timelineTypes'
 import { importWasm, createRedPng1x1 } from './engineDemoSource'
 import { registerAllImageSourcesTo } from './imageSources'
+import { registerActiveVideoFrames } from './videoFrameRegistration'
 import { isExportSupported } from './webCodecsSupport'
 import { mixdownProjectAudio } from './audioMixdown'
 
@@ -170,6 +171,12 @@ function ExportButton({ project }: ExportButtonProps) {
 
       for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
         const positionUs = frameIndex * frameDurationUs
+        // Ambil frame video yang tepat untuk posisi ini dari file video asli
+        // dan register ke Engine SEBELUM renderAt -- lihat videoFrameRegistration.ts.
+        // Dipanggil tiap frame (beda dari loadProjectJson/registerAllImageSourcesTo
+        // yang cukup sekali di atas) karena video, beda dari gambar statis,
+        // frame-nya memang berubah tiap posisi waktu.
+        await registerActiveVideoFrames(engine, project, positionUs)
         const rgba = engine.renderAt(positionUs)
         const imageData = new ImageData(new Uint8ClampedArray(rgba), width, height)
         ctx.putImageData(imageData, 0, 0)

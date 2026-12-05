@@ -3,6 +3,7 @@ import type { ProjectData, TimeUs } from './timelineTypes'
 import type { Engine } from './wasm/montela_engine'
 import { importWasm, createRedPng1x1 } from './engineDemoSource'
 import { registerAllImageSourcesTo } from './imageSources'
+import { registerActiveVideoFrames } from './videoFrameRegistration'
 
 /**
  * Render satu frame dari `project` (model timeline, lihat `timelineTypes.ts`)
@@ -69,26 +70,43 @@ function EnginePreview({ project, positionUs }: EnginePreviewProps) {
     const canvas = canvasRef.current
     if (!engine || !canvas || status !== 'ready') return
 
-    try {
-      // Register ulang semua source gambar yang sudah di-upload (idempotent)
-      // -- source baru bisa muncul kapan saja lewat ImageImport.tsx SETELAH
-      // setup awal Engine ini selesai, jadi tidak cukup register sekali saja
-      // di effect setup di atas.
-      registerAllImageSourcesTo(engine)
-      engine.loadProjectJson(JSON.stringify(project))
-      const rgba = engine.renderAt(positionUs)
+    let cancelled = false
 
-      canvas.width = width
-      canvas.height = height
-      const ctx = canvas.getContext('2d')
-      if (!ctx) throw new Error('canvas 2d context tidak tersedia')
+    async function renderFrame() {
+      if (!engine || !canvas) return
+      try {
+        // Register ulang semua source gambar yang sudah di-upload
+        // (idempotent) -- source baru bisa muncul kapan saja lewat
+        // ImageImport.tsx SETELAH setup awal Engine ini selesai, jadi tidak
+        // cukup register sekali saja di effect setup di atas.
+        registerAllImageSourcesTo(engine)
+        // Sama untuk video: ambil frame yang tepat dari file video asli
+        // untuk clip yang aktif di `positionUs`, lalu register ke Engine
+        // lewat registerRawRgba SEBELUM render -- lihat videoFrameRegistration.ts.
+        await registerActiveVideoFrames(engine, project, positionUs)
+        if (cancelled) return
 
-      const imageData = new ImageData(new Uint8ClampedArray(rgba), width, height)
-      ctx.putImageData(imageData, 0, 0)
-    } catch (err) {
-      console.error(err)
-      setErrorMessage(err instanceof Error ? err.message : String(err))
-      setStatus('error')
+        engine.loadProjectJson(JSON.stringify(project))
+        const rgba = engine.renderAt(positionUs)
+
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) throw new Error('canvas 2d context tidak tersedia')
+
+        const imageData = new ImageData(new Uint8ClampedArray(rgba), width, height)
+        ctx.putImageData(imageData, 0, 0)
+      } catch (err) {
+        if (cancelled) return
+        console.error(err)
+        setErrorMessage(err instanceof Error ? err.message : String(err))
+        setStatus('error')
+      }
+    }
+
+    void renderFrame()
+    return () => {
+      cancelled = true
     }
   }, [project, positionUs, status])
 

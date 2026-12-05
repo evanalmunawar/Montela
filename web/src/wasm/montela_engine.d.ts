@@ -28,6 +28,7 @@ export class Engine {
   loadProjectJson(projectJson: string): void
   projectJson(): string
   registerSource(sourceId: string, extension: string, bytes: Uint8Array): void
+  registerRawRgba(sourceId: string, width: number, height: number, rgba: Uint8Array): void
   renderAt(positionUs: number): Uint8Array
   outputWidth(): number
   outputHeight(): number

@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::image::ImageDecoder;
+use super::rawframe::RawFrameDecoder;
 use super::source::{Dimensions, FrameDecoder};
 use super::vector::VectorDecoder;
 use crate::compositor::SourceResolver;
@@ -60,6 +61,7 @@ enum ResolvedDecoder {
     Vector(VectorDecoder),
     #[cfg(feature = "ffmpeg")]
     Video(FfmpegVideoDecoder),
+    RawFrame(RawFrameDecoder),
 }
 
 impl ResolvedDecoder {
@@ -69,6 +71,7 @@ impl ResolvedDecoder {
             ResolvedDecoder::Vector(d) => d,
             #[cfg(feature = "ffmpeg")]
             ResolvedDecoder::Video(d) => d,
+            ResolvedDecoder::RawFrame(d) => d,
         }
     }
 }
@@ -85,6 +88,9 @@ enum PendingSource {
     #[cfg(not(target_arch = "wasm32"))]
     Path(PathBuf),
     Bytes { bytes: Vec<u8>, extension: String },
+    /// Satu frame RGBA yang sudah di-decode di LUAR engine ini (lihat
+    /// `rawframe.rs`) -- dipakai video di WASM, lihat `register_raw_rgba`.
+    RawRgba { width: u32, height: u32, rgba: Vec<u8> },
 }
 
 /// Registry source media untuk satu project: memetakan `source_id` ke
@@ -135,6 +141,36 @@ impl SourceRegistry {
         );
     }
 
+    /// Daftarkan (atau GANTI, kalau `source_id` sudah ada) satu frame RGBA
+    /// mentah yang SUDAH di-decode di luar engine ini -- lihat `rawframe.rs`
+    /// untuk kenapa ini dibutuhkan (video tidak bisa di-decode FFmpeg di
+    /// WASM, jadi JS yang decode per posisi waktu lalu register hasilnya ke
+    /// sini). Dipanggil ULANG tiap kali frame baru tersedia (mis. playhead
+    /// berpindah ke posisi lain di dalam clip video yang sama) -- decoder
+    /// & cache lama untuk `source_id` ini otomatis dibuang (lihat `resolve`)
+    /// supaya frame berikutnya yang dipakai, bukan frame lama yang di-cache.
+    ///
+    /// `rgba` harus berpanjang persis `width * height * 4` (RGBA8) -- kalau
+    /// tidak, `resolve` untuk source ini akan mengembalikan `None` alih-alih
+    /// panic, lihat `RawFrameDecoder::new_checked`.
+    pub fn register_raw_rgba(&mut self, source_id: impl Into<String>, width: u32, height: u32, rgba: impl Into<Vec<u8>>) {
+        let source_id = source_id.into();
+        self.sources.insert(
+            source_id.clone(),
+            PendingSource::RawRgba {
+                width,
+                height,
+                rgba: rgba.into(),
+            },
+        );
+        // Decoder lama (kalau ada, dari frame SEBELUMNYA pada source_id yang
+        // sama) harus dibuang supaya `resolve` membuat ulang dari pending
+        // source yang baru saja di-insert -- beda dari Path/Bytes yang
+        // kontennya tidak berubah-ubah antar frame sehingga cache lama masih
+        // valid untuk dipakai terus.
+        self.decoders.remove(&source_id);
+    }
+
     /// Cek apakah sebuah source_id terdaftar.
     pub fn contains(&self, source_id: &str) -> bool {
         self.sources.contains_key(source_id)
@@ -163,12 +199,20 @@ impl SourceResolver for SourceRegistry {
                     FileKind::Vector => ResolvedDecoder::Vector(
                         VectorDecoder::from_bytes(bytes.clone()).with_target_size(self.vector_target_size),
                     ),
-                    // Video dari bytes in-memory (mis. decoder WebCodecs di WASM)
-                    // belum diimplementasikan — FFmpeg (satu-satunya decoder video
-                    // saat ini) butuh path file, bukan bytes. Lihat docs/architecture.md.
+                    // Video dari bytes FILE in-memory (bukan frame yang sudah
+                    // di-decode -- itu jalur RawRgba di bawah) belum
+                    // diimplementasikan: FFmpeg (satu-satunya decoder video
+                    // file saat ini) butuh path file, bukan bytes. Lihat
+                    // docs/architecture.md.
                     FileKind::Video => return None,
                     FileKind::Unsupported => return None,
                 },
+                PendingSource::RawRgba { width, height, rgba } => {
+                    match RawFrameDecoder::new_checked(*width, *height, rgba.clone()) {
+                        Ok(decoder) => ResolvedDecoder::RawFrame(decoder),
+                        Err(_) => return None,
+                    }
+                }
             };
             self.decoders.insert(source_id.to_string(), decoder);
         }
@@ -326,6 +370,37 @@ mod tests {
         assert_eq!(frame.dimensions, Dimensions { width: 8, height: 8 });
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn register_raw_rgba_resolves_to_the_exact_pixels_given() {
+        let mut registry = SourceRegistry::new(target_size());
+        let rgba = vec![9, 8, 7, 255, 6, 5, 4, 255];
+        registry.register_raw_rgba("s1", 2, 1, rgba.clone());
+
+        let decoder = registry.resolve("s1").expect("should resolve to a raw frame decoder");
+        let frame = decoder.decode_at(0).unwrap();
+        assert_eq!(frame.dimensions, Dimensions { width: 2, height: 1 });
+        assert_eq!(frame.rgba, rgba);
+    }
+
+    #[test]
+    fn register_raw_rgba_returns_none_for_mismatched_pixel_length() {
+        let mut registry = SourceRegistry::new(target_size());
+        registry.register_raw_rgba("s1", 2, 2, vec![0u8; 10]); // seharusnya 16 byte
+        assert!(registry.resolve("s1").is_none());
+    }
+
+    #[test]
+    fn register_raw_rgba_called_again_replaces_the_previous_frame() {
+        let mut registry = SourceRegistry::new(target_size());
+        registry.register_raw_rgba("s1", 1, 1, vec![1, 1, 1, 255]);
+        registry.resolve("s1").unwrap(); // cache decoder frame pertama
+
+        registry.register_raw_rgba("s1", 1, 1, vec![2, 2, 2, 255]);
+        let decoder = registry.resolve("s1").expect("should resolve to the replaced frame");
+        let frame = decoder.decode_at(0).unwrap();
+        assert_eq!(frame.rgba, vec![2, 2, 2, 255]);
     }
 
     #[cfg(not(feature = "ffmpeg"))]
