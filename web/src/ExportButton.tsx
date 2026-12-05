@@ -12,6 +12,7 @@ import {
 import type { ProjectData } from './timelineTypes'
 import { projectDurationUs } from './timelineTypes'
 import { importWasm, createRedPng1x1 } from './engineDemoSource'
+import { registerAllImageSourcesTo } from './imageSources'
 import { isExportSupported } from './webCodecsSupport'
 import { mixdownProjectAudio } from './audioMixdown'
 
@@ -115,6 +116,7 @@ function ExportButton({ project }: ExportButtonProps) {
       const engine = new wasm.Engine(project.name, width, height)
       const redPng = createRedPng1x1()
       engine.registerSource('demo-red', 'png', redPng)
+      registerAllImageSourcesTo(engine)
       engine.loadProjectJson(JSON.stringify(project))
 
       // Dihitung dari data project (projectDurationUs), bukan engine.duration()

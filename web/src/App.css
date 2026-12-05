@@ -305,6 +305,37 @@
   margin-top: 0.5rem;
 }
 
+.image-import {
+  margin-top: 1rem;
+}
+
+.image-import button {
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: white;
+  border-radius: 999px;
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.image-import button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.image-import__hint {
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.image-import__error {
+  color: #fecaca;
+  max-width: 28rem;
+  margin-top: 0.5rem;
+}
+
 .text-editor {
   margin-top: 1rem;
   padding: 1rem;

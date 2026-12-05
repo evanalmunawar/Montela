@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ProjectData, TimeUs } from './timelineTypes'
 import type { Engine } from './wasm/montela_engine'
 import { importWasm, createRedPng1x1 } from './engineDemoSource'
+import { registerAllImageSourcesTo } from './imageSources'
 
 /**
  * Render satu frame dari `project` (model timeline, lihat `timelineTypes.ts`)
@@ -69,6 +70,11 @@ function EnginePreview({ project, positionUs }: EnginePreviewProps) {
     if (!engine || !canvas || status !== 'ready') return
 
     try {
+      // Register ulang semua source gambar yang sudah di-upload (idempotent)
+      // -- source baru bisa muncul kapan saja lewat ImageImport.tsx SETELAH
+      // setup awal Engine ini selesai, jadi tidak cukup register sekali saja
+      // di effect setup di atas.
+      registerAllImageSourcesTo(engine)
       engine.loadProjectJson(JSON.stringify(project))
       const rgba = engine.renderAt(positionUs)
 
