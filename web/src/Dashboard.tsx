@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
 import EnginePreview from './EnginePreview'
 import Timeline from './Timeline'
@@ -9,6 +9,7 @@ import VideoImport from './VideoImport'
 import TextEditor from './TextEditor'
 import ClipPropertiesPanel from './ClipPropertiesPanel'
 import PlaybackTransport from './PlaybackTransport'
+import { useProjectHistory, loadAutosavedProject } from './useProjectHistory'
 import type { ProjectData } from './timelineTypes'
 
 /**
@@ -47,8 +48,31 @@ function createDemoProject(): ProjectData {
 }
 
 function Dashboard() {
-  const [project, setProject] = useState<ProjectData>(createDemoProject)
+  // Project awal: pakai autosave dari localStorage kalau ada, kalau tidak
+  // fallback ke demo project (lihat useProjectHistory.ts untuk undo/redo +
+  // autosave). Lazy initializer (fungsi) supaya localStorage cuma dibaca
+  // sekali saat mount, bukan di tiap render.
+  const [initialProject] = useState<ProjectData>(() => loadAutosavedProject() ?? createDemoProject())
+  const { project, update: setProject, undo, redo, canUndo, canRedo } = useProjectHistory(initialProject)
   const [positionUs, setPositionUs] = useState(0)
+
+  // Keyboard shortcut Ctrl+Z / Cmd+Z (undo) dan Ctrl+Shift+Z / Cmd+Shift+Z
+  // (redo) -- dipasang di window, bukan per-elemen, supaya jalan dari mana
+  // saja fokus pengguna berada di halaman editor.
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const isUndoRedoKey = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z'
+      if (!isUndoRedoKey) return
+      event.preventDefault()
+      if (event.shiftKey) {
+        redo()
+      } else {
+        undo()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [undo, redo])
   // Clip teks yang sedang dipilih untuk diedit (lihat Timeline.tsx::onSelectClip
   // & TextEditor.tsx). `null` berarti TextEditor dalam mode "tambah baru".
   const [selectedTextClip, setSelectedTextClip] = useState<{ trackId: string; clipId: string } | null>(null)
@@ -63,6 +87,14 @@ function Dashboard() {
       <p>Video editor profesional, gratis, dibangun dari nol.</p>
       <p className="status">🚧 Dalam pengembangan awal</p>
       <EnginePreview project={project} positionUs={positionUs} />
+      <div className="history-controls">
+        <button type="button" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
+          ↶ Undo
+        </button>
+        <button type="button" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
+          ↷ Redo
+        </button>
+      </div>
       <PlaybackTransport project={project} positionUs={positionUs} onPositionChange={setPositionUs} />
       <Timeline
         project={project}
