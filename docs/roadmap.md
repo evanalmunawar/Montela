@@ -59,9 +59,9 @@ Disusun dari analisis fitur standar NLE (non-linear editor) modern, gratis maupu
 
 Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useState` React — hilang total kalau refresh/tutup tab, dan tidak ada undo/redo sama sekali. Ini lebih mendasar dari fitur manapun di bawah — tanpa ini, resiko kehilangan kerja membuat software belum layak "dipakai serius" walau fitur editingnya lengkap.
 
-- [ ] Simpan project otomatis (autosave ke `localStorage`/IndexedDB dulu — sebelum ada backend/akun)
-- [ ] Undo/redo multi-level (riwayat perubahan `ProjectData`, bukan cuma field tertentu)
-- [ ] Export/import project sebagai file (`.montela` JSON, sudah ada formatnya di engine Rust Fase 0 — tinggal UI web untuk save-as/open)
+- [x] Simpan project otomatis (autosave ke `localStorage`, debounced 1 detik, dimuat otomatis saat app dibuka lagi — lihat `useProjectHistory.ts`)
+- [x] Undo/redo multi-level (riwayat penuh `ProjectData` di `useProjectHistory.ts`; panggilan `onChange` beruntun dalam 500ms, mis. saat drag clip, di-coalesce jadi satu entry supaya undo tetap berguna; tombol Undo/Redo + shortcut Ctrl+Z/Ctrl+Shift+Z di `Dashboard.tsx`)
+- [x] Export/import project sebagai file (`.montela` = arsip ZIP via `fflate` berisi `project.json` + semua media asli di `assets/`, beda dari format native Rust yang pakai path relatif ke disk — web tidak punya path file, jadi medianya dibundel langsung supaya file tetap portable; lihat `projectFile.ts`, UI di `ProjectFileControls.tsx`)
 
 ### 3.1 — Timeline & manipulasi clip
 
