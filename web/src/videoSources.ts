@@ -34,6 +34,11 @@ import { getSharedAudioContext, registerPrebuiltAudioBuffer } from './audioSourc
 interface RegisteredVideoSource {
   canvasSink: CanvasSink
   durationSec: number
+  /** Bytes file asli + ekstensinya -- disimpan HANYA untuk dibundel ulang ke
+   * file .montela saat export (lihat `projectFile.ts`), tidak dipakai untuk
+   * ekstraksi frame (itu lewat `canvasSink`). */
+  originalBytes: Uint8Array
+  extension: string
 }
 
 const videoSources = new Map<string, RegisteredVideoSource>()
@@ -63,9 +68,38 @@ export async function registerVideoSource(sourceId: string, file: File): Promise
 
   const canvasSink = new CanvasSink(videoTrack)
   const durationSec = await input.computeDuration()
+  const originalBytes = new Uint8Array(await file.arrayBuffer())
+  const extension = extensionFromFileName(file.name) || 'mp4'
 
-  videoSources.set(sourceId, { canvasSink, durationSec })
+  videoSources.set(sourceId, { canvasSink, durationSec, originalBytes, extension })
   return durationSec
+}
+
+/**
+ * Daftarkan ulang source video dari bytes file asli (dipakai saat IMPORT
+ * file .montela, bukan dari upload `<input type="file">` baru). Harus
+ * `async` karena `CanvasSink` butuh parsing header video dulu lewat
+ * Mediabunny, sama seperti `registerVideoSource`.
+ *
+ * Mengembalikan `File` yang baru dibuat (bukan cuma durasi) supaya pemanggil
+ * (`projectFile.ts`) bisa memakai `File` yang SAMA untuk
+ * `registerAudioFromVideoFile` kalau video ini punya track audio yang perlu
+ * di-extract ulang, tanpa harus membangun `File` dua kali dari bytes yang
+ * sama.
+ */
+export async function registerVideoSourceFromBytes(
+  sourceId: string,
+  extension: string,
+  bytes: Uint8Array,
+): Promise<{ durationSec: number; file: File }> {
+  const file = new File([new Uint8Array(bytes)], `${sourceId}.${extension}`)
+  const durationSec = await registerVideoSource(sourceId, file)
+  return { durationSec, file }
+}
+
+function extensionFromFileName(fileName: string): string {
+  const dotIndex = fileName.lastIndexOf('.')
+  return dotIndex === -1 ? '' : fileName.slice(dotIndex + 1).toLowerCase()
 }
 
 /**
@@ -156,4 +190,16 @@ export function hasVideoSource(sourceId: string): boolean {
 
 export function getVideoSourceDurationSec(sourceId: string): number | undefined {
   return videoSources.get(sourceId)?.durationSec
+}
+
+/**
+ * Semua source video yang sudah terdaftar beserta bytes & ekstensi file
+ * aslinya -- dipakai `projectFile.ts` untuk membundel file .montela.
+ */
+export function listVideoSourcesForExport(): Array<{ sourceId: string; extension: string; bytes: Uint8Array }> {
+  return Array.from(videoSources, ([sourceId, source]) => ({
+    sourceId,
+    extension: source.extension,
+    bytes: source.originalBytes,
+  }))
 }

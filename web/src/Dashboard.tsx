@@ -10,6 +10,7 @@ import TextEditor from './TextEditor'
 import ClipPropertiesPanel from './ClipPropertiesPanel'
 import PlaybackTransport from './PlaybackTransport'
 import { useProjectHistory, loadAutosavedProject } from './useProjectHistory'
+import ProjectFileControls from './ProjectFileControls'
 import type { ProjectData } from './timelineTypes'
 
 /**
@@ -95,6 +96,7 @@ function Dashboard() {
           ↷ Redo
         </button>
       </div>
+      <ProjectFileControls project={project} onOpenProject={setProject} />
       <PlaybackTransport project={project} positionUs={positionUs} onPositionChange={setPositionUs} />
       <Timeline
         project={project}

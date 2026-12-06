@@ -80,3 +80,27 @@ export function registerAllImageSourcesTo(engine: { registerSource: (sourceId: s
 export function hasImageSource(sourceId: string): boolean {
   return imageSources.has(sourceId)
 }
+
+/**
+ * Semua source gambar/vector yang sudah terdaftar beserta bytes & ekstensi
+ * aslinya -- dipakai `projectFile.ts` untuk membundel file .montela (ZIP
+ * berisi project.json + assets/) supaya project bisa dibuka lagi di
+ * komputer lain tanpa kehilangan media gambarnya.
+ */
+export function listImageSourcesForExport(): Array<{ sourceId: string; extension: string; bytes: Uint8Array }> {
+  return Array.from(imageSources, ([sourceId, source]) => ({
+    sourceId,
+    extension: source.extension,
+    bytes: source.bytes,
+  }))
+}
+
+/** Daftarkan source gambar dari bytes yang sudah ada (dipakai saat import file .montela, bukan dari upload `File` baru). */
+export function registerImageSourceFromBytes(sourceId: string, extension: string, bytes: Uint8Array): void {
+  if (!isSupportedImageExtension(extension)) return
+  imageSources.set(sourceId, {
+    bytes,
+    extension,
+    kind: VECTOR_EXTENSIONS.has(extension) ? 'vector' : 'image',
+  })
+}

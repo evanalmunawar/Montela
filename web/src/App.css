@@ -382,6 +382,33 @@
   cursor: not-allowed;
 }
 
+.project-file-controls {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.project-file-controls button {
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: white;
+  border-radius: 999px;
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.project-file-controls button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.project-file-controls__error {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  color: #ffb3b3;
+}
+
 .video-import__error {
   color: #fecaca;
   max-width: 28rem;

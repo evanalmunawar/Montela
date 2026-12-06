@@ -37,6 +37,18 @@ export function getSharedAudioContext(): AudioContext {
 const audioBuffers = new Map<string, AudioBuffer>()
 
 /**
+ * Bytes file audio ASLI (sebelum decode), key sama dengan `audioBuffers` --
+ * HANYA terisi untuk source yang didaftarkan lewat `registerAudioSource`
+ * (upload file audio langsung). Source yang didaftarkan lewat
+ * `registerPrebuiltAudioBuffer` (audio hasil extract dari video,
+ * lihat `videoSources.ts`) TIDAK punya entry di sini -- bytes video aslinya
+ * sudah dibundel lewat `videoSources.ts::listVideoSourcesForExport`, dan
+ * saat file .montela dibuka lagi, audio-nya di-extract ULANG dari video itu
+ * (lihat `projectFile.ts::importProjectFile`), bukan disimpan dobel.
+ */
+const audioOriginalBytes = new Map<string, { bytes: Uint8Array; extension: string }>()
+
+/**
  * Decode `file` (hasil input upload) jadi `AudioBuffer` lewat
  * `decodeAudioData`, simpan di registry dengan key `sourceId`.
  * `sourceId` dipakai sebagai `Clip.source_id` di track Audio, sama seperti
@@ -45,12 +57,31 @@ const audioBuffers = new Map<string, AudioBuffer>()
 export async function registerAudioSource(sourceId: string, file: File): Promise<AudioBuffer> {
   const arrayBuffer = await file.arrayBuffer()
   const ctx = getSharedAudioContext()
+  const originalBytes = new Uint8Array(arrayBuffer.slice(0))
   // decodeAudioData men-detach/consume ArrayBuffer yang diberikan di
   // sebagian implementasi, tapi karena kita baru saja membuatnya dari
   // file.arrayBuffer() di atas, tidak ada referensi lain yang perlu dijaga.
   const audioBuffer = await ctx.decodeAudioData(arrayBuffer)
   audioBuffers.set(sourceId, audioBuffer)
+  const dotIndex = file.name.lastIndexOf('.')
+  const extension = dotIndex === -1 ? 'wav' : file.name.slice(dotIndex + 1).toLowerCase()
+  audioOriginalBytes.set(sourceId, { bytes: originalBytes, extension })
   return audioBuffer
+}
+
+/** Daftarkan ulang source audio dari bytes file asli (dipakai saat import file .montela). */
+export async function registerAudioSourceFromBytes(sourceId: string, extension: string, bytes: Uint8Array): Promise<AudioBuffer> {
+  const file = new File([new Uint8Array(bytes)], `${sourceId}.${extension}`)
+  return registerAudioSource(sourceId, file)
+}
+
+/** Semua source audio "murni" (bukan hasil extract dari video) beserta bytes aslinya, untuk `projectFile.ts`. */
+export function listAudioSourcesForExport(): Array<{ sourceId: string; extension: string; bytes: Uint8Array }> {
+  return Array.from(audioOriginalBytes, ([sourceId, source]) => ({
+    sourceId,
+    extension: source.extension,
+    bytes: source.bytes,
+  }))
 }
 
 /**
