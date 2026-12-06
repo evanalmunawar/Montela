@@ -195,6 +195,61 @@ export function clampClipStartAt(track: TrackData, clipId: string, desiredStartA
 }
 
 /**
+ * Hapus satu clip dari project tanpa menggeser clip lain ("lift" -- gap
+ * bekas clip yang dihapus tetap ada, bukan tertutup). Ini perilaku delete
+ * paling sederhana/aman: tidak mengubah posisi clip manapun selain yang
+ * dihapus, jadi tidak ada risiko memindahkan clip di track LAIN yang
+ * kebetulan ada di posisi waktu yang sama (beda dengan ripple delete di
+ * bawah, yang sengaja dibatasi hanya menggeser clip SATU TRACK yang sama).
+ *
+ * Murni fungsi TypeScript (bukan lewat WASM `Engine`) karena operasinya
+ * sesederhana filter array -- tidak ada keyframe atau field lain yang perlu
+ * di-reindex (beda dengan `splitClip.ts` yang memang butuh logic Rust yang
+ * kompleks), konsisten dengan pola `Timeline.tsx` yang membangun
+ * `ProjectData` baru langsung di sisi JS untuk operasi timeline lain.
+ */
+export function deleteClip(project: ProjectData, trackId: string, clipId: string): ProjectData {
+  return {
+    ...project,
+    tracks: project.tracks.map((track) =>
+      track.id !== trackId ? track : { ...track, clips: track.clips.filter((c) => c.id !== clipId) },
+    ),
+  }
+}
+
+/**
+ * Hapus satu clip DAN geser mundur ("ripple") semua clip LAIN di track yang
+ * SAMA yang start_at-nya berada pada atau setelah akhir clip yang dihapus,
+ * sejauh durasi clip yang dihapus -- menutup gap bekasnya seolah-olah clip
+ * itu tidak pernah ada (bukan "angkat lalu sisakan gap" seperti
+ * `deleteClip`/lift biasa).
+ *
+ * SENGAJA hanya menggeser clip di track yang SAMA (tidak ikut menggeser
+ * clip di track lain yang kebetulan tumpang tindih waktu) -- ini perilaku
+ * standar ripple delete di NLE populer (Premiere/Resolve/CapCut): ripple di
+ * satu track tidak merusak sinkronisasi clip di track lain (mis. clip
+ * video track atas digeser tapi musik di track bawah tidak ikut geser,
+ * yang justru akan merusak sinkronisasi audio-video yang sudah pas).
+ */
+export function rippleDeleteClip(project: ProjectData, trackId: string, clipId: string): ProjectData {
+  return {
+    ...project,
+    tracks: project.tracks.map((track) => {
+      if (track.id !== trackId) return track
+      const clipToDelete = track.clips.find((c) => c.id === clipId)
+      if (!clipToDelete) return track
+      const deletedEnd = clipToDelete.start_at + clipToDelete.duration
+      return {
+        ...track,
+        clips: track.clips
+          .filter((c) => c.id !== clipId)
+          .map((c) => (c.start_at >= deletedEnd ? { ...c, start_at: c.start_at - clipToDelete.duration } : c)),
+      }
+    }),
+  }
+}
+
+/**
  * Total durasi project: posisi akhir clip paling jauh di seluruh track.
  * Mirror persis `Project::duration` di `timeline.rs`. Dihitung murni di
  * sisi JS (bukan lewat `Engine.duration()` WASM) supaya transport playback

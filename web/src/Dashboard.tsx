@@ -12,6 +12,7 @@ import PlaybackTransport from './PlaybackTransport'
 import { useProjectHistory, loadAutosavedProject } from './useProjectHistory'
 import ProjectFileControls from './ProjectFileControls'
 import { splitClipAtPosition } from './splitClip'
+import { deleteClip, rippleDeleteClip } from './timelineTypes'
 import type { ProjectData } from './timelineTypes'
 
 /**
@@ -126,6 +127,23 @@ function Dashboard() {
     }
   }
 
+  // Delete biasa ("lift" -- sisakan gap) dan ripple delete (tutup gap,
+  // geser clip sesudahnya di track yang sama) sama-sama membersihkan
+  // seleksi clip setelahnya, karena clip-nya sudah tidak ada lagi.
+  function handleDelete() {
+    if (!selectedClipForSplit) return
+    setProject(deleteClip(project, selectedClipForSplit.trackId, selectedClipForSplit.clipId))
+    setSelectedTextClip(null)
+    setSelectedMediaClip(null)
+  }
+
+  function handleRippleDelete() {
+    if (!selectedClipForSplit) return
+    setProject(rippleDeleteClip(project, selectedClipForSplit.trackId, selectedClipForSplit.clipId))
+    setSelectedTextClip(null)
+    setSelectedMediaClip(null)
+  }
+
   return (
     <main className="placeholder">
       <h1>Montela</h1>
@@ -161,6 +179,22 @@ function Dashboard() {
       <div className="split-controls">
         <button type="button" onClick={handleSplit} disabled={!canSplit || splitStatus === 'splitting'} title="Potong clip di posisi playhead">
           ✂ {splitStatus === 'splitting' ? 'Memotong...' : 'Split Clip'}
+        </button>
+        <button
+          type="button"
+          onClick={handleDelete}
+          disabled={!selectedClipForSplit}
+          title="Hapus clip, sisakan gap (tidak menggeser clip lain)"
+        >
+          🗑 Delete
+        </button>
+        <button
+          type="button"
+          onClick={handleRippleDelete}
+          disabled={!selectedClipForSplit}
+          title="Hapus clip & tutup gap (geser clip sesudahnya di track yang sama)"
+        >
+          🗑↤ Ripple Delete
         </button>
         {splitStatus === 'error' && <p className="split-controls__error">{splitErrorMessage}</p>}
       </div>

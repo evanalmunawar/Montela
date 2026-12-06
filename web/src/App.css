@@ -410,6 +410,10 @@
 }
 
 .split-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
   margin-top: 0.5rem;
 }
 
@@ -429,6 +433,7 @@
 }
 
 .split-controls__error {
+  width: 100%;
   margin-top: 0.5rem;
   font-size: 0.85rem;
   color: #ffb3b3;
