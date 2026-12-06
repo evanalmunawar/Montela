@@ -11,6 +11,7 @@ import ClipPropertiesPanel from './ClipPropertiesPanel'
 import PlaybackTransport from './PlaybackTransport'
 import { useProjectHistory, loadAutosavedProject } from './useProjectHistory'
 import ProjectFileControls from './ProjectFileControls'
+import { splitClipAtPosition } from './splitClip'
 import type { ProjectData } from './timelineTypes'
 
 /**
@@ -81,6 +82,49 @@ function Dashboard() {
   // (transisi & efek) -- lihat `onSelectClip` di bawah untuk pembagian
   // dengan `selectedTextClip`.
   const [selectedMediaClip, setSelectedMediaClip] = useState<{ trackId: string; clipId: string } | null>(null)
+  const [splitStatus, setSplitStatus] = useState<'idle' | 'splitting' | 'error'>('idle')
+  const [splitErrorMessage, setSplitErrorMessage] = useState<string | null>(null)
+
+  // Clip mana pun yang sedang dipilih (teks ATAU media) bisa dipotong --
+  // split tidak peduli jenis track-nya, lihat `splitClip.ts`.
+  const selectedClipForSplit = selectedTextClip ?? selectedMediaClip
+  const selectedClipData = selectedClipForSplit
+    ? project.tracks
+        .find((t) => t.id === selectedClipForSplit.trackId)
+        ?.clips.find((c) => c.id === selectedClipForSplit.clipId)
+    : null
+  // Tombol split hanya aktif kalau playhead BENAR-BENAR di dalam rentang
+  // clip (bukan di tepi) -- sama seperti validasi `SplitPointOutsideClip` di
+  // Rust, dicek dulu di sini supaya tombol disabled lebih awal daripada
+  // menunggu error dari WASM.
+  const canSplit =
+    selectedClipForSplit !== null &&
+    selectedClipData !== null &&
+    selectedClipData !== undefined &&
+    positionUs > selectedClipData.start_at &&
+    positionUs < selectedClipData.start_at + selectedClipData.duration
+
+  async function handleSplit() {
+    if (!selectedClipForSplit || !canSplit) return
+    setSplitStatus('splitting')
+    setSplitErrorMessage(null)
+    try {
+      const newRightClipId = crypto.randomUUID()
+      const updatedProject = await splitClipAtPosition(
+        project,
+        selectedClipForSplit.trackId,
+        selectedClipForSplit.clipId,
+        positionUs,
+        newRightClipId,
+      )
+      setProject(updatedProject)
+      setSplitStatus('idle')
+    } catch (err) {
+      console.error(err)
+      setSplitErrorMessage(err instanceof Error ? err.message : String(err))
+      setSplitStatus('error')
+    }
+  }
 
   return (
     <main className="placeholder">
@@ -114,6 +158,12 @@ function Dashboard() {
           }
         }}
       />
+      <div className="split-controls">
+        <button type="button" onClick={handleSplit} disabled={!canSplit || splitStatus === 'splitting'} title="Potong clip di posisi playhead">
+          ✂ {splitStatus === 'splitting' ? 'Memotong...' : 'Split Clip'}
+        </button>
+        {splitStatus === 'error' && <p className="split-controls__error">{splitErrorMessage}</p>}
+      </div>
       <ImageImport project={project} onChange={setProject} />
       <VideoImport project={project} onChange={setProject} />
       <AudioImport project={project} onChange={setProject} />

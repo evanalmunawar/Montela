@@ -154,6 +154,32 @@ impl<T: Interpolate> AnimatedValue<T> {
         &self.keyframes
     }
 
+    /// Reindex seluruh keyframe untuk clip yang di-split di posisi relatif
+    /// `split_at` (lihat `timeline.rs::Project::split_clip`): keyframe
+    /// sebelum `split_at` ikut ke clip KIRI (nilainya tetap konstan di
+    /// luar jangkauan -- lihat `value_at` -- jadi aman dibiarkan apa adanya,
+    /// tidak perlu dipotong secara eksplisit), sementara ini mengembalikan
+    /// versi untuk clip KANAN: keyframe pada/sesudah `split_at` digeser
+    /// mundur `split_at` (supaya relatif terhadap awal clip kanan yang
+    /// baru), dan satu keyframe TAMBAHAN disisipkan di waktu 0 dengan nilai
+    /// `self.value_at(split_at)` -- supaya clip kanan mulai persis dari nilai
+    /// animasi yang sedang berjalan di titik potong, bukan melompat ke nilai
+    /// keyframe berikutnya yang tersisa.
+    pub fn split_at(&self, split_at: TimeUs) -> Self {
+        let value_at_split = self.value_at(split_at);
+        let mut shifted: Vec<Keyframe<T>> = self
+            .keyframes
+            .iter()
+            .filter(|k| k.at > split_at)
+            .map(|k| Keyframe::new(k.at - split_at, k.value, k.easing))
+            .collect();
+        if let Some(value) = value_at_split {
+            let easing = self.keyframes.iter().find(|k| k.at > split_at).map(|k| k.easing).unwrap_or(Easing::Linear);
+            shifted.insert(0, Keyframe::new(0, value, easing));
+        }
+        Self { keyframes: shifted }
+    }
+
     /// Tambahkan keyframe baru, menjaga urutan berdasarkan waktu. Jika
     /// sudah ada keyframe persis di waktu yang sama, keyframe lama diganti.
     pub fn add_keyframe(&mut self, keyframe: Keyframe<T>) {

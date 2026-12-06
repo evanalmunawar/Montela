@@ -75,6 +75,19 @@ impl Effects {
             blur: AnimatedValue::constant(0.0),
         }
     }
+
+    /// Versi `Effects` ini untuk clip hasil split KANAN -- lihat
+    /// `Transform::split_at`/`AnimatedValue::split_at` untuk aturan
+    /// reindex-nya, dipakai sama persis di sini untuk tiap parameter efek.
+    pub(crate) fn split_at(&self, split_at: crate::timeline::TimeUs) -> Self {
+        Self {
+            brightness: self.brightness.split_at(split_at),
+            contrast: self.contrast.split_at(split_at),
+            saturation: self.saturation.split_at(split_at),
+            grayscale: self.grayscale.split_at(split_at),
+            blur: self.blur.split_at(split_at),
+        }
+    }
 }
 
 impl Default for Effects {

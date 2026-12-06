@@ -80,6 +80,36 @@ impl Engine {
         serde_json::to_string(&self.project).map_err(|e| format!("gagal serialize project: {e}"))
     }
 
+    /// Potong clip `clip_id` di track `track_id` jadi dua clip terpisah pada
+    /// posisi playhead `split_at_absolute_us` (microseconds, waktu absolut
+    /// timeline, BUKAN relatif ke clip) -- lihat `timeline.rs::Project::split_clip`
+    /// untuk aturan lengkap per field (keyframe transform/speed/efek
+    /// di-reindex dengan benar, transisi di-reset di titik potong baru, dll).
+    ///
+    /// Mutasi langsung `self.project` (project harus sudah di-`loadProjectJson`
+    /// lebih dulu) dan mengembalikan `projectJson()` hasil mutasi, supaya
+    /// pemanggil (sisi JS, lihat `Timeline.tsx`) tinggal pakai hasilnya
+    /// sebagai `ProjectData` baru lewat `onChange` -- pola yang sama seperti
+    /// operasi lain di web (semua mutasi `ProjectData` lewat `onChange`,
+    /// lihat `useProjectHistory.ts`), bukan lewat state tersembunyi di WASM.
+    ///
+    /// `clip_id` dipakai apa adanya untuk clip KIRI, `new_right_clip_id`
+    /// (dibuat unik oleh pemanggil, mis. `crypto.randomUUID()` di JS) untuk
+    /// clip KANAN.
+    #[wasm_bindgen(js_name = splitClip)]
+    pub fn split_clip(
+        &mut self,
+        track_id: &str,
+        clip_id: &str,
+        split_at_absolute_us: f64,
+        new_right_clip_id: &str,
+    ) -> Result<String, String> {
+        self.project
+            .split_clip(track_id, clip_id, split_at_absolute_us as i64, new_right_clip_id)
+            .map_err(|e| format!("{e:?}"))?;
+        self.project_json()
+    }
+
     /// Daftarkan satu source media dari bytes in-memory (mis. isi file yang
     /// di-drop user, dibaca lewat `File.arrayBuffer()` di sisi JS).
     ///
@@ -277,6 +307,36 @@ mod tests {
     fn load_project_json_rejects_invalid_json() {
         let mut engine = Engine::new("Test", 10, 10);
         let result = engine.load_project_json("bukan json sama sekali {{{");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn split_clip_mutates_project_and_returns_updated_json() {
+        use crate::timeline::{Clip, Track, TrackKind};
+
+        let mut engine = Engine::new("Test", 4, 4);
+        let mut track = Track::new("v1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "img1", 0, 4_000).unwrap()).unwrap();
+        engine.project.add_track(track);
+
+        let updated_json = engine.split_clip("v1", "c1", 1_000.0, "c1-right").unwrap();
+
+        // Project internal engine sendiri ikut termutasi (bukan cuma JSON
+        // yang dikembalikan) -- pemanggil WASM yang lupa load_project_json
+        // ulang masih melihat hasil split pada render berikutnya.
+        let clips = engine.project.tracks()[0].clips();
+        assert_eq!(clips.len(), 2);
+        assert!(clips.iter().any(|c| c.id == "c1" && c.duration == 1_000));
+        assert!(clips.iter().any(|c| c.id == "c1-right" && c.start_at == 1_000 && c.duration == 3_000));
+
+        // JSON yang dikembalikan juga mencerminkan hasil yang sama (round-trip).
+        assert!(updated_json.contains("c1-right"));
+    }
+
+    #[test]
+    fn split_clip_returns_error_string_for_nonexistent_clip() {
+        let mut engine = Engine::new("Test", 4, 4);
+        let result = engine.split_clip("does-not-exist", "c1", 1_000.0, "c1-right");
         assert!(result.is_err());
     }
 }

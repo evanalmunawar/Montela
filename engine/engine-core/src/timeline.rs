@@ -54,6 +54,10 @@ pub enum TimelineError {
     /// yang masih ada di project. Panggil `ungroup` dulu kalau memang mau
     /// membentuk ulang grup dengan id yang sama.
     GroupIdAlreadyExists(Id),
+    /// Posisi split yang diminta ada di luar rentang clip (<= awal atau >=
+    /// akhir clip) -- split di tepi persis akan menghasilkan satu clip
+    /// berdurasi 0, yang tidak valid (lihat `Clip::new`).
+    SplitPointOutsideClip { clip_id: Id },
 }
 
 /// Transform visual sebuah clip: opacity, posisi, dan scale, masing-masing
@@ -93,6 +97,21 @@ impl Transform {
 impl Default for Transform {
     fn default() -> Self {
         Self::identity()
+    }
+}
+
+impl Transform {
+    /// Versi `Transform` ini untuk clip hasil split KANAN di posisi relatif
+    /// `split_at` -- lihat `AnimatedValue::split_at` untuk aturan
+    /// reindex-nya (keyframe clip kiri dibiarkan apa adanya, lihat
+    /// `Project::split_clip`).
+    fn split_at(&self, split_at: TimeUs) -> Self {
+        Self {
+            opacity: self.opacity.split_at(split_at),
+            position_x: self.position_x.split_at(split_at),
+            position_y: self.position_y.split_at(split_at),
+            scale: self.scale.split_at(split_at),
+        }
     }
 }
 
@@ -291,6 +310,57 @@ impl Clip {
     /// Posisi akhir clip ini di timeline (eksklusif).
     pub fn end_at(&self) -> TimeUs {
         self.start_at + self.duration
+    }
+
+    /// Potong clip ini jadi dua di posisi waktu RELATIF `split_at` (0 =
+    /// awal clip), mengembalikan `(clip_kiri, clip_kanan)`. `clip_kiri`
+    /// mewarisi `self.id` apa adanya (supaya referensi lain yang sudah ada
+    /// ke clip ini -- mis. `group_id` dari clip lain yang menunjuk ke sini
+    /// lewat UI -- tetap valid), `clip_kanan` dapat id baru dari pemanggil
+    /// (`new_right_id`, di-generate `Project::split_clip` karena di sinilah
+    /// id unik dalam project dijamin tidak bentrok).
+    ///
+    /// Aturan per field (lihat juga `AnimatedValue::split_at`,
+    /// `Transform::split_at`, `Effects::split_at`):
+    /// - `duration`/`start_at`: dipotong tepat di `split_at`, tanpa gap.
+    /// - `source_in`: clip kanan mulai dari titik source media yang sesuai
+    ///   dengan `split_at` menurut kurva `speed` (bukan cuma `source_in +
+    ///   split_at` mentah -- itu akan salah kalau speed bukan 1.0x).
+    /// - `transform`/`speed`/`effects`: clip kiri dibiarkan APA ADANYA
+    ///   (keyframe di luar durasi barunya otomatis tidak terpakai lagi,
+    ///   `AnimatedValue::value_at` tidak mengekstrapolasi), clip kanan
+    ///   di-reindex lewat `split_at` masing-masing tipe.
+    /// - `mask`: digandakan apa adanya ke kedua clip (TIDAK di-split
+    ///   koordinatnya) -- mask sengaja dibiarkan sederhana dulu, user bisa
+    ///   menyesuaikan manual lewat UI kalau perlu beda antara kiri/kanan.
+    /// - `group_id`: ikut digandakan ke clip kanan -- clip hasil split dari
+    ///   clip yang sudah tergabung grup dianggap tetap satu grup yang sama.
+    /// - `transition_in`/`transition_out`: clip kiri kehilangan
+    ///   `transition_out` (sekarang berakhir di titik potong, bukan di
+    ///   akhir asli), clip kanan kehilangan `transition_in` (sekarang mulai
+    ///   di titik potong, bukan di awal asli) -- keduanya tidak lagi
+    ///   berbatasan dengan clip tetangga ASLI yang jadi alasan transisi itu
+    ///   dipasang.
+    pub fn split_at(&self, split_at: TimeUs, new_right_id: impl Into<Id>) -> Result<(Clip, Clip), TimelineError> {
+        if split_at <= 0 || split_at >= self.duration {
+            return Err(TimelineError::SplitPointOutsideClip { clip_id: self.id.clone() });
+        }
+
+        let mut left = self.clone();
+        left.duration = split_at;
+        left.transition_out = None;
+
+        let mut right = self.clone();
+        right.id = new_right_id.into();
+        right.start_at = self.start_at + split_at;
+        right.duration = self.duration - split_at;
+        right.source_in = self.source_in + self.speed.integrate(0, split_at).round() as TimeUs;
+        right.transform = self.transform.split_at(split_at);
+        right.speed = self.speed.split_at(split_at);
+        right.effects = self.effects.as_ref().map(|e| e.split_at(split_at));
+        right.transition_in = None;
+
+        Ok((left, right))
     }
 
     /// Cek apakah rentang waktu clip ini bertumpuk dengan clip lain.
@@ -589,6 +659,38 @@ impl Project {
 
         Ok(())
     }
+
+    /// Potong clip `clip_id` di track `track_id` jadi dua clip terpisah di
+    /// posisi waktu ABSOLUT `split_at_absolute` (posisi playhead, bukan
+    /// relatif ke clip) -- lihat `Clip::split_at` untuk aturan lengkap per
+    /// field. Clip kiri memakai id lama (`clip_id`), clip kanan diberi id
+    /// baru `new_right_clip_id` (dibuat unik oleh pemanggil/UI, sama seperti
+    /// pola id clip lain di codebase ini -- lihat `wasm_api.rs`).
+    ///
+    /// Clip hasil split TIDAK pernah overlap satu sama lain atau dengan clip
+    /// lain (keduanya persis mengisi rentang clip asli tanpa gap/tumpang
+    /// tindih), jadi tidak perlu validasi overlap seperti `add_clip` biasa.
+    pub fn split_clip(
+        &mut self,
+        track_id: &str,
+        clip_id: &str,
+        split_at_absolute: TimeUs,
+        new_right_clip_id: impl Into<Id>,
+    ) -> Result<(), TimelineError> {
+        let track = self.track_mut(track_id)?;
+        let idx = track
+            .clips
+            .iter()
+            .position(|c| c.id == clip_id)
+            .ok_or_else(|| TimelineError::ClipNotFound(clip_id.to_string()))?;
+
+        let original = &track.clips[idx];
+        let split_at_relative = split_at_absolute - original.start_at;
+        let (left, right) = original.split_at(split_at_relative, new_right_clip_id)?;
+
+        track.clips.splice(idx..=idx, [left, right]);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -848,5 +950,130 @@ mod tests {
     fn move_group_fails_for_nonexistent_group() {
         let mut project = project_with_two_tracks_two_clips_each();
         assert_eq!(project.move_group("does-not-exist", 1_000), Err(TimelineError::GroupNotFound("does-not-exist".to_string())));
+    }
+
+    #[test]
+    fn split_clip_produces_two_adjacent_clips_without_gap() {
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "src1", 1_000, 4_000).unwrap()).unwrap();
+        project.add_track(track);
+
+        // Playhead absolut di 3_000 = posisi relatif 2_000 dari awal clip (start_at 1_000).
+        project.split_clip("t1", "c1", 3_000, "c1-right").unwrap();
+
+        let clips = project.tracks()[0].clips();
+        assert_eq!(clips.len(), 2);
+        let left = clips.iter().find(|c| c.id == "c1").unwrap();
+        let right = clips.iter().find(|c| c.id == "c1-right").unwrap();
+
+        assert_eq!(left.start_at, 1_000);
+        assert_eq!(left.duration, 2_000);
+        assert_eq!(left.end_at(), 3_000);
+
+        assert_eq!(right.start_at, 3_000);
+        assert_eq!(right.duration, 2_000);
+        assert_eq!(right.end_at(), 5_000);
+
+        // Tidak ada gap atau overlap: akhir clip kiri == awal clip kanan.
+        assert_eq!(left.end_at(), right.start_at);
+    }
+
+    #[test]
+    fn split_clip_shifts_source_in_of_right_clip_by_elapsed_source_time() {
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "src1", 0, 4_000).unwrap();
+        clip.source_in = 10_000; // clip ini mulai dari detik ke-10 di source media
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        // Split di posisi relatif 1_500 (speed normal 1.0x) -> source_in clip kanan harus 10_000 + 1_500.
+        project.split_clip("t1", "c1", 1_500, "c1-right").unwrap();
+
+        let clips = project.tracks()[0].clips();
+        let right = clips.iter().find(|c| c.id == "c1-right").unwrap();
+        assert_eq!(right.source_in, 11_500);
+    }
+
+    #[test]
+    fn split_clip_rejects_split_point_outside_clip_range() {
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "src1", 1_000, 4_000).unwrap()).unwrap();
+        project.add_track(track);
+
+        // Posisi absolut 1_000 = relatif 0 (persis di awal clip) -> ditolak.
+        assert_eq!(
+            project.split_clip("t1", "c1", 1_000, "c1-right"),
+            Err(TimelineError::SplitPointOutsideClip { clip_id: "c1".to_string() })
+        );
+        // Posisi absolut 5_000 = relatif 4_000 (persis di akhir clip) -> ditolak.
+        assert_eq!(
+            project.split_clip("t1", "c1", 5_000, "c1-right"),
+            Err(TimelineError::SplitPointOutsideClip { clip_id: "c1".to_string() })
+        );
+    }
+
+    #[test]
+    fn split_clip_fails_for_nonexistent_clip() {
+        let mut project = Project::new("Test");
+        project.add_track(Track::new("t1", TrackKind::Video, "Video 1"));
+        assert_eq!(
+            project.split_clip("t1", "does-not-exist", 1_000, "right"),
+            Err(TimelineError::ClipNotFound("does-not-exist".to_string()))
+        );
+    }
+
+    #[test]
+    fn split_clip_resets_transitions_at_the_new_boundary() {
+        use crate::transition::{TransitionIn, TransitionOut};
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "src1", 0, 4_000).unwrap();
+        clip.transition_in = Some(TransitionIn::FadeFromBlack { duration: 500 });
+        clip.transition_out = Some(TransitionOut::FadeToBlack { duration: 500 });
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        project.split_clip("t1", "c1", 2_000, "c1-right").unwrap();
+
+        let clips = project.tracks()[0].clips();
+        let left = clips.iter().find(|c| c.id == "c1").unwrap();
+        let right = clips.iter().find(|c| c.id == "c1-right").unwrap();
+
+        // Clip kiri masih punya transition_in (awalnya tidak berubah), tapi
+        // transition_out-nya hilang karena sekarang berakhir di titik potong.
+        assert!(left.transition_in.is_some());
+        assert!(left.transition_out.is_none());
+        // Clip kanan masih punya transition_out, tapi transition_in-nya
+        // hilang karena sekarang mulai di titik potong.
+        assert!(right.transition_in.is_none());
+        assert!(right.transition_out.is_some());
+    }
+
+    #[test]
+    fn split_clip_reindexes_transform_keyframes_for_right_clip() {
+        use crate::keyframe::{Easing, Keyframe};
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "src1", 0, 4_000).unwrap();
+        // Opacity fade dari 0.0 (t=0) ke 1.0 (t=2_000), lalu konstan 1.0 sampai akhir.
+        clip.transform.opacity.add_keyframe(Keyframe::new(0, 0.0, Easing::Linear));
+        clip.transform.opacity.add_keyframe(Keyframe::new(2_000, 1.0, Easing::Linear));
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        // Split tepat di tengah fade (posisi relatif 1_000 -> opacity harusnya 0.5 di situ).
+        project.split_clip("t1", "c1", 1_000, "c1-right").unwrap();
+
+        let clips = project.tracks()[0].clips();
+        let right = clips.iter().find(|c| c.id == "c1-right").unwrap();
+        // Clip kanan harus mulai dengan opacity ~0.5 (nilai di titik potong),
+        // bukan melompat balik ke 0.0 (nilai keyframe awal clip asli).
+        let opacity_at_right_start = right.transform.opacity.value_at(0).unwrap();
+        assert!((opacity_at_right_start - 0.5).abs() < 1e-9, "opacity di awal clip kanan = {opacity_at_right_start}, diharapkan ~0.5");
     }
 }

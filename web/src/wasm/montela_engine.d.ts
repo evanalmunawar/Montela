@@ -27,6 +27,7 @@ export class Engine {
   constructor(name: string, outputWidth: number, outputHeight: number)
   loadProjectJson(projectJson: string): void
   projectJson(): string
+  splitClip(trackId: string, clipId: string, splitAtAbsoluteUs: number, newRightClipId: string): string
   registerSource(sourceId: string, extension: string, bytes: Uint8Array): void
   registerRawRgba(sourceId: string, width: number, height: number, rgba: Uint8Array): void
   renderAt(positionUs: number): Uint8Array

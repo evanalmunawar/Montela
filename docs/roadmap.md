@@ -65,7 +65,7 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
 
 ### 3.1 — Timeline & manipulasi clip
 
-- [ ] Split/cut clip di posisi playhead — operasi paling dasar NLE, belum ada sama sekali di Montela
+- [x] Split/cut clip di posisi playhead — `Project::split_clip`/`Clip::split_at` (Rust, `timeline.rs`): memotong `start_at`/`duration`/`source_in` (`source_in` disesuaikan lewat kurva `speed`, bukan cuma offset mentah), reindex keyframe `transform`/`speed`/`effects` lewat `AnimatedValue::split_at` (clip kanan mulai dari nilai animasi persis di titik potong, bukan melompat ke keyframe berikutnya), reset `transition_in`/`transition_out` di batas baru. Diekspos lewat WASM `Engine.splitClip` (`wasm_api.rs`) dan dipanggil dari tombol "Split Clip" di `Dashboard.tsx` (`splitClip.ts`) — aktif hanya kalau playhead ada di DALAM clip terpilih
 - [ ] Ripple delete (hapus clip + geser otomatis clip sesudahnya, tutup gap) berpasangan dengan "lift" (hapus, sisakan gap, perilaku sekarang)
 - [ ] Snapping saat drag (ke tepi clip tetangga, playhead, marker) — fondasi `clampClipStartAt` sudah ada untuk resolve overlap, tinggal diperluas jadi snap visual/UX
 - [ ] Multi-select clip (shift/ctrl+klik, drag-select area) untuk operasi massal (hapus/pindah/grup)
