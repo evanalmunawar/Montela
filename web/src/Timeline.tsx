@@ -17,6 +17,15 @@ import { clampClipStartAt } from './timelineTypes'
 
 const PIXELS_PER_SECOND = 60
 const TRACK_HEIGHT = 56
+// Radius snap dalam piksel layar (bukan microseconds) -- supaya "terasa"
+// konsisten di berbagai level zoom timeline nanti (saat ini zoom masih
+// tetap/PIXELS_PER_SECOND konstan, tapi menghitung dari piksel tetap benar
+// kalau zoom ditambahkan belakangan).
+const SNAP_RADIUS_PX = 8
+
+function snapRadiusUs(): TimeUs {
+  return pxToUs(SNAP_RADIUS_PX)
+}
 
 function usToPx(us: TimeUs): number {
   return (us / 1_000_000) * PIXELS_PER_SECOND
@@ -24,6 +33,55 @@ function usToPx(us: TimeUs): number {
 
 function pxToUs(px: number): TimeUs {
   return Math.round((px / PIXELS_PER_SECOND) * 1_000_000)
+}
+
+/**
+ * Semua titik waktu yang clip boleh "menempel" saat di-drag: tepi (start &
+ * end) semua clip LAIN di seluruh project (lintas track -- supaya align
+ * antar track terasa, bukan cuma dalam satu track), posisi playhead, dan
+ * titik 0 (awal timeline). `excludeClipId` mengecualikan clip yang sedang
+ * di-drag sendiri (tepinya sendiri bukan target snap yang berguna).
+ */
+function collectSnapTargets(project: ProjectData, positionUs: TimeUs, excludeClipId: string): TimeUs[] {
+  const targets = new Set<TimeUs>([0, positionUs])
+  for (const track of project.tracks) {
+    for (const clip of track.clips) {
+      if (clip.id === excludeClipId) continue
+      targets.add(clip.start_at)
+      targets.add(clip.start_at + clip.duration)
+    }
+  }
+  return Array.from(targets)
+}
+
+/**
+ * Cari titik snap terdekat (dalam `snapRadiusUs()`) untuk SALAH SATU dari
+ * dua tepi clip (`candidateStart` atau `candidateStart + duration`), lalu
+ * kembalikan `start_at` hasil snap -- supaya ujung AWAL maupun ujung AKHIR
+ * clip yang di-drag sama-sama bisa "menempel" (user sering ingin ujung
+ * akhir pas ke suatu titik, bukan cuma awalnya).
+ *
+ * Kalau kedua tepi punya kandidat snap dalam radius, pilih yang jaraknya
+ * (dalam microseconds mentah terhadap posisi SEBELUM snap) paling dekat --
+ * supaya tidak ambigu ujung mana yang "menang" ketika dua-duanya masuk
+ * radius sekaligus (kasus langka, tapi tetap harus deterministik).
+ */
+function snapStartAt(candidateStart: TimeUs, duration: TimeUs, snapTargets: TimeUs[]): TimeUs {
+  const radius = snapRadiusUs()
+  const candidateEnd = candidateStart + duration
+
+  let best: { startAt: TimeUs; distance: TimeUs } | null = null
+  for (const target of snapTargets) {
+    const distanceToStart = Math.abs(candidateStart - target)
+    if (distanceToStart <= radius && (!best || distanceToStart < best.distance)) {
+      best = { startAt: target, distance: distanceToStart }
+    }
+    const distanceToEnd = Math.abs(candidateEnd - target)
+    if (distanceToEnd <= radius && (!best || distanceToEnd < best.distance)) {
+      best = { startAt: target - duration, distance: distanceToEnd }
+    }
+  }
+  return best ? best.startAt : candidateStart
 }
 
 interface DragState {
@@ -37,6 +95,10 @@ interface DragState {
 interface TimelineProps {
   project: ProjectData
   onChange: (project: ProjectData) => void
+  /** Posisi playhead saat ini -- dipakai sebagai salah satu titik snap saat
+   * drag clip (lihat `collectSnapTargets`), supaya clip bisa "menempel"
+   * persis ke playhead, bukan cuma ke tepi clip lain. */
+  positionUs: TimeUs
   /** Dipanggil saat user mengklik sebuah clip (tanpa menggesernya) -- dipakai
    * `Dashboard.tsx` untuk membuka panel edit `TextEditor.tsx` ketika clip
    * yang diklik ada di track Text. */
@@ -45,7 +107,7 @@ interface TimelineProps {
 
 let nextTrackSeq = 1
 
-function Timeline({ project, onChange, onSelectClip }: TimelineProps) {
+function Timeline({ project, onChange, positionUs, onSelectClip }: TimelineProps) {
   const dragRef = useRef<DragState | null>(null)
   const [draggingClipId, setDraggingClipId] = useState<string | null>(null)
   // Dipakai untuk membedakan klik (pilih clip) vs drag (geser clip) --
@@ -114,7 +176,13 @@ function Timeline({ project, onChange, onSelectClip }: TimelineProps) {
       // akhir dari penggeseran.
       if (Math.abs(deltaPx) > 3) pointerMovedRef.current = true
       const deltaUs = pxToUs(deltaPx)
-      const desiredStartAt = Math.max(0, drag.originalStartAt + deltaUs)
+      const rawDesiredStartAt = Math.max(0, drag.originalStartAt + deltaUs)
+      // Snap diterapkan DULU (ke tepi clip lain/playhead/titik 0), baru hasil
+      // snap itu di-clamp terhadap overlap (clampClipStartAt) -- urutan ini
+      // penting: snap duluan supaya clip bisa "menempel" pas ke suatu titik,
+      // clamp belakangan supaya hasil akhir tetap valid (tidak overlap) kalau
+      // ternyata titik snap itu sendiri bikin overlap dengan clip lain.
+      const desiredStartAt = snapStartAt(rawDesiredStartAt, clip.duration, collectSnapTargets(project, positionUs, clip.id))
 
       // Track tujuan: track yang ada di bawah kursor saat ini, kalau tidak
       // ketemu (kursor di luar semua lane) tetap pakai track asal clip
@@ -163,7 +231,7 @@ function Timeline({ project, onChange, onSelectClip }: TimelineProps) {
         originalStartAt: candidateStartAt,
       }
     },
-    [project, onChange, findTrackIdAtPointerY],
+    [project, onChange, positionUs, findTrackIdAtPointerY],
   )
 
   const handlePointerUp = useCallback(

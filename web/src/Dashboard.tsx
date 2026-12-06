@@ -163,6 +163,7 @@ function Dashboard() {
       <Timeline
         project={project}
         onChange={setProject}
+        positionUs={positionUs}
         onSelectClip={(selection) => {
           const track = project.tracks.find((t) => t.id === selection.trackId)
           // Clip teks membuka TextEditor; clip video/audio membuka
