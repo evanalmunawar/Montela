@@ -245,6 +245,16 @@
   background: #f59e0b;
 }
 
+.timeline__clip--grouped {
+  outline: 2px dashed rgba(255, 255, 255, 0.8);
+  outline-offset: -2px;
+}
+
+.timeline__clip--group-selected {
+  outline: 2px solid #facc15;
+  outline-offset: -2px;
+}
+
 .playback-transport {
   margin-top: 1rem;
   display: flex;
@@ -433,6 +443,36 @@
 }
 
 .split-controls__error {
+  width: 100%;
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  color: #ffb3b3;
+}
+
+.group-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+.group-controls button {
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: white;
+  border-radius: 999px;
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.group-controls button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.group-controls__error {
   width: 100%;
   margin-top: 0.5rem;
   font-size: 0.85rem;

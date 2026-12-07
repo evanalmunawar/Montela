@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import type { ProjectData, TimeUs, TrackData, TrackKind } from './timelineTypes'
 import { clampClipStartAt } from './timelineTypes'
+import { moveGroup } from './groupClips'
 
 /**
  * UI timeline: menampilkan track & clip dari `ProjectData`, mendukung:
@@ -90,6 +91,10 @@ interface DragState {
   pointerId: number
   startPointerX: number
   originalStartAt: TimeUs
+  /** Ctrl/Cmd ditekan saat pointerdown -- dicek lagi di pointerup untuk
+   * memutuskan apakah ini toggle seleksi grup (lihat
+   * `onToggleGroupSelection`) alih-alih seleksi biasa (`onSelectClip`). */
+  isGroupSelectModifier: boolean
 }
 
 interface TimelineProps {
@@ -103,11 +108,19 @@ interface TimelineProps {
    * `Dashboard.tsx` untuk membuka panel edit `TextEditor.tsx` ketika clip
    * yang diklik ada di track Text. */
   onSelectClip?: (selection: { trackId: string; clipId: string }) => void
+  /** Set clip id yang sedang dipilih untuk operasi Group (lihat
+   * `Dashboard.tsx`/`groupClips.ts`) -- dirender dengan highlight beda dari
+   * clip yang sudah jadi anggota grup (`clip.group_id`). */
+  groupSelection?: Set<string>
+  /** Ctrl/Cmd+klik sebuah clip memanggil ini (toggle masuk/keluar seleksi
+   * grup) alih-alih `onSelectClip` biasa -- supaya memilih banyak clip untuk
+   * digabung tidak bentrok dengan klik biasa (buka editor properti). */
+  onToggleGroupSelection?: (selection: { trackId: string; clipId: string }) => void
 }
 
 let nextTrackSeq = 1
 
-function Timeline({ project, onChange, positionUs, onSelectClip }: TimelineProps) {
+function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection, onToggleGroupSelection }: TimelineProps) {
   const dragRef = useRef<DragState | null>(null)
   const [draggingClipId, setDraggingClipId] = useState<string | null>(null)
   // Dipakai untuk membedakan klik (pilih clip) vs drag (geser clip) --
@@ -153,6 +166,7 @@ function Timeline({ project, onChange, positionUs, onSelectClip }: TimelineProps
         pointerId: event.pointerId,
         startPointerX: event.clientX,
         originalStartAt: startAt,
+        isGroupSelectModifier: event.ctrlKey || event.metaKey,
       }
       pointerMovedRef.current = false
       setDraggingClipId(clipId)
@@ -176,6 +190,24 @@ function Timeline({ project, onChange, positionUs, onSelectClip }: TimelineProps
       // akhir dari penggeseran.
       if (Math.abs(deltaPx) > 3) pointerMovedRef.current = true
       const deltaUs = pxToUs(deltaPx)
+
+      // Clip yang tergabung grup (lihat `groupClips.ts`): geser SELURUH
+      // anggota grup bersama lewat `moveGroup` (atomik, menolak kalau ada
+      // anggota yang akan overlap clip non-anggota), BUKAN logic drag biasa
+      // di bawah -- grup SENGAJA tidak mendukung pindah track atau snapping
+      // saat di-drag (menyederhanakan interaksi: geser horizontal murni),
+      // beda dari clip lepas yang mendukung keduanya.
+      if (clip.group_id) {
+        const desiredStartAt = Math.max(0, drag.originalStartAt + deltaUs)
+        const delta = desiredStartAt - clip.start_at
+        if (delta !== 0) {
+          const nextProject = moveGroup(project, clip.group_id, delta)
+          onChange(nextProject)
+        }
+        dragRef.current = { ...drag, startPointerX: event.clientX, originalStartAt: desiredStartAt }
+        return
+      }
+
       const rawDesiredStartAt = Math.max(0, drag.originalStartAt + deltaUs)
       // Snap diterapkan DULU (ke tepi clip lain/playhead/titik 0), baru hasil
       // snap itu di-clamp terhadap overlap (clampClipStartAt) -- urutan ini
@@ -239,13 +271,18 @@ function Timeline({ project, onChange, positionUs, onSelectClip }: TimelineProps
       const drag = dragRef.current
       if (drag && drag.pointerId === event.pointerId) {
         if (!pointerMovedRef.current) {
-          onSelectClip?.({ trackId: drag.originTrackId, clipId: drag.clipId })
+          const selection = { trackId: drag.originTrackId, clipId: drag.clipId }
+          if (drag.isGroupSelectModifier) {
+            onToggleGroupSelection?.(selection)
+          } else {
+            onSelectClip?.(selection)
+          }
         }
         dragRef.current = null
         setDraggingClipId(null)
       }
     },
-    [onSelectClip],
+    [onSelectClip, onToggleGroupSelection],
   )
 
   const handleAddTrack = useCallback(
@@ -302,7 +339,8 @@ function Timeline({ project, onChange, positionUs, onSelectClip }: TimelineProps
                 onPointerUp={handlePointerUp}
               >
                 <div
-                  className={`timeline__clip timeline__clip--${track.kind.toLowerCase()}${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}`}
+                  className={`timeline__clip timeline__clip--${track.kind.toLowerCase()}${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}${groupSelection?.has(clip.id) ? ' timeline__clip--group-selected' : ''}${clip.group_id ? ' timeline__clip--grouped' : ''}`}
+                  title={clip.group_id ? `Bagian dari grup "${clip.group_id}" (Ctrl/Cmd+klik untuk pilih)` : 'Ctrl/Cmd+klik untuk pilih ke grup'}
                 >
                   {clip.text ? clip.text.content || '(teks kosong)' : typeof clip.source_name === 'string' ? clip.source_name : clip.source_id}
                 </div>

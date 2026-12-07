@@ -111,9 +111,16 @@ export interface ClipData {
   transition_in?: TransitionInData
   transition_out?: TransitionOutData
   effects?: EffectsData
-  // Field lain (transform, speed, mask, group_id) sengaja tidak dideklarasikan
-  // di sini -- lihat catatan di atas. Dipertahankan apa adanya lewat index
-  // signature saat project di-parse dari JSON mentah.
+  /** Mirror `Clip::group_id` di `timeline.rs`. Berbeda dari field lain yang
+   * sengaja tidak dideklarasikan (lihat catatan di atas), `group_id`
+   * DIDEKLARASIKAN eksplisit di sini karena UI group/ungroup
+   * (`Dashboard.tsx`/`groupClips.ts`) perlu membaca & menulisnya secara
+   * type-safe, bukan sekadar dipertahankan apa adanya. `null`/`undefined`
+   * berarti clip tidak tergabung grup manapun (mirror `Option::None` Rust). */
+  group_id?: string | null
+  // Field lain (transform, speed, mask) sengaja tidak dideklarasikan di sini
+  // -- lihat catatan di atas. Dipertahankan apa adanya lewat index signature
+  // saat project di-parse dari JSON mentah.
   [key: string]: unknown
 }
 

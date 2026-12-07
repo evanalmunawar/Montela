@@ -13,6 +13,8 @@ import { useProjectHistory, loadAutosavedProject } from './useProjectHistory'
 import ProjectFileControls from './ProjectFileControls'
 import { splitClipAtPosition } from './splitClip'
 import { deleteClip, rippleDeleteClip } from './timelineTypes'
+import { groupClips, ungroupClips } from './groupClips'
+import type { ClipRef } from './groupClips'
 import type { ProjectData } from './timelineTypes'
 
 /**
@@ -144,6 +146,47 @@ function Dashboard() {
     setSelectedMediaClip(null)
   }
 
+  // Seleksi clip untuk operasi Group (lihat groupClips.ts) -- terpisah dari
+  // selectedTextClip/selectedMediaClip (yang untuk MEMBUKA panel edit),
+  // karena grouping butuh memilih BEBERAPA clip sekaligus, lintas track dan
+  // lintas jenis (video/audio/teks boleh campur dalam satu grup).
+  const [groupSelectionList, setGroupSelectionList] = useState<ClipRef[]>([])
+  const [groupError, setGroupError] = useState<string | null>(null)
+  const groupSelectionClipIds = new Set(groupSelectionList.map((r) => r.clipId))
+
+  function handleToggleGroupSelection(selection: ClipRef) {
+    setGroupError(null)
+    setGroupSelectionList((prev) => {
+      const exists = prev.some((r) => r.trackId === selection.trackId && r.clipId === selection.clipId)
+      return exists
+        ? prev.filter((r) => !(r.trackId === selection.trackId && r.clipId === selection.clipId))
+        : [...prev, selection]
+    })
+  }
+
+  function handleGroup() {
+    const groupId = crypto.randomUUID()
+    const { project: updatedProject, error } = groupClips(project, groupId, groupSelectionList)
+    if (error) {
+      setGroupError(error)
+      return
+    }
+    setProject(updatedProject)
+    setGroupSelectionList([])
+    setGroupError(null)
+  }
+
+  // Ungroup berlaku untuk grup yang dimiliki clip yang SEDANG dipilih untuk
+  // split/delete (selectedClipForSplit) -- lebih intuitif daripada menambah
+  // mode seleksi terpisah lagi: user klik satu clip anggota grup, lalu klik
+  // "Ungroup" untuk melepas SELURUH anggota grup itu.
+  const selectedClipGroupId = selectedClipData?.group_id ?? null
+
+  function handleUngroup() {
+    if (!selectedClipGroupId) return
+    setProject(ungroupClips(project, selectedClipGroupId))
+  }
+
   return (
     <main className="placeholder">
       <h1>Montela</h1>
@@ -176,7 +219,18 @@ function Dashboard() {
             setSelectedTextClip(null)
           }
         }}
+        groupSelection={groupSelectionClipIds}
+        onToggleGroupSelection={handleToggleGroupSelection}
       />
+      <div className="group-controls">
+        <button type="button" onClick={handleGroup} disabled={groupSelectionList.length < 2} title="Gabungkan clip yang dipilih (Ctrl/Cmd+klik) jadi satu grup">
+          🔗 Group ({groupSelectionList.length})
+        </button>
+        <button type="button" onClick={handleUngroup} disabled={!selectedClipGroupId} title="Lepas clip yang dipilih dari grupnya">
+          ✂🔗 Ungroup
+        </button>
+        {groupError && <p className="group-controls__error">{groupError}</p>}
+      </div>
       <div className="split-controls">
         <button type="button" onClick={handleSplit} disabled={!canSplit || splitStatus === 'splitting'} title="Potong clip di posisi playhead">
           ✂ {splitStatus === 'splitting' ? 'Memotong...' : 'Split Clip'}

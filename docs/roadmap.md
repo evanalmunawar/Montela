@@ -71,7 +71,7 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
 - [ ] Multi-select clip (shift/ctrl+klik, drag-select area) untuk operasi massal (hapus/pindah/grup)
 - [ ] Lock & mute/hide per track (lock terutama — supaya track yang sudah final tidak tergeser tidak sengaja)
 - [ ] Reorder track (z-order/layer depan-belakang) — urutan render compositor Rust sudah mengikuti urutan `Vec<Track>` di project, tapi belum ada UI untuk mengubah urutannya setelah track dibuat
-- [ ] UI pilih & group/ungroup clip di timeline — engine Rust sudah lengkap (`group_clips`/`ungroup`/`move_group`, Fase 0), baru belum ada UI web untuk memicunya (pilih beberapa clip lalu tombol group)
+- [x] UI pilih & group/ungroup clip di timeline — logic (`groupClips`/`ungroupClips`/`moveGroup`) diimplementasi ulang murni di TypeScript (`groupClips.ts`, mirror `group_clips`/`ungroup`/`move_group` Rust Fase 0; tidak lewat WASM karena sesederhana baca/tulis `group_id` + geser `start_at`, tanpa keyframe). UI: Ctrl/Cmd+klik clip di `Timeline.tsx` untuk memilih beberapa clip (highlight kuning), tombol "Group"/"Ungroup" di `Dashboard.tsx`. Clip yang sudah jadi anggota grup (outline putih putus-putus) otomatis ikut bergeser bersama saat salah satu anggotanya di-drag (grup sengaja tidak mendukung pindah track/snapping saat drag, demi kesederhanaan)
 
 ### 3.2 — Transform & layer lanjutan
 
