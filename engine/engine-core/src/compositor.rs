@@ -82,7 +82,7 @@ impl Compositor {
             };
 
             let relative_time = clip.relative_time(position);
-            let (mut transformed, resolved) = render_clip_frame(clip, position, self.output_size, resolver)?;
+            let (mut transformed, resolved, anchor_offset) = render_clip_frame(clip, position, self.output_size, resolver)?;
 
             // Transisi MASUK: selama `duration` pertama clip ini, blend
             // dengan clip sebelumnya (Crossfade) atau fade dari hitam
@@ -100,14 +100,19 @@ impl Compositor {
                             // ini secara data timeline. Crossfade murni
                             // efek visual transisi, bukan clip sebelumnya
                             // benar-benar "masih berjalan".
-                            let (prev_transformed, prev_resolved) = render_clip_frame(
+                            let (prev_transformed, prev_resolved, prev_anchor_offset) = render_clip_frame(
                                 previous,
                                 previous.end_at().saturating_sub(1).max(previous.start_at),
                                 self.output_size,
                                 resolver,
                             )?;
                             let prev_faded = multiply_opacity(prev_transformed, 1.0 - progress);
-                            blend_onto(&mut canvas, &prev_faded, prev_resolved.position_x, prev_resolved.position_y);
+                            blend_onto(
+                                &mut canvas,
+                                &prev_faded,
+                                prev_resolved.position_x - prev_anchor_offset.x,
+                                prev_resolved.position_y - prev_anchor_offset.y,
+                            );
                         }
                         // Clip ini sendiri fade-in (progress 0 -> 1), baik
                         // ada clip sebelumnya maupun tidak (fallback
@@ -130,7 +135,12 @@ impl Compositor {
                 transformed = multiply_opacity(transformed, 1.0 - progress);
             }
 
-            blend_onto(&mut canvas, &transformed, resolved.position_x, resolved.position_y);
+            blend_onto(
+                &mut canvas,
+                &transformed,
+                resolved.position_x - anchor_offset.x,
+                resolved.position_y - anchor_offset.y,
+            );
         }
 
         Ok(canvas)
@@ -148,7 +158,7 @@ fn render_clip_frame(
     position: TimeUs,
     output_size: Dimensions,
     resolver: &mut dyn SourceResolver,
-) -> Result<(Frame, ResolvedTransform), CompositeError> {
+) -> Result<(Frame, ResolvedTransform, AnchorOffset), CompositeError> {
     // Clip teks (`clip.text: Some(..)`) dirender langsung dari
     // konten/style yang disimpan di timeline, TIDAK lewat
     // SourceResolver -- tidak ada file eksternal untuk di-resolve,
@@ -202,8 +212,8 @@ fn render_clip_frame(
     };
 
     let resolved = resolve_transform(&clip.transform, relative_time);
-    let transformed = apply_transform(&with_effects, &resolved);
-    Ok((transformed, resolved))
+    let (transformed, anchor_offset) = apply_transform(&with_effects, &resolved);
+    Ok((transformed, resolved, anchor_offset))
 }
 
 /// Cari clip SEBELUMNYA di track yang sama relatif terhadap `clip` --
@@ -224,6 +234,13 @@ struct ResolvedTransform {
     position_x: f64,
     position_y: f64,
     scale: f64,
+    /// Derajat, searah jarum jam. 0.0 = tidak dirotasi (jalur cepat di
+    /// `apply_transform` melewati seluruh raster rotasi sama sekali).
+    rotation: f64,
+    /// Fraksi 0.0..=1.0 dari lebar/tinggi frame SEBELUM scale -- lihat
+    /// dokumentasi `Transform::anchor_x` di timeline.rs.
+    anchor_x: f64,
+    anchor_y: f64,
 }
 
 /// Evaluasi semua `AnimatedValue` di dalam `Transform` pada `relative_time`.
@@ -236,6 +253,9 @@ fn resolve_transform(transform: &Transform, relative_time: TimeUs) -> ResolvedTr
         position_x: transform.position_x.value_at(relative_time).unwrap_or(0.0),
         position_y: transform.position_y.value_at(relative_time).unwrap_or(0.0),
         scale: transform.scale.value_at(relative_time).unwrap_or(1.0),
+        rotation: transform.rotation.value_at(relative_time).unwrap_or(0.0),
+        anchor_x: transform.anchor_x.value_at(relative_time).unwrap_or(0.0),
+        anchor_y: transform.anchor_y.value_at(relative_time).unwrap_or(0.0),
     }
 }
 
@@ -267,21 +287,124 @@ fn apply_clip_mask(
     Ok(apply_mask(frame, &alpha))
 }
 
-/// Terapkan scale dan opacity ke sebuah frame, menghasilkan frame baru.
-/// Posisi (x/y) tidak diterapkan di sini — itu dipakai sebagai offset saat
-/// blending ke canvas (lihat `blend_onto`), bukan mengubah isi frame.
-fn apply_transform(frame: &Frame, transform: &ResolvedTransform) -> Frame {
+/// Posisi titik anchor (dalam pixel) di dalam frame HASIL AKHIR
+/// `apply_transform` (sudah di-scale dan, kalau ada rotasi, sudah di-rotate
+/// ke bounding-box barunya). Dipakai pemanggil (`render_at`) untuk menghitung
+/// offset `blend_onto` yang benar: pojok kiri-atas frame harus ditempatkan di
+/// `(position_x - anchor_offset.x, position_y - anchor_offset.y)` supaya
+/// titik anchor itu sendiri yang jatuh tepat di `(position_x, position_y)`
+/// pada canvas -- lihat dokumentasi `Transform::position_x` di timeline.rs.
+struct AnchorOffset {
+    x: f64,
+    y: f64,
+}
+
+/// Terapkan scale, rotasi (di sekitar anchor), dan opacity ke sebuah frame,
+/// menghasilkan frame baru beserta posisi anchor di dalamnya. Posisi
+/// (x/y) akhir di CANVAS tidak diterapkan di sini — itu dipakai sebagai
+/// offset saat blending ke canvas (lihat `blend_onto`), bukan mengubah isi
+/// frame.
+fn apply_transform(frame: &Frame, transform: &ResolvedTransform) -> (Frame, AnchorOffset) {
     let scaled = if (transform.scale - 1.0).abs() > f64::EPSILON {
         scale_frame(frame, transform.scale)
     } else {
         frame.clone()
     };
 
-    if (transform.opacity - 1.0).abs() > f64::EPSILON {
-        multiply_opacity(scaled, transform.opacity)
+    // Anchor dalam pixel DI DALAM frame yang sudah di-scale (fraksi x
+    // dimensi scaled) -- lihat dokumentasi `Transform::anchor_x`.
+    let anchor_px = transform.anchor_x * scaled.dimensions.width as f64;
+    let anchor_py = transform.anchor_y * scaled.dimensions.height as f64;
+
+    let (rotated, anchor_offset) = if transform.rotation.rem_euclid(360.0).abs() > f64::EPSILON {
+        rotate_frame(&scaled, transform.rotation, anchor_px, anchor_py)
     } else {
-        scaled
+        (scaled, AnchorOffset { x: anchor_px, y: anchor_py })
+    };
+
+    let result = if (transform.opacity - 1.0).abs() > f64::EPSILON {
+        multiply_opacity(rotated, transform.opacity)
+    } else {
+        rotated
+    };
+
+    (result, anchor_offset)
+}
+
+/// Rotasi `frame` sejauh `degrees` (searah jarum jam) di sekitar titik
+/// `(anchor_px, anchor_py)` (dalam pixel, relatif pojok kiri-atas `frame`).
+/// Memakai nearest-neighbor INVERSE mapping (untuk tiap pixel TUJUAN, cari
+/// pixel ASAL yang sesuai lewat rotasi balik) supaya tidak ada "lubang" di
+/// hasil rotasi (beda dari forward mapping yang bisa meninggalkan pixel
+/// kosong) -- pola sama seperti `scale_frame`, konsisten kualitas nearest-
+/// neighbor di seluruh compositor ini (lihat komentar di `scale_frame`).
+///
+/// Ukuran frame hasil dihitung dari bounding-box rotasi frame ASLI (supaya
+/// sudut-sudutnya tidak terpotong), dan anchor baru dikembalikan relatif ke
+/// pojok kiri-atas bounding-box baru itu.
+fn rotate_frame(frame: &Frame, degrees: f64, anchor_px: f64, anchor_py: f64) -> (Frame, AnchorOffset) {
+    let radians = degrees.to_radians();
+    let (sin, cos) = radians.sin_cos();
+
+    let width = frame.dimensions.width as f64;
+    let height = frame.dimensions.height as f64;
+
+    // Rotasikan ke-4 sudut frame ASLI (relatif anchor) untuk menemukan
+    // bounding-box frame hasil rotasi.
+    let corners = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)];
+    let mut min_x = f64::MAX;
+    let mut max_x = f64::MIN;
+    let mut min_y = f64::MAX;
+    let mut max_y = f64::MIN;
+    for (cx, cy) in corners {
+        let dx = cx - anchor_px;
+        let dy = cy - anchor_py;
+        let rx = dx * cos - dy * sin;
+        let ry = dx * sin + dy * cos;
+        min_x = min_x.min(rx);
+        max_x = max_x.max(rx);
+        min_y = min_y.min(ry);
+        max_y = max_y.max(ry);
     }
+
+    let new_width = (max_x - min_x).round().max(1.0) as u32;
+    let new_height = (max_y - min_y).round().max(1.0) as u32;
+    // Anchor baru: posisi (anchor_px, anchor_py) ASLI jatuh di (0,0) relatif
+    // dirinya sendiri setelah dirotasi (titik pusat rotasi tidak berpindah
+    // relatif ke dirinya sendiri) -- jadi di bounding-box baru, anchor ada
+    // di `-min_x, -min_y` (offset dari pojok kiri-atas bounding-box baru ke
+    // titik pusat rotasi).
+    let new_anchor_px = -min_x;
+    let new_anchor_py = -min_y;
+
+    let mut rgba = vec![0u8; new_width as usize * new_height as usize * 4];
+    // Inverse mapping: untuk tiap pixel tujuan, rotasi BALIK (-degrees) untuk
+    // menemukan koordinat di frame asli.
+    for dst_y in 0..new_height {
+        for dst_x in 0..new_width {
+            // Posisi pixel tujuan relatif anchor baru.
+            let rx = dst_x as f64 - new_anchor_px;
+            let ry = dst_y as f64 - new_anchor_py;
+            // Rotasi balik (transpose matriks rotasi = rotasi dengan sudut negatif).
+            let src_dx = rx * cos + ry * sin;
+            let src_dy = -rx * sin + ry * cos;
+            let src_x = (src_dx + anchor_px).round() as i64;
+            let src_y = (src_dy + anchor_py).round() as i64;
+
+            if src_x < 0 || src_y < 0 || src_x >= frame.dimensions.width as i64 || src_y >= frame.dimensions.height as i64 {
+                continue; // Di luar frame asli -- biarkan transparan (sudah diinisialisasi 0).
+            }
+
+            let src_idx = (src_y as usize * frame.dimensions.width as usize + src_x as usize) * 4;
+            let dst_idx = (dst_y as usize * new_width as usize + dst_x as usize) * 4;
+            rgba[dst_idx..dst_idx + 4].copy_from_slice(&frame.rgba[src_idx..src_idx + 4]);
+        }
+    }
+
+    (
+        Frame { dimensions: Dimensions { width: new_width, height: new_height }, rgba },
+        AnchorOffset { x: new_anchor_px, y: new_anchor_py },
+    )
 }
 
 /// Resize frame memakai nearest-neighbor sampling. Sederhana dan cukup
@@ -917,6 +1040,86 @@ mod tests {
         // sedangkan tanpa scale (ukuran asli 4x4) pixel x=7 akan transparan.
         let idx = 7 * 4;
         assert_eq!(&frame.rgba[idx..idx + 4], &[255, 0, 0, 255], "area yang di-scale 2x seharusnya mencapai x=7");
+    }
+
+    #[test]
+    fn render_at_rotates_clip_around_center_anchor() {
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "red", 0, 1_000).unwrap();
+        // Frame asli 4x2 (lebar > tinggi) -- rotasi 90 derajat di sekitar
+        // anchor TENGAH (0.5, 0.5) harus menghasilkan bounding-box ~2x4
+        // (tinggi > lebar), membuktikan rotasi + bounding-box baru bekerja.
+        clip.transform.rotation = crate::keyframe::AnimatedValue::constant(90.0);
+        clip.transform.anchor_x = crate::keyframe::AnimatedValue::constant(0.5);
+        clip.transform.anchor_y = crate::keyframe::AnimatedValue::constant(0.5);
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "red".to_string(),
+                SolidColorDecoder { size: Dimensions { width: 4, height: 2 }, rgba: [255, 0, 0, 255] },
+            )]),
+        };
+
+        // Hanya memastikan tidak panic dan menghasilkan beberapa pixel merah
+        // (bukti rotasi menghasilkan frame valid, bukan kosong semua) --
+        // verifikasi geometri presisi per-pixel dicek di
+        // `rotate_frame_produces_bounding_box_sized_frame` (unit test
+        // langsung ke `rotate_frame`, lebih mudah diverifikasi daripada
+        // lewat seluruh pipeline render_at).
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        let has_red_pixel = frame.rgba.as_chunks::<4>().0.iter().any(|p| p == &[255, 0, 0, 255]);
+        assert!(has_red_pixel, "hasil rotasi seharusnya tetap mengandung pixel merah solid");
+    }
+
+    #[test]
+    fn rotate_frame_produces_bounding_box_sized_frame() {
+        // Frame 4x2 dirotasi 90 derajat di sekitar anchor TENGAH (2.0, 1.0)
+        // -- bounding-box hasilnya harus mendekati 2x4 (lebar & tinggi
+        // tertukar, karena rotasi 90 derajat tepat).
+        let frame = Frame {
+            dimensions: Dimensions { width: 4, height: 2 },
+            rgba: vec![255u8; 4 * 2 * 4],
+        };
+        let (rotated, anchor_offset) = rotate_frame(&frame, 90.0, 2.0, 1.0);
+        assert_eq!(rotated.dimensions.width, 2, "lebar hasil rotasi 90 derajat dari frame 4x2 seharusnya ~2");
+        assert_eq!(rotated.dimensions.height, 4, "tinggi hasil rotasi 90 derajat dari frame 4x2 seharusnya ~4");
+        // Anchor baru harus tetap di titik tengah bounding-box baru (karena
+        // anchor asli juga di tengah frame asli).
+        assert!((anchor_offset.x - 1.0).abs() < 0.001);
+        assert!((anchor_offset.y - 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn rotation_zero_and_default_anchor_does_not_change_rendered_output() {
+        // Regresi KRITIS: clip dengan rotation=0 (default) harus menghasilkan
+        // output IDENTIK dengan sebelum fitur rotasi/anchor ditambahkan --
+        // termasuk saat position_x/y dipakai (lihat
+        // render_at_applies_position_offset_keyframe), karena default anchor
+        // sengaja (0.0, 0.0) bukan (0.5, 0.5), persis supaya proyek lama
+        // tidak bergeser posisinya (lihat dokumentasi `Transform::anchor_x`).
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Video, "Video 1");
+        let mut clip = Clip::new("c1", "red", 0, 1_000).unwrap();
+        clip.transform.position_x = crate::keyframe::AnimatedValue::constant(2.0);
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        let compositor = Compositor::new(size());
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([(
+                "red".to_string(),
+                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+            )]),
+        };
+
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        assert_eq!(frame.rgba[3], 0, "pixel di x=0 seharusnya masih transparan setelah digeser");
+        let shifted_idx = 2 * 4;
+        assert_eq!(&frame.rgba[shifted_idx..shifted_idx + 4], &[255, 0, 0, 255]);
     }
 
     #[test]

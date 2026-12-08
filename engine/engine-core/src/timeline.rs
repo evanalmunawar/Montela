@@ -74,22 +74,60 @@ pub struct Transform {
     /// 0.0 = sepenuhnya transparan, 1.0 = sepenuhnya opaque.
     pub opacity: AnimatedValue<f64>,
     /// Offset posisi horizontal dalam pixel, relatif ke posisi asal (0,0).
+    /// Menggeser titik ANCHOR (lihat `anchor_x`/`anchor_y`), bukan selalu
+    /// pojok kiri-atas frame -- supaya rotasi di sekitar anchor custom tetap
+    /// "berputar di tempat" alih-alih melompat posisinya.
     pub position_x: AnimatedValue<f64>,
-    /// Offset posisi vertikal dalam pixel, relatif ke posisi asal (0,0).
+    /// Offset posisi vertikal dalam pixel, sama aturannya seperti `position_x`.
     pub position_y: AnimatedValue<f64>,
     /// Faktor skala: 1.0 = ukuran asli, 2.0 = dua kali lebih besar, dst.
     pub scale: AnimatedValue<f64>,
+    /// Rotasi dalam derajat, searah jarum jam, 0.0 = tidak dirotasi.
+    /// `#[serde(default)]`: file project lama (sebelum field ini ada) tetap
+    /// valid, default 0.0 (tidak dirotasi, perilaku identik sebelum fitur
+    /// ini ditambahkan).
+    #[serde(default = "default_rotation")]
+    pub rotation: AnimatedValue<f64>,
+    /// Titik anchor horizontal -- fraksi 0.0..=1.0 dari lebar frame (BUKAN
+    /// pixel absolut). Default 0.0 (pojok kiri-atas) -- SENGAJA BUKAN 0.5
+    /// (tengah) meski tengah lebih intuitif untuk rotasi, supaya file
+    /// project LAMA (dari sebelum anchor custom ada) tetap identik posisinya:
+    /// `position_x`/`position_y` dulu selalu berarti "offset pojok kiri-atas"
+    /// (lihat `blend_onto` di compositor.rs sebelum fitur ini), jadi default
+    /// anchor harus pojok kiri-atas supaya perilaku itu tidak berubah untuk
+    /// clip yang rotation-nya tetap 0. Fraksi dipakai (bukan pixel) supaya
+    /// anchor tetap proporsional walau clip di-scale atau source berbeda
+    /// resolusi. Ini titik pusat rotasi SEKALIGUS titik yang diposisikan
+    /// oleh `position_x`/`position_y`.
+    #[serde(default = "default_anchor")]
+    pub anchor_x: AnimatedValue<f64>,
+    /// Titik anchor vertikal, sama aturannya seperti `anchor_x`.
+    #[serde(default = "default_anchor")]
+    pub anchor_y: AnimatedValue<f64>,
+}
+
+fn default_rotation() -> AnimatedValue<f64> {
+    AnimatedValue::constant(0.0)
+}
+
+fn default_anchor() -> AnimatedValue<f64> {
+    AnimatedValue::constant(0.0)
 }
 
 impl Transform {
-    /// Transform netral: opacity 100%, tanpa pergeseran posisi, skala asli.
-    /// Dipakai sebagai default untuk clip yang belum di-keyframe sama sekali.
+    /// Transform netral: opacity 100%, tanpa pergeseran posisi, skala asli,
+    /// tanpa rotasi, anchor di pojok kiri-atas (0.0, 0.0) -- lihat
+    /// dokumentasi `anchor_x` untuk kenapa BUKAN tengah (0.5, 0.5). Dipakai
+    /// sebagai default untuk clip yang belum di-keyframe sama sekali.
     pub fn identity() -> Self {
         Self {
             opacity: AnimatedValue::constant(1.0),
             position_x: AnimatedValue::constant(0.0),
             position_y: AnimatedValue::constant(0.0),
             scale: AnimatedValue::constant(1.0),
+            rotation: AnimatedValue::constant(0.0),
+            anchor_x: AnimatedValue::constant(0.0),
+            anchor_y: AnimatedValue::constant(0.0),
         }
     }
 }
@@ -111,6 +149,9 @@ impl Transform {
             position_x: self.position_x.split_at(split_at),
             position_y: self.position_y.split_at(split_at),
             scale: self.scale.split_at(split_at),
+            rotation: self.rotation.split_at(split_at),
+            anchor_x: self.anchor_x.split_at(split_at),
+            anchor_y: self.anchor_y.split_at(split_at),
         }
     }
 }

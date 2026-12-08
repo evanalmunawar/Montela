@@ -5,10 +5,11 @@ import type {
   EffectsData,
   ProjectData,
   TimeUs,
+  TransformData,
   TransitionInData,
   TransitionOutData,
 } from './timelineTypes'
-import { animatedValueAt, identityEffects } from './timelineTypes'
+import { animatedValueAt, identityEffects, identityTransform } from './timelineTypes'
 
 /**
  * Panel properti untuk clip Video/Audio yang sedang dipilih (perluasan pola
@@ -51,6 +52,27 @@ const EFFECT_FIELDS: Array<{
   { key: 'blur', label: 'Blur (px)', min: 0, max: 50, step: 1 },
 ]
 
+// Default value tiap field Transform kalau belum pernah di-keyframe sama
+// sekali -- dipakai `animatedValueAt` (sama pola seperti EFFECT_FIELDS yang
+// pakai 1 untuk contrast/saturation, 0 untuk lainnya). Konsisten dengan
+// `Transform::identity()`/`identityTransform()`: opacity & scale default 1,
+// sisanya (posisi/rotasi/anchor) default 0.
+const TRANSFORM_FIELDS: Array<{
+  key: keyof TransformData
+  label: string
+  min: number
+  max: number
+  step: number
+  defaultValue: number
+}> = [
+  { key: 'position_x', label: 'Posisi X (px)', min: -2000, max: 2000, step: 1, defaultValue: 0 },
+  { key: 'position_y', label: 'Posisi Y (px)', min: -2000, max: 2000, step: 1, defaultValue: 0 },
+  { key: 'scale', label: 'Scale', min: 0.01, max: 5, step: 0.01, defaultValue: 1 },
+  { key: 'rotation', label: 'Rotasi (derajat)', min: -360, max: 360, step: 1, defaultValue: 0 },
+  { key: 'anchor_x', label: 'Anchor X (fraksi)', min: 0, max: 1, step: 0.01, defaultValue: 0 },
+  { key: 'anchor_y', label: 'Anchor Y (fraksi)', min: 0, max: 1, step: 0.01, defaultValue: 0 },
+]
+
 function ClipPropertiesPanel({ project, selectedClip, positionUs, onChange, onClose }: ClipPropertiesPanelProps) {
   const track = project.tracks.find((t) => t.id === selectedClip.trackId)
   const clip = track?.clips.find((c) => c.id === selectedClip.clipId)
@@ -66,6 +88,10 @@ function ClipPropertiesPanel({ project, selectedClip, positionUs, onChange, onCl
   // mengubah apapun) sampai user benar-benar menggeser slider pertama kali,
   // di titik mana `handleEffectsChange` menulis `effects` ke clip.
   const [draftEffects, setDraftEffects] = useState<EffectsData>(clip?.effects ?? identityEffects())
+  // Sama pola seperti draftEffects -- draft lokal, identity kalau clip belum
+  // punya `transform` eksplisit sama sekali (lihat dokumentasi `identityTransform`
+  // untuk kenapa anchor default-nya 0.0 bukan 0.5).
+  const [draftTransform, setDraftTransform] = useState<TransformData>(clip?.transform ?? identityTransform())
 
   if (!track || !clip) {
     return null
@@ -122,6 +148,12 @@ function ClipPropertiesPanel({ project, selectedClip, positionUs, onChange, onCl
     const nextEffects: EffectsData = { ...draftEffects, [field]: next }
     setDraftEffects(nextEffects)
     updateClip({ effects: nextEffects })
+  }
+
+  function handleTransformChange(field: keyof TransformData, next: TransformData[typeof field]) {
+    const nextTransform: TransformData = { ...draftTransform, [field]: next }
+    setDraftTransform(nextTransform)
+    updateClip({ transform: nextTransform })
   }
 
   const transitionInKind: 'none' | 'Crossfade' | 'FadeFromBlack' = !clip.transition_in
@@ -190,6 +222,26 @@ function ClipPropertiesPanel({ project, selectedClip, positionUs, onChange, onCl
             </label>
           )}
         </div>
+      </div>
+
+      <div className="clip-properties-panel__section">
+        <p className="clip-properties-panel__section-title">Transform (keyframeable)</p>
+        <p className="clip-properties-panel__hint">
+          Anchor menentukan titik pusat rotasi &amp; skala, sekaligus titik yang diposisikan oleh Posisi X/Y (default pojok kiri-atas, 0,0 — ubah ke 0.5, 0.5 untuk rotasi di sekitar tengah objek).
+        </p>
+        {TRANSFORM_FIELDS.map(({ key, label, min, max, step, defaultValue }) => (
+          <KeyframeEditor
+            key={key}
+            label={label}
+            value={draftTransform[key]}
+            onChange={(next) => handleTransformChange(key, next)}
+            relativeTimeUs={relativeTimeUs}
+            min={min}
+            max={max}
+            step={step}
+            currentValue={animatedValueAt(draftTransform[key], defaultValue, relativeTimeUs)}
+          />
+        ))}
       </div>
 
       <div className="clip-properties-panel__section">

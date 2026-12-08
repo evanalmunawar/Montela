@@ -75,9 +75,10 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
 
 ### 3.2 — Transform & layer lanjutan
 
-- [ ] Rotasi objek (video/gambar/teks/shape) — tambah field `rotation: AnimatedValue<f64>` ke `Transform` (Rust), keyframeable seperti field lain di struct yang sama
-- [ ] Anchor point custom (titik pusat rotasi/scale, bukan selalu tengah objek) — ditambah bareng rotasi supaya rotasi presisi (mis. dari sudut objek)
-- [ ] UI web untuk transform (posisi/scale/rotasi/anchor) — `Transform` di Rust sudah ada (opacity/posisi/scale sejak Fase 0) tapi belum ada panel UI untuk mengaturnya di `ClipPropertiesPanel.tsx`, beda dari Effects yang sudah dapat UI
+- [x] Rotasi objek (video/gambar/teks/shape) + [x] Anchor point custom + [x] UI web untuk transform — dikerjakan sekaligus (saling terkait erat):
+  - `Transform` (timeline.rs) dapat 3 field baru: `rotation: AnimatedValue<f64>` (derajat, searah jarum jam), `anchor_x`/`anchor_y: AnimatedValue<f64>` (fraksi 0.0..=1.0 dari lebar/tinggi frame, BUKAN pixel). Default anchor SENGAJA (0.0, 0.0) — pojok kiri-atas, bukan (0.5, 0.5) tengah yang lebih intuitif — supaya project LAMA (`position_x`/`position_y` sejak Fase 0) tetap identik posisinya (breaking change dihindari, lihat komentar `default_anchor()`). Semua 3 field baru `#[serde(default)]`.
+  - `compositor.rs::apply_transform`: scale dulu (seperti sebelumnya), lalu kalau `rotation != 0` di-rotate (nearest-neighbor, inverse mapping) di sekitar titik anchor (dalam pixel di frame yang sudah di-scale), menghasilkan frame baru berukuran bounding-box rotasi (supaya sudut tidak terpotong) + posisi anchor baru di frame itu (`AnchorOffset`). `render_at` memakai `AnchorOffset` untuk menghitung offset `blend_onto` yang benar: `position_x/y` selalu menunjuk titik ANCHOR (bukan pojok kiri-atas), supaya rotasi "berputar di tempat" alih-alih melompat posisinya saat rotation diubah dari 0.
+  - Web: `TransformData` dideklarasikan eksplisit di `timelineTypes.ts` (sebelumnya cuma lewat index signature `ClipData`), sama pola seperti `EffectsData`. UI baru di `ClipPropertiesPanel.tsx`: section "Transform (keyframeable)" dengan 6 `KeyframeEditor` (posisi X/Y, scale, rotasi, anchor X/Y) — pola identik section Effects yang sudah ada.
 
 ### 3.3 — Audio
 

@@ -2,10 +2,13 @@
  * Tipe TypeScript yang merefleksikan model data `engine-core/src/timeline.rs`
  * (`Project`/`Track`/`Clip`), sejauh yang dibutuhkan UI timeline MVP ini.
  *
- * SENGAJA tidak mencakup seluruh field Rust (transform/speed/mask/group_id)
- * -- field-field itu di-skip di sini dan TIDAK ditulis ulang oleh UI, supaya
- * project JSON yang sudah punya data itu (dari file lama atau dari fitur lain)
- * tidak rusak saat di-roundtrip lewat UI timeline. Lihat `cloneProjectJson`.
+ * SENGAJA tidak mencakup seluruh field Rust (speed/mask) -- field-field itu
+ * di-skip di sini dan TIDAK ditulis ulang oleh UI, supaya project JSON yang
+ * sudah punya data itu (dari file lama atau dari fitur lain) tidak rusak saat
+ * di-roundtrip lewat UI timeline (field tak dikenal tetap ikut lewat index
+ * signature `[key: string]: unknown` di `ClipData`). (`transform` dan
+ * `effects`/`group_id` KINI dideklarasikan eksplisit -- lihat `ClipData` --
+ * karena UI transform/effects/group butuh membaca & menulisnya type-safe.)
  *
  * Satuan waktu: microseconds (`TimeUs`), sama seperti di Rust.
  */
@@ -101,6 +104,42 @@ export function identityEffects(): EffectsData {
   }
 }
 
+/**
+ * Mirror `Transform` di `timeline.rs`: posisi/scale/opacity (sejak Fase 0)
+ * PLUS rotasi & anchor point custom (Fase 3.2). Didasar DIDEKLARASIKAN
+ * eksplisit di sini (beda dari sebelumnya yang lewat index signature `Clip`),
+ * sama seperti `EffectsData`, supaya `ClipPropertiesPanel.tsx` bisa
+ * membaca/menulisnya secara type-safe lewat UI transform baru.
+ */
+export interface TransformData {
+  opacity: AnimatedValueData
+  position_x: AnimatedValueData
+  position_y: AnimatedValueData
+  scale: AnimatedValueData
+  /** Derajat, searah jarum jam. Mirror `Transform::rotation` di Rust. */
+  rotation: AnimatedValueData
+  /** Fraksi 0.0..=1.0 dari lebar frame -- BUKAN pixel, lihat dokumentasi
+   * `Transform::anchor_x` di timeline.rs untuk kenapa default 0.0 (pojok
+   * kiri-atas), bukan 0.5 (tengah) -- demi kompatibilitas mundur. */
+  anchor_x: AnimatedValueData
+  anchor_y: AnimatedValueData
+}
+
+/** Transform netral: identik perilakunya dengan sebelum field rotation/anchor
+ * ada (rotation=0, anchor di pojok kiri-atas) -- mirror `Transform::identity()`
+ * di Rust persis, termasuk anchor default (0,0) BUKAN (0.5,0.5). */
+export function identityTransform(): TransformData {
+  return {
+    opacity: constantAnimatedValue(1.0),
+    position_x: constantAnimatedValue(0.0),
+    position_y: constantAnimatedValue(0.0),
+    scale: constantAnimatedValue(1.0),
+    rotation: constantAnimatedValue(0.0),
+    anchor_x: constantAnimatedValue(0.0),
+    anchor_y: constantAnimatedValue(0.0),
+  }
+}
+
 export interface ClipData {
   id: string
   source_id: string
@@ -111,6 +150,14 @@ export interface ClipData {
   transition_in?: TransitionInData
   transition_out?: TransitionOutData
   effects?: EffectsData
+  /** Mirror `Clip::transform` di `timeline.rs`. DIDEKLARASIKAN eksplisit
+   * (beda dari field lain yang sengaja tidak, lihat catatan di atas) --
+   * sama seperti `effects`, supaya UI panel transform (`ClipPropertiesPanel.tsx`)
+   * bisa membaca/menulisnya type-safe. `undefined` berarti clip belum
+   * punya transform eksplisit (mirror `Clip::new` yang mengisi
+   * `Transform::identity()` di Rust -- di UI diperlakukan sama seperti
+   * `identityTransform()` lewat `clip.transform ?? identityTransform()`). */
+  transform?: TransformData
   /** Mirror `Clip::group_id` di `timeline.rs`. Berbeda dari field lain yang
    * sengaja tidak dideklarasikan (lihat catatan di atas), `group_id`
    * DIDEKLARASIKAN eksplisit di sini karena UI group/ungroup
@@ -118,9 +165,9 @@ export interface ClipData {
    * type-safe, bukan sekadar dipertahankan apa adanya. `null`/`undefined`
    * berarti clip tidak tergabung grup manapun (mirror `Option::None` Rust). */
   group_id?: string | null
-  // Field lain (transform, speed, mask) sengaja tidak dideklarasikan di sini
-  // -- lihat catatan di atas. Dipertahankan apa adanya lewat index signature
-  // saat project di-parse dari JSON mentah.
+  // Field lain (speed, mask) sengaja tidak dideklarasikan di sini -- lihat
+  // catatan di atas. Dipertahankan apa adanya lewat index signature saat
+  // project di-parse dari JSON mentah.
   [key: string]: unknown
 }
 
