@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import type { ProjectData, TimeUs, TrackData, TrackKind } from './timelineTypes'
-import { clampClipStartAt } from './timelineTypes'
+import { clampClipStartAt, moveTrack } from './timelineTypes'
 import { moveGroup } from './groupClips'
 import { moveBulkSelection } from './bulkSelect'
 
@@ -408,6 +408,16 @@ function Timeline({
     [project, onChange],
   )
 
+  // Reorder track (z-order/layer): naik (-1) = direndex LEBIH TINGGI di
+  // array tracks = digambar LEBIH ATAS oleh compositor (lihat moveTrack di
+  // timelineTypes.ts untuk kenapa ini aman murni TypeScript).
+  const handleMoveTrack = useCallback(
+    (trackId: string, direction: -1 | 1) => {
+      onChange(moveTrack(project, trackId, direction))
+    },
+    [project, onChange],
+  )
+
   // Toggle satu field boolean (locked/muted/hidden) pada satu track --
   // dipakai ketiga tombol header track (lihat render di bawah), murni
   // menulis ProjectData baru, konsisten dengan pola Timeline.tsx lainnya.
@@ -423,7 +433,7 @@ function Timeline({
 
   return (
     <div className="timeline">
-      {project.tracks.map((track) => (
+      {project.tracks.map((track, trackIndex) => (
         <div
           key={track.id}
           className={`timeline__track${track.hidden ? ' timeline__track--hidden' : ''}`}
@@ -431,6 +441,28 @@ function Timeline({
         >
           <div className="timeline__track-label">
             <span>{track.name}</span>
+            <div className="timeline__track-reorder">
+              <button
+                type="button"
+                className="timeline__track-flag"
+                onClick={() => handleMoveTrack(track.id, -1)}
+                disabled={trackIndex === 0}
+                aria-label={`Naikkan track ${track.name} (tampil lebih depan)`}
+                title="Naikkan layer (tampil lebih depan saat render)"
+              >
+                ▲
+              </button>
+              <button
+                type="button"
+                className="timeline__track-flag"
+                onClick={() => handleMoveTrack(track.id, 1)}
+                disabled={trackIndex === project.tracks.length - 1}
+                aria-label={`Turunkan track ${track.name} (tampil lebih belakang)`}
+                title="Turunkan layer (tampil lebih belakang saat render)"
+              >
+                ▼
+              </button>
+            </div>
             <button
               type="button"
               className={`timeline__track-flag${track.locked ? ' timeline__track-flag--active' : ''}`}

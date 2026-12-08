@@ -270,6 +270,35 @@ export function rippleDeleteClip(project: ProjectData, trackId: string, clipId: 
 }
 
 /**
+ * Geser urutan satu track sejauh `direction` posisi (-1 = naik/ke atas,
+ * +1 = turun/ke bawah) di dalam `project.tracks`. Urutan array `tracks`
+ * MENENTUKAN urutan render compositor (`Project::tracks()` di Rust, dipakai
+ * `compositor.rs::render_at`: index lebih tinggi di-render di ATAS index
+ * lebih rendah) -- jadi reorder di sini LANGSUNG mengubah z-order/layer
+ * depan-belakang tanpa perlu perubahan apapun di Rust/WASM: `track_index`
+ * (cache lookup internal Rust) di-rebuild otomatis dari urutan `tracks`
+ * setiap kali project JSON di-deserialize ulang (lihat `rebuild_index()` di
+ * `timeline.rs`), jadi urutan baru dari sisi TypeScript ini aman dipakai
+ * langsung tanpa round-trip ke WASM sama sekali -- konsisten dengan pola
+ * operasi timeline sederhana lain (`deleteClip`/`groupClips`, dll).
+ *
+ * Mengembalikan `project` APA ADANYA kalau `trackId` tidak ditemukan atau
+ * geseran akan keluar dari batas array (sudah paling atas/paling bawah).
+ */
+export function moveTrack(project: ProjectData, trackId: string, direction: -1 | 1): ProjectData {
+  const index = project.tracks.findIndex((t) => t.id === trackId)
+  if (index === -1) return project
+  const targetIndex = index + direction
+  if (targetIndex < 0 || targetIndex >= project.tracks.length) return project
+
+  const tracks = [...project.tracks]
+  const [moved] = tracks.splice(index, 1)
+  tracks.splice(targetIndex, 0, moved)
+
+  return { ...project, tracks }
+}
+
+/**
  * Total durasi project: posisi akhir clip paling jauh di seluruh track.
  * Mirror persis `Project::duration` di `timeline.rs`. Dihitung murni di
  * sisi JS (bukan lewat `Engine.duration()` WASM) supaya transport playback
