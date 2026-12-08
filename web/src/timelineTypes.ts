@@ -128,6 +128,19 @@ export interface TrackData {
   id: string
   kind: TrackKind
   name: string
+  /** Mirror `Track::locked` di Rust. Murni UI: mencegah clip di track ini
+   * dipindah/diedit lewat drag di `Timeline.tsx`. Tidak memengaruhi render
+   * sama sekali. `undefined`/`false` berarti tidak terkunci. */
+  locked?: boolean
+  /** Mirror `Track::muted` di Rust. Dicek di `audioMixdown.ts` (export) dan
+   * `audioPlaybackScheduler.ts` (preview realtime) untuk skip audio track
+   * ini -- TIDAK memengaruhi visual sama sekali. `undefined`/`false` berarti
+   * tidak dibisukan. */
+  muted?: boolean
+  /** Mirror `Track::hidden` di Rust. Dicek di `compositor.rs::render_at`
+   * (lewat WASM) untuk skip track ini dari compositing visual (preview
+   * MAUPUN export). `undefined`/`false` berarti track terlihat. */
+  hidden?: boolean
   clips: ClipData[]
 }
 

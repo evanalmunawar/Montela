@@ -69,7 +69,7 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
 - [x] Ripple delete (hapus clip + geser otomatis clip sesudahnya di track yang sama, tutup gap) berpasangan dengan "lift" (hapus, sisakan gap) — `deleteClip`/`rippleDeleteClip` (`timelineTypes.ts`, murni TypeScript, tidak lewat WASM karena tidak ada keyframe yang perlu di-reindex), tombol "Delete"/"Ripple Delete" di `Dashboard.tsx`. Ripple SENGAJA hanya menggeser clip di track yang sama (tidak ikut geser track lain) supaya tidak merusak sinkronisasi audio-video antar track
 - [x] Snapping saat drag (ke tepi clip tetangga lintas track, playhead, titik 0) — `collectSnapTargets`/`snapStartAt` (`Timeline.tsx`), radius snap 8px dikonversi ke microseconds. Snap diterapkan ke KEDUA ujung clip (awal & akhir, bukan cuma `start_at`) sebelum hasilnya di-clamp lewat `clampClipStartAt` yang sudah ada (urutan: snap dulu untuk "menempel", clamp belakangan supaya tetap valid/tidak overlap)
 - [ ] Multi-select clip (shift/ctrl+klik, drag-select area) untuk operasi massal (hapus/pindah/grup)
-- [ ] Lock & mute/hide per track (lock terutama — supaya track yang sudah final tidak tergeser tidak sengaja)
+- [x] Lock & mute/hide per track — 3 field baru di `Track` (Rust, `timeline.rs`): `locked`/`muted`/`hidden`, semua `#[serde(default)]` supaya file project lama tetap valid. `locked` murni UI (`Timeline.tsx`: `handlePointerDown` skip kalau track terkunci, klik untuk buka editor tetap jalan lewat `onClick` terpisah) — tidak menyentuh Rust/compositor sama sekali. `hidden` dicek di `compositor.rs::render_at` (skip seluruh track dari compositing, berlaku utk preview MAUPUN export karena keduanya lewat fungsi yang sama). `muted` TIDAK dicek di Rust (tidak ada mixdown audio di engine) — dicek di `audioMixdown.ts` (export) dan `audioPlaybackScheduler.ts` (preview realtime). UI: 2-3 tombol toggle (🔒/🔇 atau 🔒/👁 tergantung jenis track) di header tiap track, track hidden diredupkan (opacity) secara visual
 - [ ] Reorder track (z-order/layer depan-belakang) — urutan render compositor Rust sudah mengikuti urutan `Vec<Track>` di project, tapi belum ada UI untuk mengubah urutannya setelah track dibuat
 - [x] UI pilih & group/ungroup clip di timeline — logic (`groupClips`/`ungroupClips`/`moveGroup`) diimplementasi ulang murni di TypeScript (`groupClips.ts`, mirror `group_clips`/`ungroup`/`move_group` Rust Fase 0; tidak lewat WASM karena sesederhana baca/tulis `group_id` + geser `start_at`, tanpa keyframe). UI: Ctrl/Cmd+klik clip di `Timeline.tsx` untuk memilih beberapa clip (highlight kuning), tombol "Group"/"Ungroup" di `Dashboard.tsx`. Clip yang sudah jadi anggota grup (outline putih putus-putus) otomatis ikut bergeser bersama saat salah satu anggotanya di-drag (grup sengaja tidak mendukung pindah track/snapping saat drag, demi kesederhanaan)
 
@@ -83,7 +83,8 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
 
 - [ ] Volume per-clip (keyframeable, pakai `AnimatedValue<f64>` seperti Effects/Transform)
 - [ ] Fade in/out audio lewat handle drag di ujung clip timeline (UX lebih cepat dari keyframe manual untuk kasus paling umum)
-- [ ] Mute/solo per track audio
+- [x] Mute per track audio — sudah selesai bareng item "Lock & mute/hide per track" di 3.1 (lihat `Track::muted`, dicek di `audioMixdown.ts`/`audioPlaybackScheduler.ts`)
+- [ ] Solo per track audio (bisukan SEMUA track audio LAIN selain yang di-solo — beda dari mute biasa yang cuma membisukan track itu sendiri)
 - [ ] Waveform display di timeline — `audioSources.ts` sudah punya `AudioBuffer` penuh untuk tiap clip audio, tinggal render visualnya, tidak perlu decode baru
 
 ### 3.4 — Export lanjutan

@@ -28,6 +28,7 @@ export async function mixdownProjectAudio(project: ProjectData, durationUs: Time
 
   for (const track of project.tracks) {
     if (track.kind !== 'Audio') continue
+    if (track.muted) continue // Track dibisukan -- di-skip seluruhnya dari mixdown.
 
     for (const clip of track.clips) {
       const buffer = getAudioSource(clip.source_id)

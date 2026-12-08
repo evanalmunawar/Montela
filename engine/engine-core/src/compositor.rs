@@ -11,6 +11,12 @@
 //! Pencarian decoder per `source_id` diserahkan ke pemanggil lewat
 //! trait `SourceResolver`, supaya compositor ini tetap independen dari
 //! cara project menyimpan koleksi source media-nya.
+//!
+//! Catatan: modul ini HANYA menangani visual (video/image/teks). Mixdown
+//! audio tidak ada di engine Rust ini -- dikerjakan di sisi web/TypeScript
+//! (lihat `audioMixdown.ts`/`audioPlaybackScheduler.ts`), karena itu
+//! `Track::muted` sengaja TIDAK dicek di `render_at` (hanya `Track::hidden`
+//! yang relevan untuk compositing visual).
 
 use crate::effects::{apply_effects, resolve_effects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
@@ -62,6 +68,15 @@ impl Compositor {
         let mut canvas = blank_canvas(self.output_size);
 
         for track in project.tracks() {
+            // Track disembunyikan (`hidden`): di-skip seluruhnya dari
+            // compositing, seolah-olah tidak ada -- berlaku untuk preview
+            // MAUPUN export, karena keduanya sama-sama lewat `render_at` ini.
+            // (`muted` TIDAK dicek di sini -- itu urusan mixdown audio, yang
+            // tidak ada di engine Rust ini, lihat catatan modul di atas.)
+            if track.hidden {
+                continue;
+            }
+
             let Some(clip) = active_clip_at(track.clips(), position) else {
                 continue;
             };
@@ -530,6 +545,33 @@ mod tests {
         // Posisi 2000 di luar durasi clip (0..1000) -> canvas tetap transparan.
         let frame = compositor.render_at(&project, 2_000, &mut resolver).unwrap();
         assert!(frame.rgba.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn render_at_skips_hidden_track() {
+        let mut project = Project::new("Test");
+
+        let mut bottom = Track::new("t1", TrackKind::Video, "Bottom");
+        bottom.add_clip(Clip::new("c1", "red", 0, 1_000).unwrap()).unwrap();
+        project.add_track(bottom);
+
+        let mut top = Track::new("t2", TrackKind::Video, "Top");
+        top.hidden = true;
+        top.add_clip(Clip::new("c2", "blue", 0, 1_000).unwrap()).unwrap();
+        project.add_track(top);
+
+        let compositor = Compositor::new(size());
+        let mut resolver = TestResolver {
+            decoders: HashMap::from([
+                ("red".to_string(), SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] }),
+                ("blue".to_string(), SolidColorDecoder { size: size(), rgba: [0, 0, 255, 255] }),
+            ]),
+        };
+
+        // Track "Top" disembunyikan (hidden) -> hasil akhir harus murni dari
+        // track "Bottom" (merah), seolah-olah track Top tidak pernah ada.
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        assert_eq!(&frame.rgba[0..4], &[255, 0, 0, 255]);
     }
 
     #[test]

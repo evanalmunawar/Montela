@@ -153,6 +153,13 @@ function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection,
 
   const handlePointerDown = useCallback(
     (trackId: string, clipId: string, startAt: TimeUs) => (event: React.PointerEvent<HTMLDivElement>) => {
+      // Track terkunci: tidak menangkap pointer sama sekali, supaya tidak
+      // ada drag yang bisa dimulai -- klik untuk membuka editor properti
+      // (onSelectClip) TETAP jalan lewat onClick biasa di bawah (lihat
+      // render), hanya geser yang diblokir.
+      const track = project.tracks.find((t) => t.id === trackId)
+      if (track?.locked) return
+
       event.currentTarget.setPointerCapture(event.pointerId)
       // Refresh posisi semua lane di awal drag (bisa berubah kalau timeline
       // baru di-scroll/track ditambah sejak render terakhir).
@@ -301,12 +308,60 @@ function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection,
     [project, onChange],
   )
 
+  // Toggle satu field boolean (locked/muted/hidden) pada satu track --
+  // dipakai ketiga tombol header track (lihat render di bawah), murni
+  // menulis ProjectData baru, konsisten dengan pola Timeline.tsx lainnya.
+  const handleToggleTrackFlag = useCallback(
+    (trackId: string, flag: 'locked' | 'muted' | 'hidden') => {
+      onChange({
+        ...project,
+        tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, [flag]: !t[flag] } : t)),
+      })
+    },
+    [project, onChange],
+  )
+
   return (
     <div className="timeline">
       {project.tracks.map((track) => (
-        <div key={track.id} className="timeline__track" style={{ height: TRACK_HEIGHT }}>
+        <div
+          key={track.id}
+          className={`timeline__track${track.hidden ? ' timeline__track--hidden' : ''}`}
+          style={{ height: TRACK_HEIGHT }}
+        >
           <div className="timeline__track-label">
             <span>{track.name}</span>
+            <button
+              type="button"
+              className={`timeline__track-flag${track.locked ? ' timeline__track-flag--active' : ''}`}
+              onClick={() => handleToggleTrackFlag(track.id, 'locked')}
+              aria-label={`${track.locked ? 'Buka kunci' : 'Kunci'} track ${track.name}`}
+              title={`${track.locked ? 'Buka kunci' : 'Kunci'} track (cegah clip digeser)`}
+            >
+              {track.locked ? '🔒' : '🔓'}
+            </button>
+            {track.kind === 'Audio' && (
+              <button
+                type="button"
+                className={`timeline__track-flag${track.muted ? ' timeline__track-flag--active' : ''}`}
+                onClick={() => handleToggleTrackFlag(track.id, 'muted')}
+                aria-label={`${track.muted ? 'Nyalakan' : 'Bisukan'} track ${track.name}`}
+                title={`${track.muted ? 'Nyalakan suara' : 'Bisukan'} track`}
+              >
+                {track.muted ? '🔇' : '🔊'}
+              </button>
+            )}
+            {track.kind !== 'Audio' && (
+              <button
+                type="button"
+                className={`timeline__track-flag${track.hidden ? ' timeline__track-flag--active' : ''}`}
+                onClick={() => handleToggleTrackFlag(track.id, 'hidden')}
+                aria-label={`${track.hidden ? 'Tampilkan' : 'Sembunyikan'} track ${track.name}`}
+                title={`${track.hidden ? 'Tampilkan' : 'Sembunyikan'} track (tidak ikut dirender)`}
+              >
+                {track.hidden ? '🙈' : '👁'}
+              </button>
+            )}
             <button
               type="button"
               className="timeline__track-remove"
@@ -337,6 +392,14 @@ function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection,
                 onPointerDown={handlePointerDown(track.id, clip.id, clip.start_at)}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
+                onClick={() => {
+                  // Track terkunci: pointerdown sengaja di-skip (lihat
+                  // handlePointerDown) sehingga drag state tidak pernah
+                  // terbentuk dan onPointerUp tidak melakukan apa-apa --
+                  // onClick di sini jadi satu-satunya jalan untuk tetap bisa
+                  // memilih/membuka editor properti clip di track terkunci.
+                  if (track.locked) onSelectClip?.({ trackId: track.id, clipId: clip.id })
+                }}
               >
                 <div
                   className={`timeline__clip timeline__clip--${track.kind.toLowerCase()}${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}${groupSelection?.has(clip.id) ? ' timeline__clip--group-selected' : ''}${clip.group_id ? ' timeline__clip--grouped' : ''}`}

@@ -30,6 +30,7 @@ export function scheduleAudioPlayback(project: ProjectData, startPositionUs: Tim
 
   for (const track of project.tracks) {
     if (track.kind !== 'Audio') continue
+    if (track.muted) continue // Track dibisukan -- di-skip seluruhnya dari playback.
 
     for (const clip of track.clips) {
       const clipEnd = clip.start_at + clip.duration

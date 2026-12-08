@@ -70,12 +70,12 @@
 }
 
 .timeline__track-label {
-  width: 72px;
+  width: 128px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.25rem;
+  gap: 0.2rem;
   font-size: 0.85rem;
   color: rgba(255, 255, 255, 0.85);
   padding-right: 0.25rem;
@@ -85,21 +85,38 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1;
 }
 
-.timeline__track-remove {
+.timeline__track-remove,
+.timeline__track-flag {
   flex-shrink: 0;
   background: transparent;
   border: none;
   color: rgba(255, 255, 255, 0.6);
-  font-size: 1rem;
+  font-size: 0.85rem;
   line-height: 1;
   cursor: pointer;
-  padding: 0 0.2rem;
+  padding: 0 0.1rem;
 }
 
-.timeline__track-remove:hover {
+.timeline__track-remove:hover,
+.timeline__track-flag:hover {
   color: white;
+}
+
+/* Tombol lock/mute/hide yang SEDANG aktif (track terkunci/dibisukan/
+   disembunyikan) disorot kuning, supaya statusnya terlihat jelas tanpa harus
+   membaca title tooltip satu-satu. */
+.timeline__track-flag--active {
+  color: #ffd166;
+}
+
+/* Track yang disembunyikan (hidden): seluruh row diredupkan (opacity),
+   supaya jelas secara visual kalau track ini tidak ikut dirender -- tapi
+   TIDAK display:none, supaya tetap bisa di-toggle balik lewat tombol mata. */
+.timeline__track--hidden {
+  opacity: 0.45;
 }
 
 .timeline__add-track {

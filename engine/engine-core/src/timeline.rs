@@ -375,6 +375,27 @@ pub struct Track {
     pub id: Id,
     pub kind: TrackKind,
     pub name: String,
+    /// Track terkunci: mencegah clip di dalamnya dipindah/diedit lewat UI.
+    /// Tidak memengaruhi render/compositing sama sekali -- murni constraint
+    /// interaksi UI, jadi compositor (lihat `compositor.rs`) tidak perlu tahu
+    /// soal field ini. `#[serde(default)]` supaya file project lama (dibuat
+    /// sebelum field ini ada) tetap valid, default `false` (tidak terkunci).
+    #[serde(default)]
+    pub locked: bool,
+    /// Track dibisukan: clip audio di track ini (atau audio yang diekstrak
+    /// dari video di track ini) tidak ikut dicampur ke output suara. TIDAK
+    /// memengaruhi render visual -- murni dicek di sisi audio mixdown/
+    /// playback (lihat `audioMixdown.ts`/`audioPlaybackScheduler.ts` di web,
+    /// karena mixdown audio memang tidak ada di engine Rust, lihat komentar
+    /// di `compositor.rs`). `#[serde(default)]`, default `false`.
+    #[serde(default)]
+    pub muted: bool,
+    /// Track disembunyikan: track ini di-skip seluruhnya saat compositing
+    /// frame (lihat `compositor.rs::render_at`), seolah-olah tidak ada,
+    /// termasuk untuk export (export juga lewat `render_at` yang sama).
+    /// `#[serde(default)]`, default `false` (track terlihat).
+    #[serde(default)]
+    pub hidden: bool,
     clips: Vec<Clip>,
 }
 
@@ -384,6 +405,9 @@ impl Track {
             id: id.into(),
             kind,
             name: name.into(),
+            locked: false,
+            muted: false,
+            hidden: false,
             clips: Vec::new(),
         }
     }
