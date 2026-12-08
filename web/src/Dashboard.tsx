@@ -15,6 +15,7 @@ import { splitClipAtPosition } from './splitClip'
 import { deleteClip, rippleDeleteClip } from './timelineTypes'
 import { groupClips, ungroupClips } from './groupClips'
 import type { ClipRef } from './groupClips'
+import { bulkDeleteClips, bulkRippleDeleteClips } from './bulkSelect'
 import type { ProjectData } from './timelineTypes'
 
 /**
@@ -187,6 +188,43 @@ function Dashboard() {
     setProject(ungroupClips(project, selectedClipGroupId))
   }
 
+  // Seleksi massal ("Mode Pilih Banyak") untuk operasi bulk hapus/ripple
+  // delete/geser bersama -- lihat bulkSelect.ts. SEMENTARA (murni state UI),
+  // terpisah total dari groupSelectionList (yang khusus menyiapkan operasi
+  // Group permanen di atas) supaya kedua alur seleksi tidak saling
+  // mengganggu. Mengaktifkan mode ini TIDAK mengubah mode Group -- keduanya
+  // independen, meski menyalakan dua-duanya sekaligus akan membingungkan UI,
+  // jadi tombol toggle di bawah mematikan satu sama lain untuk kesederhanaan.
+  const [bulkSelectionMode, setBulkSelectionMode] = useState(false)
+  const [bulkSelectionList, setBulkSelectionList] = useState<ClipRef[]>([])
+  const bulkSelectionClipIds = new Set(bulkSelectionList.map((r) => r.clipId))
+
+  function handleToggleBulkSelectionMode() {
+    setBulkSelectionMode((prev) => !prev)
+    setBulkSelectionList([])
+  }
+
+  function handleToggleBulkSelection(selection: ClipRef) {
+    setBulkSelectionList((prev) => {
+      const exists = prev.some((r) => r.trackId === selection.trackId && r.clipId === selection.clipId)
+      return exists
+        ? prev.filter((r) => !(r.trackId === selection.trackId && r.clipId === selection.clipId))
+        : [...prev, selection]
+    })
+  }
+
+  function handleBulkDelete() {
+    if (bulkSelectionList.length === 0) return
+    setProject(bulkDeleteClips(project, bulkSelectionList))
+    setBulkSelectionList([])
+  }
+
+  function handleBulkRippleDelete() {
+    if (bulkSelectionList.length === 0) return
+    setProject(bulkRippleDeleteClips(project, bulkSelectionList))
+    setBulkSelectionList([])
+  }
+
   return (
     <main className="placeholder">
       <h1>Montela</h1>
@@ -221,6 +259,9 @@ function Dashboard() {
         }}
         groupSelection={groupSelectionClipIds}
         onToggleGroupSelection={handleToggleGroupSelection}
+        bulkSelectionMode={bulkSelectionMode}
+        bulkSelection={bulkSelectionClipIds}
+        onToggleBulkSelection={handleToggleBulkSelection}
       />
       <div className="group-controls">
         <button type="button" onClick={handleGroup} disabled={groupSelectionList.length < 2} title="Gabungkan clip yang dipilih (Ctrl/Cmd+klik) jadi satu grup">
@@ -230,6 +271,37 @@ function Dashboard() {
           ✂🔗 Ungroup
         </button>
         {groupError && <p className="group-controls__error">{groupError}</p>}
+      </div>
+      <div className="bulk-controls">
+        <button
+          type="button"
+          className={bulkSelectionMode ? 'bulk-controls__toggle bulk-controls__toggle--active' : 'bulk-controls__toggle'}
+          onClick={handleToggleBulkSelectionMode}
+          title="Aktifkan mode pilih banyak clip sekaligus (tap/klik tiap clip untuk toggle, tanpa perlu Ctrl/Shift -- jalan juga di layar sentuh)"
+        >
+          ☑ {bulkSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+        </button>
+        {bulkSelectionMode && (
+          <>
+            <span className="bulk-controls__count">{bulkSelectionList.length} terpilih</span>
+            <button
+              type="button"
+              onClick={handleBulkDelete}
+              disabled={bulkSelectionList.length === 0}
+              title="Hapus semua clip terpilih, sisakan gap (tidak menggeser clip lain)"
+            >
+              🗑 Hapus Terpilih
+            </button>
+            <button
+              type="button"
+              onClick={handleBulkRippleDelete}
+              disabled={bulkSelectionList.length === 0}
+              title="Hapus semua clip terpilih & tutup gap (ripple, per track yang sama)"
+            >
+              🗑↤ Ripple Delete Terpilih
+            </button>
+          </>
+        )}
       </div>
       <div className="split-controls">
         <button type="button" onClick={handleSplit} disabled={!canSplit || splitStatus === 'splitting'} title="Potong clip di posisi playhead">

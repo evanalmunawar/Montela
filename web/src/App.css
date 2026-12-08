@@ -272,6 +272,14 @@
   outline-offset: -2px;
 }
 
+/* Clip terpilih untuk operasi massal ("Mode Pilih Banyak") -- warna BEDA
+   (cyan) dari seleksi grup (kuning, di atas) supaya dua konsep seleksi yang
+   berbeda (sementara vs permanen) tidak terlihat sama secara visual. */
+.timeline__clip--bulk-selected {
+  outline: 2px solid #22d3ee;
+  outline-offset: -2px;
+}
+
 .playback-transport {
   margin-top: 1rem;
   display: flex;
@@ -494,6 +502,41 @@
   margin-top: 0.5rem;
   font-size: 0.85rem;
   color: #ffb3b3;
+}
+
+.bulk-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+.bulk-controls button {
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: white;
+  border-radius: 999px;
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.bulk-controls button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bulk-controls__toggle--active {
+  background: #22d3ee;
+  border-color: #22d3ee;
+  color: #0b1220;
+  font-weight: 600;
+}
+
+.bulk-controls__count {
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.8);
 }
 
 .video-import__error {

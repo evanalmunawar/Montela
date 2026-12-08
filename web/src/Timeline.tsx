@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import type { ProjectData, TimeUs, TrackData, TrackKind } from './timelineTypes'
 import { clampClipStartAt } from './timelineTypes'
 import { moveGroup } from './groupClips'
+import { moveBulkSelection } from './bulkSelect'
 
 /**
  * UI timeline: menampilkan track & clip dari `ProjectData`, mendukung:
@@ -97,6 +98,24 @@ interface DragState {
   isGroupSelectModifier: boolean
 }
 
+/**
+ * Drag bersama untuk seleksi massal ("Mode Pilih Banyak", lihat
+ * `bulkSelectionMode` prop) -- state TERPISAH dari `DragState` single-clip di
+ * atas, karena semantiknya beda: tidak ada pindah track/snapping (mirror
+ * drag grup di `groupClips.ts`, cuma geser horizontal murni), dan yang
+ * digeser adalah SELURUH `bulkSelection` sekaligus lewat `moveBulkSelection`,
+ * bukan satu clip.
+ */
+interface BulkDragState {
+  pointerId: number
+  startPointerX: number
+  /** `start_at` ASLI clip yang disentuh (anchor) saat drag dimulai -- dipakai
+   * untuk menghitung delta yang konsisten tiap pointermove, sama seperti
+   * `originalStartAt` di `DragState`. */
+  anchorOriginalStartAt: TimeUs
+  anchorClipId: string
+}
+
 interface TimelineProps {
   project: ProjectData
   onChange: (project: ProjectData) => void
@@ -116,12 +135,36 @@ interface TimelineProps {
    * grup) alih-alih `onSelectClip` biasa -- supaya memilih banyak clip untuk
    * digabung tidak bentrok dengan klik biasa (buka editor properti). */
   onToggleGroupSelection?: (selection: { trackId: string; clipId: string }) => void
+  /** Mode "Pilih Banyak" aktif (toggle lewat tombol di `Dashboard.tsx`) --
+   * selama aktif, klik/tap clip APAPUN langsung toggle masuk/keluar
+   * `bulkSelection` (TIDAK membuka editor properti/Ctrl+klik grup), supaya
+   * jalan tanpa modifier key sama sekali (perlu untuk mobile, yang tidak
+   * punya Shift/Ctrl). */
+  bulkSelectionMode?: boolean
+  /** Set clip id yang sedang terpilih untuk operasi massal (hapus/ripple
+   * delete/geser bersama, lihat `bulkSelect.ts`) -- seleksi SEMENTARA murni
+   * UI, tidak pernah ditulis ke `ProjectData` (beda dari `group_id` yang
+   * permanen). */
+  bulkSelection?: Set<string>
+  /** Dipanggil saat clip di-klik/tap selagi `bulkSelectionMode` aktif. */
+  onToggleBulkSelection?: (selection: { trackId: string; clipId: string }) => void
 }
 
 let nextTrackSeq = 1
 
-function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection, onToggleGroupSelection }: TimelineProps) {
+function Timeline({
+  project,
+  onChange,
+  positionUs,
+  onSelectClip,
+  groupSelection,
+  onToggleGroupSelection,
+  bulkSelectionMode,
+  bulkSelection,
+  onToggleBulkSelection,
+}: TimelineProps) {
   const dragRef = useRef<DragState | null>(null)
+  const bulkDragRef = useRef<BulkDragState | null>(null)
   const [draggingClipId, setDraggingClipId] = useState<string | null>(null)
   // Dipakai untuk membedakan klik (pilih clip) vs drag (geser clip) --
   // pointerdown selalu terjadi duluan untuk keduanya, jadi klik murni hanya
@@ -161,6 +204,27 @@ function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection,
       if (track?.locked) return
 
       event.currentTarget.setPointerCapture(event.pointerId)
+
+      // Mode "Pilih Banyak" aktif: tidak pernah masuk jalur drag single-clip
+      // biasa di bawah ini. Kalau clip yang disentuh SUDAH ada di
+      // bulkSelection, mulai geser SELURUH seleksi bersama (BulkDragState);
+      // kalau belum (bukan anggota), biarkan tanpa drag state sama sekali --
+      // pointerup-nya nanti cukup toggle clip ini masuk seleksi (lihat
+      // handlePointerUp), tanpa menggesernya.
+      if (bulkSelectionMode) {
+        pointerMovedRef.current = false
+        if (bulkSelection?.has(clipId)) {
+          bulkDragRef.current = {
+            pointerId: event.pointerId,
+            startPointerX: event.clientX,
+            anchorOriginalStartAt: startAt,
+            anchorClipId: clipId,
+          }
+          setDraggingClipId(clipId)
+        }
+        return
+      }
+
       // Refresh posisi semua lane di awal drag (bisa berubah kalau timeline
       // baru di-scroll/track ditambah sejak render terakhir).
       for (const trackId of project.tracks.map((t) => t.id)) {
@@ -178,11 +242,31 @@ function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection,
       pointerMovedRef.current = false
       setDraggingClipId(clipId)
     },
-    [project.tracks],
+    [project.tracks, bulkSelectionMode, bulkSelection],
   )
 
   const handlePointerMove = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
+      const bulkDrag = bulkDragRef.current
+      if (bulkDrag && bulkDrag.pointerId === event.pointerId) {
+        const deltaPx = event.clientX - bulkDrag.startPointerX
+        if (Math.abs(deltaPx) > 3) pointerMovedRef.current = true
+        const deltaUs = pxToUs(deltaPx)
+        const desiredStartAt = Math.max(0, bulkDrag.anchorOriginalStartAt + deltaUs)
+        const anchorClip = project.tracks.flatMap((t) => t.clips).find((c) => c.id === bulkDrag.anchorClipId)
+        if (anchorClip) {
+          const delta = desiredStartAt - anchorClip.start_at
+          if (delta !== 0 && bulkSelection) {
+            const refs = project.tracks.flatMap((t) =>
+              t.clips.filter((c) => bulkSelection.has(c.id)).map((c) => ({ trackId: t.id, clipId: c.id })),
+            )
+            onChange(moveBulkSelection(project, refs, delta))
+          }
+        }
+        bulkDragRef.current = { ...bulkDrag, startPointerX: event.clientX, anchorOriginalStartAt: desiredStartAt }
+        return
+      }
+
       const drag = dragRef.current
       if (!drag || drag.pointerId !== event.pointerId) return
 
@@ -270,11 +354,27 @@ function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection,
         originalStartAt: candidateStartAt,
       }
     },
-    [project, onChange, positionUs, findTrackIdAtPointerY],
+    [project, onChange, positionUs, findTrackIdAtPointerY, bulkSelection],
   )
 
   const handlePointerUp = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
+    (trackId: string, clipId: string) => (event: React.PointerEvent<HTMLDivElement>) => {
+      const bulkDrag = bulkDragRef.current
+      if (bulkDrag && bulkDrag.pointerId === event.pointerId) {
+        bulkDragRef.current = null
+        setDraggingClipId(null)
+        return
+      }
+
+      // Mode "Pilih Banyak" aktif TAPI clip ini belum punya drag state sama
+      // sekali (lihat handlePointerDown: clip yang BUKAN anggota bulkSelection
+      // sengaja tidak membuat drag state apapun) -- klik/tap murni di sini
+      // berarti toggle clip ini masuk seleksi massal.
+      if (bulkSelectionMode) {
+        onToggleBulkSelection?.({ trackId, clipId })
+        return
+      }
+
       const drag = dragRef.current
       if (drag && drag.pointerId === event.pointerId) {
         if (!pointerMovedRef.current) {
@@ -289,7 +389,7 @@ function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection,
         setDraggingClipId(null)
       }
     },
-    [onSelectClip, onToggleGroupSelection],
+    [onSelectClip, onToggleGroupSelection, bulkSelectionMode, onToggleBulkSelection],
   )
 
   const handleAddTrack = useCallback(
@@ -391,18 +491,21 @@ function Timeline({ project, onChange, positionUs, onSelectClip, groupSelection,
                 }}
                 onPointerDown={handlePointerDown(track.id, clip.id, clip.start_at)}
                 onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerUp}
+                onPointerUp={handlePointerUp(track.id, clip.id)}
                 onClick={() => {
                   // Track terkunci: pointerdown sengaja di-skip (lihat
                   // handlePointerDown) sehingga drag state tidak pernah
                   // terbentuk dan onPointerUp tidak melakukan apa-apa --
                   // onClick di sini jadi satu-satunya jalan untuk tetap bisa
                   // memilih/membuka editor properti clip di track terkunci.
-                  if (track.locked) onSelectClip?.({ trackId: track.id, clipId: clip.id })
+                  // Dilewati sepenuhnya selagi mode Pilih Banyak aktif --
+                  // handlePointerUp sudah menangani toggle seleksi di mode
+                  // itu, track terkunci pun tetap bisa masuk bulk selection.
+                  if (track.locked && !bulkSelectionMode) onSelectClip?.({ trackId: track.id, clipId: clip.id })
                 }}
               >
                 <div
-                  className={`timeline__clip timeline__clip--${track.kind.toLowerCase()}${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}${groupSelection?.has(clip.id) ? ' timeline__clip--group-selected' : ''}${clip.group_id ? ' timeline__clip--grouped' : ''}`}
+                  className={`timeline__clip timeline__clip--${track.kind.toLowerCase()}${draggingClipId === clip.id ? ' timeline__clip--dragging' : ''}${groupSelection?.has(clip.id) ? ' timeline__clip--group-selected' : ''}${clip.group_id ? ' timeline__clip--grouped' : ''}${bulkSelection?.has(clip.id) ? ' timeline__clip--bulk-selected' : ''}`}
                   title={clip.group_id ? `Bagian dari grup "${clip.group_id}" (Ctrl/Cmd+klik untuk pilih)` : 'Ctrl/Cmd+klik untuk pilih ke grup'}
                 >
                   {clip.text ? clip.text.content || '(teks kosong)' : typeof clip.source_name === 'string' ? clip.source_name : clip.source_id}
