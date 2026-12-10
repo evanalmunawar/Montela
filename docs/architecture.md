@@ -30,7 +30,7 @@ montela/
 - Satu codebase Rust (`/engine/engine-core`) dipakai di semua platform:
   - **Web**: dikompilasi ke WASM lewat `wasm-pack` (target `bundler` — modul siap pakai begitu diimpor, tidak ada `init()`/default export), API publik diekspos lewat `wasm_api.rs`
   - **Desktop**: native binary, diintegrasikan lewat Tauri
-  - **Mobile**: via FFI (rencana: `uniffi` atau binding manual)
+  - **Mobile**: via FFI dengan `uniffi` (bukan JNI manual) — lihat `docs/mobile-architecture.md` untuk riset & rencana lengkap
 - Alasan pilih Rust: performa mendekati native, memory-safe (penting untuk project solo jangka panjang), ekosistem graphics/video sudah cukup matang (`wgpu`, `symphonia`, dll) untuk dipakai sebagai fondasi tanpa menulis semuanya dari nol-nol.
 
 ### Struktur modul engine-core
