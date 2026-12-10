@@ -1,6 +1,6 @@
 import { getAudioSource, getSharedAudioContext } from './audioSources'
 import type { ProjectData, TimeUs } from './timelineTypes'
-import { sortedKeyframes } from './timelineTypes'
+import { isTrackAudible, sortedKeyframes } from './timelineTypes'
 import { scheduleVolumeGain } from './audioMixdown'
 
 /**
@@ -32,7 +32,9 @@ export function scheduleAudioPlayback(project: ProjectData, startPositionUs: Tim
 
   for (const track of project.tracks) {
     if (track.kind !== 'Audio') continue
-    if (track.muted) continue // Track dibisukan -- di-skip seluruhnya dari playback.
+    // Track dibisukan, atau ada track lain yang di-solo sementara track ini
+    // tidak -- di-skip seluruhnya dari playback. Lihat `isTrackAudible()`.
+    if (!isTrackAudible(track, project.tracks)) continue
 
     for (const clip of track.clips) {
       const clipEnd = clip.start_at + clip.duration

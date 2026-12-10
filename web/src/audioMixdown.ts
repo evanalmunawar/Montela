@@ -1,6 +1,6 @@
 import { getAudioSource, getSharedAudioContext } from './audioSources'
 import type { ProjectData, TimeUs } from './timelineTypes'
-import { sortedKeyframes } from './timelineTypes'
+import { isTrackAudible, sortedKeyframes } from './timelineTypes'
 
 /**
  * Jadwalkan kurva volume (`GainNode.gain`) sebuah clip mengikuti keyframe
@@ -78,7 +78,9 @@ export async function mixdownProjectAudio(project: ProjectData, durationUs: Time
 
   for (const track of project.tracks) {
     if (track.kind !== 'Audio') continue
-    if (track.muted) continue // Track dibisukan -- di-skip seluruhnya dari mixdown.
+    // Track dibisukan, atau ada track lain yang di-solo sementara track ini
+    // tidak -- di-skip seluruhnya dari mixdown. Lihat `isTrackAudible()`.
+    if (!isTrackAudible(track, project.tracks)) continue
 
     for (const clip of track.clips) {
       const buffer = getAudioSource(clip.source_id)

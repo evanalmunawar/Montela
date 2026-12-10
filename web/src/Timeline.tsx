@@ -514,7 +514,7 @@ function Timeline({
   // dipakai ketiga tombol header track (lihat render di bawah), murni
   // menulis ProjectData baru, konsisten dengan pola Timeline.tsx lainnya.
   const handleToggleTrackFlag = useCallback(
-    (trackId: string, flag: 'locked' | 'muted' | 'hidden') => {
+    (trackId: string, flag: 'locked' | 'muted' | 'solo' | 'hidden') => {
       onChange({
         ...project,
         tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, [flag]: !t[flag] } : t)),
@@ -573,6 +573,17 @@ function Timeline({
                 title={`${track.muted ? 'Nyalakan suara' : 'Bisukan'} track`}
               >
                 {track.muted ? '🔇' : '🔊'}
+              </button>
+            )}
+            {track.kind === 'Audio' && (
+              <button
+                type="button"
+                className={`timeline__track-flag${track.solo ? ' timeline__track-flag--active' : ''}`}
+                onClick={() => handleToggleTrackFlag(track.id, 'solo')}
+                aria-label={`${track.solo ? 'Matikan' : 'Nyalakan'} solo track ${track.name}`}
+                title={`${track.solo ? 'Matikan solo' : 'Solo'} track (saat ada track lain di-solo, track tanpa solo dibisukan sementara)`}
+              >
+                {track.solo ? '🎧' : '🎙️'}
               </button>
             )}
             {track.kind !== 'Audio' && (

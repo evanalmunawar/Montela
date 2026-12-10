@@ -88,7 +88,11 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
   - `audioFade.ts` (baru): `setFadeIn`/`setFadeOut` menyisipkan/mengubah keyframe volume di awal/akhir clip; `detectFadeInUs`/`detectFadeOutUs` membaca durasi fade saat ini dari keyframe yang ada (untuk posisi handle).
   - UI: 2 handle segitiga kecil di pojok kiri-bawah/kanan-bawah tiap clip Audio (`Timeline.tsx`, drag state terpisah `FadeDragState`) + section "Volume (keyframeable)" di `ClipPropertiesPanel.tsx` untuk edit manual keyframe.
 - [x] Mute per track audio — sudah selesai bareng item "Lock & mute/hide per track" di 3.1 (lihat `Track::muted`, dicek di `audioMixdown.ts`/`audioPlaybackScheduler.ts`)
-- [ ] Solo per track audio (bisukan SEMUA track audio LAIN selain yang di-solo — beda dari mute biasa yang cuma membisukan track itu sendiri)
+- [x] Solo per track audio (bisukan SEMUA track audio LAIN selain yang di-solo — beda dari mute biasa yang cuma membisukan track itu sendiri):
+  - `Track.solo: bool` baru (timeline.rs, default `false`, `#[serde(default)]`) — pola identik `Track::muted`: field data murni, TIDAK dipakai `compositor.rs` (visual tidak terpengaruh), hanya dicek di sisi audio.
+  - `TrackData.solo` (timelineTypes.ts) + helper `isTrackAudible(track, allTracks)`: kalau ADA track dengan `solo === true` di project, hanya track yang di-solo yang audible (abaikan `muted` track lain); kalau TIDAK ADA track yang di-solo sama sekali, berlaku aturan lama (audible kecuali `muted`).
+  - `audioMixdown.ts` dan `audioPlaybackScheduler.ts` dipindah dari cek `track.muted` manual ke `isTrackAudible(track, project.tracks)` supaya solo & mute konsisten di export maupun preview realtime.
+  - UI: tombol toggle solo (🎙️/🎧) baru di header track Audio (`Timeline.tsx`), di sebelah tombol mute, pakai pola toggle flag yang sama (`handleToggleTrackFlag`).
 - [ ] Waveform display di timeline — `audioSources.ts` sudah punya `AudioBuffer` penuh untuk tiap clip audio, tinggal render visualnya, tidak perlu decode baru
 
 ### 3.4 — Export lanjutan

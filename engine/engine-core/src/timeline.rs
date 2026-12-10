@@ -460,6 +460,18 @@ pub struct Track {
     /// di `compositor.rs`). `#[serde(default)]`, default `false`.
     #[serde(default)]
     pub muted: bool,
+    /// Track di-solo: ketika ADA SATU ATAU LEBIH track di project dengan
+    /// `solo == true`, hanya track-track yang di-solo itu yang ikut dicampur
+    /// ke output suara -- semua track lain (termasuk yang `muted == false`)
+    /// dibungkam sementara, seolah ikut ter-mute. Ini murni aturan audio
+    /// mixdown/playback (sama persis dengan `muted`, lihat catatan di atas:
+    /// dicek di `audioMixdown.ts`/`audioPlaybackScheduler.ts`, bukan di
+    /// engine Rust). TIDAK memengaruhi render visual sama sekali. Ketika
+    /// TIDAK ADA track yang di-solo sama sekali, field ini tidak berefek apa
+    /// pun (semua track kembali mengikuti `muted` masing-masing seperti
+    /// biasa). `#[serde(default)]`, default `false`.
+    #[serde(default)]
+    pub solo: bool,
     /// Track disembunyikan: track ini di-skip seluruhnya saat compositing
     /// frame (lihat `compositor.rs::render_at`), seolah-olah tidak ada,
     /// termasuk untuk export (export juga lewat `render_at` yang sama).
@@ -477,6 +489,7 @@ impl Track {
             name: name.into(),
             locked: false,
             muted: false,
+            solo: false,
             hidden: false,
             clips: Vec::new(),
         }

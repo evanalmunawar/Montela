@@ -204,11 +204,34 @@ export interface TrackData {
    * ini -- TIDAK memengaruhi visual sama sekali. `undefined`/`false` berarti
    * tidak dibisukan. */
   muted?: boolean
+  /** Mirror `Track::solo` di Rust. Ketika ADA SATU ATAU LEBIH track di
+   * project dengan `solo === true`, hanya track yang di-solo yang ikut
+   * dicampur ke output suara -- semua track lain dibungkam sementara,
+   * terlepas dari `muted` masing-masing. Dicek lewat helper
+   * `isTrackAudible()` di bawah, dipakai oleh `audioMixdown.ts` dan
+   * `audioPlaybackScheduler.ts`. TIDAK memengaruhi visual sama sekali.
+   * `undefined`/`false` berarti tidak di-solo. */
+  solo?: boolean
   /** Mirror `Track::hidden` di Rust. Dicek di `compositor.rs::render_at`
    * (lewat WASM) untuk skip track ini dari compositing visual (preview
    * MAUPUN export). `undefined`/`false` berarti track terlihat. */
   hidden?: boolean
   clips: ClipData[]
+}
+
+/** Apakah audio track ini akan terdengar, dengan mempertimbangkan `muted`
+ * DAN `solo` dari seluruh track di project. Aturan: jika ada satu atau
+ * lebih track dengan `solo === true` di `allTracks`, hanya track yang
+ * `solo === true` yang audible (mute per-track diabaikan untuk track yang
+ * di-solo, tapi tidak relevan karena track yang di-solo biasanya tidak
+ * muted). Jika tidak ada track yang di-solo sama sekali, berlaku aturan
+ * lama: audible kecuali `muted === true`. */
+export function isTrackAudible(track: TrackData, allTracks: TrackData[]): boolean {
+  const anySolo = allTracks.some((t) => t.solo)
+  if (anySolo) {
+    return track.solo === true
+  }
+  return track.muted !== true
 }
 
 export interface ProjectData {
