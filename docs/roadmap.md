@@ -93,7 +93,10 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
   - `TrackData.solo` (timelineTypes.ts) + helper `isTrackAudible(track, allTracks)`: kalau ADA track dengan `solo === true` di project, hanya track yang di-solo yang audible (abaikan `muted` track lain); kalau TIDAK ADA track yang di-solo sama sekali, berlaku aturan lama (audible kecuali `muted`).
   - `audioMixdown.ts` dan `audioPlaybackScheduler.ts` dipindah dari cek `track.muted` manual ke `isTrackAudible(track, project.tracks)` supaya solo & mute konsisten di export maupun preview realtime.
   - UI: tombol toggle solo (🎙️/🎧) baru di header track Audio (`Timeline.tsx`), di sebelah tombol mute, pakai pola toggle flag yang sama (`handleToggleTrackFlag`).
-- [ ] Waveform display di timeline — `audioSources.ts` sudah punya `AudioBuffer` penuh untuk tiap clip audio, tinggal render visualnya, tidak perlu decode baru
+- [x] Waveform display di timeline — murni visual sisi web, tidak ada perubahan Rust:
+  - `AudioWaveform.tsx` (baru): komponen React yang baca `AudioBuffer` dari `audioSources.ts` (TIDAK decode ulang) dan menggambar waveform ke `<canvas>`, mencampur semua channel jadi mono (rata-rata min/max per kolom), hanya rentang `[source_in, source_in+duration)` yang dipakai clip ini (konsisten dengan `audioMixdown.ts`), di-scale pakai `devicePixelRatio` supaya tajam di layar HiDPI.
+  - `Timeline.tsx`: `<AudioWaveform>` dirender sebagai overlay absolute di dalam tiap clip Audio, DI BAWAH teks nama clip & handle fade (stacking order lewat urutan markup), `pointer-events: none` supaya tidak mengganggu drag/klik/fade-handle clip.
+  - Murni dekoratif: tidak memengaruhi data project atau audio mixdown sama sekali.
 
 ### 3.4 — Export lanjutan
 

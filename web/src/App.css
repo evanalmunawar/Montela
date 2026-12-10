@@ -274,6 +274,17 @@
   background: #f59e0b;
 }
 
+/* Waveform audio (Fase 3.3): canvas di-overlay absolute menutupi seluruh
+   area clip, DI BAWAH teks nama clip & handle fade (yang di-render setelah
+   ini di markup, jadi otomatis di atas lewat stacking order default tanpa
+   perlu z-index). pointer-events: none supaya tidak mengganggu drag/klik
+   clip -- waveform murni dekoratif, tidak ada interaksi langsung dengannya. */
+.timeline__clip-waveform {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 /* Handle drag fade in/out (Fase 3.3, hanya clip di track Audio) -- segitiga
    kecil di pojok kiri-bawah/kanan-bawah clip, cukup lebar untuk jadi target
    drag yang nyaman tanpa menutupi terlalu banyak area clip (yang dipakai

@@ -5,6 +5,7 @@ import { moveGroup } from './groupClips'
 import { moveBulkSelection } from './bulkSelect'
 import { detectFadeInUs, detectFadeOutUs, setFadeIn, setFadeOut } from './audioFade'
 import { animatedValueAt } from './timelineTypes'
+import AudioWaveform from './AudioWaveform'
 
 /**
  * UI timeline: menampilkan track & clip dari `ProjectData`, mendukung:
@@ -646,6 +647,13 @@ function Timeline({
                   {clip.text ? clip.text.content || '(teks kosong)' : typeof clip.source_name === 'string' ? clip.source_name : clip.source_id}
                   {track.kind === 'Audio' && (
                     <>
+                      <AudioWaveform
+                        sourceId={clip.source_id}
+                        sourceIn={clip.source_in}
+                        duration={clip.duration}
+                        widthPx={usToPx(clip.duration)}
+                        heightPx={TRACK_HEIGHT - 8}
+                      />
                       <div
                         className="timeline__fade-handle timeline__fade-handle--in"
                         onPointerDown={handleFadeHandlePointerDown(track.id, clip.id, 'in', detectFadeInUs(clip))}
