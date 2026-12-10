@@ -3,6 +3,8 @@ import type { ProjectData, TimeUs, TrackData, TrackKind } from './timelineTypes'
 import { clampClipStartAt, moveTrack } from './timelineTypes'
 import { moveGroup } from './groupClips'
 import { moveBulkSelection } from './bulkSelect'
+import { detectFadeInUs, detectFadeOutUs, setFadeIn, setFadeOut } from './audioFade'
+import { animatedValueAt } from './timelineTypes'
 
 /**
  * UI timeline: menampilkan track & clip dari `ProjectData`, mendukung:
@@ -116,6 +118,24 @@ interface BulkDragState {
   anchorClipId: string
 }
 
+/**
+ * Drag handle fade in/out (Fase 3.3, hanya clip di track Audio) --
+ * TERPISAH dari `DragState`/`BulkDragState` karena semantiknya beda total:
+ * yang digeser bukan POSISI clip, melainkan LEBAR fade (durasi keyframe
+ * volume naik/turun di ujung clip) -- lihat `audioFade.ts` untuk representasi
+ * datanya (2 keyframe volume, bukan field durasi terpisah).
+ */
+interface FadeDragState {
+  pointerId: number
+  trackId: string
+  clipId: string
+  edge: 'in' | 'out'
+  startPointerX: number
+  /** Durasi fade ASLI (sebelum drag ini) dalam microdetik, dipakai sebagai
+   * titik awal perhitungan delta tiap pointermove. */
+  originalFadeUs: TimeUs
+}
+
 interface TimelineProps {
   project: ProjectData
   onChange: (project: ProjectData) => void
@@ -165,6 +185,7 @@ function Timeline({
 }: TimelineProps) {
   const dragRef = useRef<DragState | null>(null)
   const bulkDragRef = useRef<BulkDragState | null>(null)
+  const fadeDragRef = useRef<FadeDragState | null>(null)
   const [draggingClipId, setDraggingClipId] = useState<string | null>(null)
   // Dipakai untuk membedakan klik (pilih clip) vs drag (geser clip) --
   // pointerdown selalu terjadi duluan untuk keduanya, jadi klik murni hanya
@@ -244,6 +265,77 @@ function Timeline({
     },
     [project.tracks, bulkSelectionMode, bulkSelection],
   )
+
+  // Drag handle fade in/out (Fase 3.3) -- lihat dokumentasi `FadeDragState`.
+  // Dipasang di elemen handle TERPISAH (bukan di hitbox drag clip), jadi
+  // event-nya tidak bentrok dengan geser clip biasa: `stopPropagation` di
+  // pointerdown mencegah drag clip ikut terpicu.
+  const handleFadeHandlePointerDown = useCallback(
+    (trackId: string, clipId: string, edge: 'in' | 'out', originalFadeUs: TimeUs) =>
+      (event: React.PointerEvent<HTMLDivElement>) => {
+        event.stopPropagation()
+        event.currentTarget.setPointerCapture(event.pointerId)
+        fadeDragRef.current = {
+          pointerId: event.pointerId,
+          trackId,
+          clipId,
+          edge,
+          startPointerX: event.clientX,
+          originalFadeUs,
+        }
+      },
+    [],
+  )
+
+  const handleFadeHandlePointerMove = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      event.stopPropagation()
+      const fadeDrag = fadeDragRef.current
+      if (!fadeDrag || fadeDrag.pointerId !== event.pointerId) return
+
+      const track = project.tracks.find((t) => t.id === fadeDrag.trackId)
+      const clip = track?.clips.find((c) => c.id === fadeDrag.clipId)
+      if (!clip) return
+
+      // Fade in digeser ke KANAN memperbesar durasi fade (delta positif),
+      // fade out digeser ke KIRI memperbesar durasi fade (delta NEGATIF jadi
+      // dibalik) -- supaya kedua handle terasa "ditarik menjauh dari tepi
+      // clip = fade makin panjang" secara intuitif.
+      const deltaPx = event.clientX - fadeDrag.startPointerX
+      const deltaUs = pxToUs(deltaPx) * (fadeDrag.edge === 'in' ? 1 : -1)
+      const nextFadeUs = Math.max(0, Math.min(clip.duration, fadeDrag.originalFadeUs + deltaUs))
+
+      if (fadeDrag.edge === 'in') {
+        const targetVolume = animatedValueAt(clip.volume, 1.0, nextFadeUs)
+        const nextVolume = setFadeIn(clip.volume, nextFadeUs, targetVolume)
+        onChange({
+          ...project,
+          tracks: project.tracks.map((t) =>
+            t.id !== fadeDrag.trackId
+              ? t
+              : { ...t, clips: t.clips.map((c) => (c.id === fadeDrag.clipId ? { ...c, volume: nextVolume } : c)) },
+          ),
+        })
+      } else {
+        const targetVolume = animatedValueAt(clip.volume, 1.0, clip.duration - nextFadeUs)
+        const nextVolume = setFadeOut(clip.volume, clip.duration, nextFadeUs, targetVolume)
+        onChange({
+          ...project,
+          tracks: project.tracks.map((t) =>
+            t.id !== fadeDrag.trackId
+              ? t
+              : { ...t, clips: t.clips.map((c) => (c.id === fadeDrag.clipId ? { ...c, volume: nextVolume } : c)) },
+          ),
+        })
+      }
+    },
+    [project, onChange],
+  )
+
+  const handleFadeHandlePointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    event.stopPropagation()
+    fadeDragRef.current = null
+  }, [])
 
   const handlePointerMove = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -541,6 +633,24 @@ function Timeline({
                   title={clip.group_id ? `Bagian dari grup "${clip.group_id}" (Ctrl/Cmd+klik untuk pilih)` : 'Ctrl/Cmd+klik untuk pilih ke grup'}
                 >
                   {clip.text ? clip.text.content || '(teks kosong)' : typeof clip.source_name === 'string' ? clip.source_name : clip.source_id}
+                  {track.kind === 'Audio' && (
+                    <>
+                      <div
+                        className="timeline__fade-handle timeline__fade-handle--in"
+                        onPointerDown={handleFadeHandlePointerDown(track.id, clip.id, 'in', detectFadeInUs(clip))}
+                        onPointerMove={handleFadeHandlePointerMove}
+                        onPointerUp={handleFadeHandlePointerUp}
+                        title="Drag untuk atur fade in"
+                      />
+                      <div
+                        className="timeline__fade-handle timeline__fade-handle--out"
+                        onPointerDown={handleFadeHandlePointerDown(track.id, clip.id, 'out', detectFadeOutUs(clip))}
+                        onPointerMove={handleFadeHandlePointerMove}
+                        onPointerUp={handleFadeHandlePointerUp}
+                        title="Drag untuk atur fade out"
+                      />
+                    </>
+                  )}
                 </div>
               </div>
             ))}

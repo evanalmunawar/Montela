@@ -9,7 +9,8 @@ import type {
   TransitionInData,
   TransitionOutData,
 } from './timelineTypes'
-import { animatedValueAt, identityEffects, identityTransform } from './timelineTypes'
+import { animatedValueAt, constantAnimatedValue, identityEffects, identityTransform } from './timelineTypes'
+import type { AnimatedValueData } from './timelineTypes'
 
 /**
  * Panel properti untuk clip Video/Audio yang sedang dipilih (perluasan pola
@@ -92,6 +93,9 @@ function ClipPropertiesPanel({ project, selectedClip, positionUs, onChange, onCl
   // punya `transform` eksplisit sama sekali (lihat dokumentasi `identityTransform`
   // untuk kenapa anchor default-nya 0.0 bukan 0.5).
   const [draftTransform, setDraftTransform] = useState<TransformData>(clip?.transform ?? identityTransform())
+  // Volume audio (Fase 3.3) -- sama pola seperti draftTransform/draftEffects,
+  // identity (1.0 = normal) kalau clip belum punya `volume` eksplisit.
+  const [draftVolume, setDraftVolume] = useState<AnimatedValueData>(clip?.volume ?? constantAnimatedValue(1.0))
 
   if (!track || !clip) {
     return null
@@ -154,6 +158,11 @@ function ClipPropertiesPanel({ project, selectedClip, positionUs, onChange, onCl
     const nextTransform: TransformData = { ...draftTransform, [field]: next }
     setDraftTransform(nextTransform)
     updateClip({ transform: nextTransform })
+  }
+
+  function handleVolumeChange(next: AnimatedValueData) {
+    setDraftVolume(next)
+    updateClip({ volume: next })
   }
 
   const transitionInKind: 'none' | 'Crossfade' | 'FadeFromBlack' = !clip.transition_in
@@ -243,6 +252,25 @@ function ClipPropertiesPanel({ project, selectedClip, positionUs, onChange, onCl
           />
         ))}
       </div>
+
+      {track?.kind === 'Audio' && (
+        <div className="clip-properties-panel__section">
+          <p className="clip-properties-panel__section-title">Volume (keyframeable)</p>
+          <p className="clip-properties-panel__hint">
+            Fade in/out otomatis menyisipkan 2 keyframe di sini (lihat handle di ujung clip pada timeline) — keyframe manual tetap bisa ditambah/diubah di sini kapan saja.
+          </p>
+          <KeyframeEditor
+            label="Volume"
+            value={draftVolume}
+            onChange={handleVolumeChange}
+            relativeTimeUs={relativeTimeUs}
+            min={0}
+            max={2}
+            step={0.01}
+            currentValue={animatedValueAt(draftVolume, 1.0, relativeTimeUs)}
+          />
+        </div>
+      )}
 
       <div className="clip-properties-panel__section">
         <p className="clip-properties-panel__section-title">Efek (keyframeable)</p>

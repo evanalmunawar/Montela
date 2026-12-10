@@ -255,6 +255,26 @@ pub struct Clip {
     /// field ini.
     #[serde(default)]
     pub group_id: Option<Id>,
+    /// Volume audio clip ini: 1.0 = normal, 0.0 = bisu, 2.0 = dua kali lebih
+    /// keras, dst. Keyframeable (`AnimatedValue`) sehingga fade in/out bisa
+    /// direpresentasikan sebagai 2 keyframe (naik dari 0 di awal / turun ke
+    /// 0 di akhir clip) -- lihat `fadeInClip`/`fadeOutClip` di
+    /// `audioFade.ts` (web) yang menyisipkan keyframe tsb otomatis.
+    ///
+    /// MURNI field DATA di engine Rust ini -- TIDAK dipakai `compositor.rs`
+    /// sama sekali (compositor hanya visual), karena TIDAK ADA audio mixdown
+    /// di Rust (sama seperti `Track::muted`, lihat catatan modul di
+    /// `compositor.rs`). Dicek di `audioMixdown.ts` (export) dan
+    /// `audioPlaybackScheduler.ts` (preview realtime) lewat `GainNode`.
+    /// Disimpan di sini (bukan hanya di TypeScript) supaya tetap satu sumber
+    /// kebenaran yang persisten lintas platform (native project file Rust,
+    /// `.montela` web) -- konsisten dengan `speed`/`mask` yang juga field
+    /// data murni di `Clip`.
+    ///
+    /// `#[serde(default)]`: file project lama default volume 1.0 (normal),
+    /// identik perilakunya dengan sebelum field ini ada.
+    #[serde(default = "default_volume")]
+    pub volume: AnimatedValue<f64>,
     /// Layer teks opsional. Kalau `Some`, clip ini dirender sebagai teks
     /// (lewat `media/text.rs::render_text_layer`) alih-alih mencoba
     /// me-resolve `source_id` lewat `SourceResolver` seperti clip media
@@ -296,6 +316,13 @@ fn default_speed() -> AnimatedValue<f64> {
     AnimatedValue::constant(1.0)
 }
 
+/// Dipakai baik sebagai default saat membuat `Clip` baru maupun sebagai
+/// fallback `#[serde(default = ...)]` saat deserialize file project lama
+/// (sebelum field `volume` ada) -- 1.0 = volume normal.
+fn default_volume() -> AnimatedValue<f64> {
+    AnimatedValue::constant(1.0)
+}
+
 impl Clip {
     pub fn new(id: impl Into<Id>, source_id: impl Into<Id>, start_at: TimeUs, duration: TimeUs) -> Result<Self, TimelineError> {
         if duration <= 0 {
@@ -311,6 +338,7 @@ impl Clip {
             speed: default_speed(),
             mask: None,
             group_id: None,
+            volume: default_volume(),
             text: None,
             transition_in: None,
             transition_out: None,
@@ -399,6 +427,7 @@ impl Clip {
         right.transform = self.transform.split_at(split_at);
         right.speed = self.speed.split_at(split_at);
         right.effects = self.effects.as_ref().map(|e| e.split_at(split_at));
+        right.volume = self.volume.split_at(split_at);
         right.transition_in = None;
 
         Ok((left, right))
@@ -1140,5 +1169,33 @@ mod tests {
         // bukan melompat balik ke 0.0 (nilai keyframe awal clip asli).
         let opacity_at_right_start = right.transform.opacity.value_at(0).unwrap();
         assert!((opacity_at_right_start - 0.5).abs() < 1e-9, "opacity di awal clip kanan = {opacity_at_right_start}, diharapkan ~0.5");
+    }
+
+    #[test]
+    fn clip_new_defaults_volume_to_normal() {
+        let clip = Clip::new("c1", "src1", 0, 1_000).unwrap();
+        assert_eq!(clip.volume.value_at(0), Some(1.0));
+    }
+
+    #[test]
+    fn split_clip_reindexes_volume_keyframes_for_right_clip() {
+        use crate::keyframe::{Easing, Keyframe};
+
+        let mut project = Project::new("Test");
+        let mut track = Track::new("t1", TrackKind::Audio, "Audio 1");
+        let mut clip = Clip::new("c1", "src1", 0, 4_000).unwrap();
+        // Fade-out volume: konstan 1.0 sampai t=2_000, lalu turun ke 0.0 di t=4_000.
+        clip.volume.add_keyframe(Keyframe::new(2_000, 1.0, Easing::Linear));
+        clip.volume.add_keyframe(Keyframe::new(4_000, 0.0, Easing::Linear));
+        track.add_clip(clip).unwrap();
+        project.add_track(track);
+
+        // Split di tengah fade-out (posisi relatif 3_000 -> volume harusnya 0.5).
+        project.split_clip("t1", "c1", 3_000, "c1-right").unwrap();
+
+        let clips = project.tracks()[0].clips();
+        let right = clips.iter().find(|c| c.id == "c1-right").unwrap();
+        let volume_at_right_start = right.volume.value_at(0).unwrap();
+        assert!((volume_at_right_start - 0.5).abs() < 1e-9, "volume di awal clip kanan = {volume_at_right_start}, diharapkan ~0.5");
     }
 }

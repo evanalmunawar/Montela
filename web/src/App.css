@@ -274,6 +274,35 @@
   background: #f59e0b;
 }
 
+/* Handle drag fade in/out (Fase 3.3, hanya clip di track Audio) -- segitiga
+   kecil di pojok kiri-bawah/kanan-bawah clip, cukup lebar untuk jadi target
+   drag yang nyaman tanpa menutupi terlalu banyak area clip (yang dipakai
+   untuk drag posisi biasa). `position: absolute` relatif `.timeline__clip`
+   (parent sudah `position: absolute`). */
+.timeline__fade-handle {
+  position: absolute;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: ew-resize;
+  background: rgba(255, 255, 255, 0.55);
+  touch-action: none;
+}
+
+.timeline__fade-handle:hover {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.timeline__fade-handle--in {
+  left: 0;
+  clip-path: polygon(0 100%, 100% 100%, 0 0);
+}
+
+.timeline__fade-handle--out {
+  right: 0;
+  clip-path: polygon(100% 100%, 0 100%, 100% 0);
+}
+
 .timeline__clip--grouped {
   outline: 2px dashed rgba(255, 255, 255, 0.8);
   outline-offset: -2px;

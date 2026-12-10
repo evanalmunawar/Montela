@@ -79,6 +79,17 @@ export function animatedValueAt(animated: AnimatedValueData | undefined, default
   return last.value
 }
 
+/** Keyframe `AnimatedValueData`, diurutkan ascending by `at`, mengabaikan
+ * easing selain Linear (dijamin oleh `audioFade.ts` yang menulis field ini --
+ * lihat batasan yang sama di `animatedValueAt`). Dipakai untuk menjadwalkan
+ * `GainNode` (Web Audio API) di `audioMixdown.ts`/`audioPlaybackScheduler.ts`:
+ * `AudioParam.linearRampToValueAtTime` butuh titik-titik terurut waktu naik. */
+export function sortedKeyframes(animated: AnimatedValueData | undefined): KeyframeData[] {
+  const kfs = animated?.keyframes
+  if (!kfs || kfs.length === 0) return []
+  return [...kfs].sort((a, b) => a.at - b.at)
+}
+
 export type TransitionInData =
   | { Crossfade: { duration: TimeUs } }
   | { FadeFromBlack: { duration: TimeUs } }
@@ -165,6 +176,15 @@ export interface ClipData {
    * type-safe, bukan sekadar dipertahankan apa adanya. `null`/`undefined`
    * berarti clip tidak tergabung grup manapun (mirror `Option::None` Rust). */
   group_id?: string | null
+  /** Mirror `Clip::volume` di `timeline.rs` (Fase 3.3). DIDEKLARASIKAN
+   * eksplisit (sama pola seperti `transform`/`effects`) supaya UI volume +
+   * fade in/out (`ClipPropertiesPanel.tsx`/`audioFade.ts`/`Timeline.tsx`)
+   * bisa membaca/menulisnya type-safe. Keyframeable: fade in/out
+   * direpresentasikan sebagai 2 keyframe (naik dari 0 di awal / turun ke 0
+   * di akhir), BUKAN field durasi terpisah -- lihat `audioFade.ts`.
+   * `undefined` berarti volume normal (mirror `default_volume()` di Rust,
+   * identik `constantAnimatedValue(1.0)`). */
+  volume?: AnimatedValueData
   // Field lain (speed, mask) sengaja tidak dideklarasikan di sini -- lihat
   // catatan di atas. Dipertahankan apa adanya lewat index signature saat
   // project di-parse dari JSON mentah.

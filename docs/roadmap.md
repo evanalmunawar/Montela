@@ -82,8 +82,11 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
 
 ### 3.3 — Audio
 
-- [ ] Volume per-clip (keyframeable, pakai `AnimatedValue<f64>` seperti Effects/Transform)
-- [ ] Fade in/out audio lewat handle drag di ujung clip timeline (UX lebih cepat dari keyframe manual untuk kasus paling umum)
+- [x] Volume per-clip (keyframeable) + [x] Fade in/out lewat handle drag — dikerjakan sekaligus (fade adalah kasus khusus keyframe volume: 2 keyframe naik dari 0 di awal / turun ke 0 di akhir, BUKAN field durasi terpisah):
+  - `Clip.volume: AnimatedValue<f64>` (timeline.rs, default 1.0, `#[serde(default)]`) — field DATA MURNI, TIDAK dipakai `compositor.rs` sama sekali (tidak ada audio mixdown di Rust, sama seperti `Track::muted`). Ikut di-reindex oleh `Clip::split_at` (split di tengah fade tetap akurat).
+  - Web: `scheduleVolumeGain` (`audioMixdown.ts`, dipakai bersama oleh `audioPlaybackScheduler.ts`) menjadwalkan `GainNode.gain` lewat `setValueAtTime`/`linearRampToValueAtTime` mengikuti keyframe volume — disisipkan antara `source` dan `destination` baik di export (`OfflineAudioContext`) maupun preview realtime.
+  - `audioFade.ts` (baru): `setFadeIn`/`setFadeOut` menyisipkan/mengubah keyframe volume di awal/akhir clip; `detectFadeInUs`/`detectFadeOutUs` membaca durasi fade saat ini dari keyframe yang ada (untuk posisi handle).
+  - UI: 2 handle segitiga kecil di pojok kiri-bawah/kanan-bawah tiap clip Audio (`Timeline.tsx`, drag state terpisah `FadeDragState`) + section "Volume (keyframeable)" di `ClipPropertiesPanel.tsx` untuk edit manual keyframe.
 - [x] Mute per track audio — sudah selesai bareng item "Lock & mute/hide per track" di 3.1 (lihat `Track::muted`, dicek di `audioMixdown.ts`/`audioPlaybackScheduler.ts`)
 - [ ] Solo per track audio (bisukan SEMUA track audio LAIN selain yang di-solo — beda dari mute biasa yang cuma membisukan track itu sendiri)
 - [ ] Waveform display di timeline — `audioSources.ts` sudah punya `AudioBuffer` penuh untuk tiap clip audio, tinggal render visualnya, tidak perlu decode baru

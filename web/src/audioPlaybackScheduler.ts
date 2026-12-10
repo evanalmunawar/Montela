@@ -1,5 +1,7 @@
 import { getAudioSource, getSharedAudioContext } from './audioSources'
 import type { ProjectData, TimeUs } from './timelineTypes'
+import { sortedKeyframes } from './timelineTypes'
+import { scheduleVolumeGain } from './audioMixdown'
 
 /**
  * Scheduler audio untuk preview: menjadwalkan `AudioBufferSourceNode` untuk
@@ -44,22 +46,36 @@ export function scheduleAudioPlayback(project: ProjectData, startPositionUs: Tim
 
       let whenSeconds: number
       let offsetSeconds: number
+      // elapsedIntoClipUs: berapa microdetik dari AWAL CLIP (relatif clip
+      // ini sendiri, BUKAN source) yang sudah lewat saat `whenSeconds` --
+      // dipakai sebagai offsetUs ke scheduleVolumeGain supaya kurva volume
+      // (fade in/out) tetap akurat walau playback dimulai di tengah clip
+      // (mis. setelah user men-scrub playhead).
+      let elapsedIntoClipUs: TimeUs
       if (clip.start_at >= startPositionUs) {
         // Clip mulai di masa depan relatif posisi play: jadwalkan mulai
         // nanti, offset 0 (dari awal source, dikurangi source_in trim).
         whenSeconds = contextStartTime + (clip.start_at - startPositionUs) / 1_000_000
         offsetSeconds = clip.source_in / 1_000_000
+        elapsedIntoClipUs = 0
       } else {
         // Clip sudah berjalan saat posisi play dimulai: mulai sekarang,
         // offset maju sejauh posisi play sudah masuk ke tengah clip ini.
         whenSeconds = contextStartTime
-        offsetSeconds = (clip.source_in + (startPositionUs - clip.start_at)) / 1_000_000
+        elapsedIntoClipUs = startPositionUs - clip.start_at
+        offsetSeconds = (clip.source_in + elapsedIntoClipUs) / 1_000_000
       }
 
       const durationSeconds = clip.duration / 1_000_000
       try {
+        // GainNode untuk volume/fade in-out (clip.volume) -- lihat
+        // scheduleVolumeGain di audioMixdown.ts (dipakai bersama mixdown
+        // export supaya logic kurva volume tidak terduplikasi).
+        const gain = ctx.createGain()
+        scheduleVolumeGain(gain, sortedKeyframes(clip.volume), whenSeconds, elapsedIntoClipUs)
+        source.connect(gain)
+        gain.connect(ctx.destination)
         source.start(whenSeconds, offsetSeconds, durationSeconds)
-        source.connect(ctx.destination)
         sources.push(source)
       } catch (err) {
         // Offset/duration di luar jangkauan buffer (mis. source_in salah) --
