@@ -72,17 +72,57 @@ const EXPORT_FORMATS: ExportFormatOption[] = [
   { id: 'webm', label: 'WebM (VP9)', fileExtension: 'webm', videoCodec: 'vp9', audioCodec: 'opus', createFormat: () => new WebMOutputFormat() },
 ]
 
+/**
+ * Preset aspect ratio per-platform (Fase 3.4) -- independen dari resolusi:
+ * menentukan RASIO lebar:tinggi, bukan ukuran pixel absolut. Resolusi preset
+ * (`RESOLUTION_PRESETS` di bawah) dihitung ULANG mengikuti rasio ini, jadi
+ * "9:16 + 1080p" tetap menghasilkan video 4K-setara-kualitas (1080x1920),
+ * bukan cuma crop dari 16:9 -- lihat `resolutionForPreset()`.
+ */
+interface AspectRatioPreset {
+  label: string
+  /** `null` berarti Custom -- width/height resolusi diisi manual, lepas dari rasio manapun. */
+  ratio: number | null
+}
+
+const ASPECT_RATIO_PRESETS: AspectRatioPreset[] = [
+  { label: '16:9 (YouTube, landscape)', ratio: 16 / 9 },
+  { label: '9:16 (TikTok/Reels/Shorts)', ratio: 9 / 16 },
+  { label: '1:1 (Instagram feed)', ratio: 1 },
+  { label: 'Custom', ratio: null },
+]
+
 interface ResolutionPreset {
   label: string
-  width: number
-  height: number
+  /** Sisi TERPANJANG dalam pixel untuk preset ini -- sisi pendek dihitung dari aspect ratio terpilih (lihat `resolutionForPreset`). */
+  longestSide: number
 }
 
 const RESOLUTION_PRESETS: ResolutionPreset[] = [
-  { label: '720p (1280x720)', width: 1280, height: 720 },
-  { label: '1080p (1920x1080)', width: 1920, height: 1080 },
-  { label: '4K (3840x2160)', width: 3840, height: 2160 },
+  { label: '720p', longestSide: 1280 },
+  { label: '1080p', longestSide: 1920 },
+  { label: '4K', longestSide: 3840 },
 ]
+
+/**
+ * Hitung width/height aktual dari preset resolusi (sisi terpanjang) +
+ * aspect ratio terpilih. `ratio` adalah lebar:tinggi (>1 berarti landscape,
+ * <1 berarti portrait, =1 berarti persegi) -- sisi terpanjang preset selalu
+ * dipasang ke sisi yang lebih panjang secara visual (lebar kalau landscape,
+ * tinggi kalau portrait), sisi satunya dihitung dari rasio lalu dibulatkan
+ * ke bilangan genap (encoder video pada umumnya butuh dimensi genap).
+ */
+function resolutionForPreset(preset: ResolutionPreset, ratio: number): { width: number; height: number } {
+  const toEven = (n: number) => Math.max(2, Math.round(n / 2) * 2)
+  if (ratio >= 1) {
+    const width = preset.longestSide
+    const height = toEven(width / ratio)
+    return { width, height }
+  }
+  const height = preset.longestSide
+  const width = toEven(height * ratio)
+  return { width, height }
+}
 
 interface ExportButtonProps {
   project: ProjectData
@@ -93,13 +133,23 @@ function ExportButton({ project }: ExportButtonProps) {
   const [progress, setProgress] = useState(0)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [formatId, setFormatId] = useState<ExportFormatId>('mp4')
+  const [aspectRatioIndex, setAspectRatioIndex] = useState(0) // default 16:9
   const [presetIndex, setPresetIndex] = useState(1) // default 1080p
   const [customWidth, setCustomWidth] = useState(1920)
   const [customHeight, setCustomHeight] = useState(1080)
   const isCustomResolution = presetIndex === -1
+  const aspectRatio = ASPECT_RATIO_PRESETS[aspectRatioIndex]
 
-  const width = isCustomResolution ? customWidth : RESOLUTION_PRESETS[presetIndex].width
-  const height = isCustomResolution ? customHeight : RESOLUTION_PRESETS[presetIndex].height
+  // Aspect ratio Custom (ratio === null) ATAU resolusi Custom: width/height
+  // diisi manual sepenuhnya, lepas dari preset manapun. Kalau aspect ratio
+  // dipilih (bukan Custom) tapi resolusi juga Custom, custom width/height
+  // tetap dipakai apa adanya -- pengguna yang pegang kendali penuh saat
+  // keduanya custom, aspect ratio preset hanya relevan saat resolusi preset
+  // dipilih (lihat `resolutionForPreset`).
+  const { width, height } =
+    isCustomResolution || aspectRatio.ratio === null
+      ? { width: customWidth, height: customHeight }
+      : resolutionForPreset(RESOLUTION_PRESETS[presetIndex], aspectRatio.ratio)
 
   async function handleExport() {
     setState('exporting')
@@ -229,22 +279,40 @@ function ExportButton({ project }: ExportButtonProps) {
         </label>
 
         <label>
-          <span>Resolusi</span>
+          <span>Aspect ratio</span>
           <select
-            value={presetIndex}
-            onChange={(e) => setPresetIndex(Number(e.target.value))}
+            value={aspectRatioIndex}
+            onChange={(e) => setAspectRatioIndex(Number(e.target.value))}
             disabled={state === 'exporting'}
           >
-            {RESOLUTION_PRESETS.map((preset, i) => (
+            {ASPECT_RATIO_PRESETS.map((preset, i) => (
               <option key={preset.label} value={i}>
                 {preset.label}
               </option>
             ))}
+          </select>
+        </label>
+
+        <label>
+          <span>Resolusi</span>
+          <select
+            value={presetIndex}
+            onChange={(e) => setPresetIndex(Number(e.target.value))}
+            disabled={state === 'exporting' || aspectRatio.ratio === null}
+          >
+            {RESOLUTION_PRESETS.map((preset, i) => {
+              const { width: w, height: h } = resolutionForPreset(preset, aspectRatio.ratio ?? 16 / 9)
+              return (
+                <option key={preset.label} value={i}>
+                  {preset.label} ({w}x{h})
+                </option>
+              )
+            })}
             <option value={-1}>Custom...</option>
           </select>
         </label>
 
-        {isCustomResolution && (
+        {(isCustomResolution || aspectRatio.ratio === null) && (
           <div className="export-button__custom-resolution">
             <label>
               <span>Width</span>

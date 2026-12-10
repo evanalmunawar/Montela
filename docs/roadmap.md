@@ -100,7 +100,10 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
 
 ### 3.4 — Export lanjutan
 
-- [ ] Preset aspect ratio per-platform (9:16 TikTok/Reels/Shorts, 1:1 Instagram feed, 16:9 YouTube) — dibangun di atas preset resolusi yang sudah ada (Fase 2)
+- [x] Preset aspect ratio per-platform (9:16 TikTok/Reels/Shorts, 1:1 Instagram feed, 16:9 YouTube) — `ExportButton.tsx`, murni web, tidak ada perubahan Rust:
+  - Aspect ratio INDEPENDEN dari resolusi (bukan crop/pengganti): `ASPECT_RATIO_PRESETS` (16:9/9:16/1:1/Custom) menentukan RASIO lebar:tinggi saja, `RESOLUTION_PRESETS` lama (720p/1080p/4K) diubah jadi `longestSide` (sisi terpanjang) dan dihitung ulang mengikuti rasio terpilih lewat `resolutionForPreset()` — jadi "9:16 + 1080p" menghasilkan 1080x1920 (bukan crop dari 1920x1080), "16:9 + 1080p" tetap 1920x1080 seperti sebelumnya. Sisi pendek dibulatkan ke bilangan genap (kebutuhan umum encoder video).
+  - Aspect ratio "Custom" ATAU resolusi "Custom...": width/height diisi manual sepenuhnya, lepas dari preset manapun (perilaku custom resolution lama tetap dipertahankan apa adanya).
+  - Dropdown resolusi menampilkan ukuran pixel aktual per opsi (`720p (960x1280)`, dst), dihitung ulang tiap kali aspect ratio berubah.
 
 ### 3.5 — Ditunda (dicatat, bukan prioritas sekarang)
 
