@@ -172,9 +172,14 @@ jobs:
       # TODO: begitu ada kesempatan dari lingkungan dev yang punya akses
       # internet, generate & commit gradlew supaya `git clone && ./gradlew`
       # langsung jalan tanpa perlu Gradle terinstall manual.
+      # Versi wrapper DISAMAKAN dengan `gradle --version` yang sudah
+      # terinstall di runner (lewat `gradle/actions/setup-gradle` di atas) --
+      # supaya tidak ada 2 versi Gradle berbeda terlibat (satu untuk
+      # mengevaluasi build script saat generate wrapper, satu lagi dari
+      # wrapper yang dihasilkan).
       - name: Generate Gradle wrapper
         working-directory: mobile/android
-        run: gradle wrapper --gradle-version 8.9
+        run: gradle wrapper --gradle-version "$(gradle --version | sed -n 's/^Gradle //p')"
 
       - name: Build APK debug
         working-directory: mobile/android
