@@ -148,12 +148,48 @@ Sesuai 3 item Fase 4 di `docs/roadmap.md`:
      `mobile/android/app/build.gradle.kts`: binding Kotlin hasil generate
      `uniffi-bindgen` dan `.so` hasil `cargo-ndk` belum ada, keduanya baru
      dihasilkan di item roadmap berikutnya (build pipeline CI).
-3. Build pipeline via GitHub Actions — job baru mirip `engine-wasm`/
-   `engine-ffmpeg` yang sudah ada, tapi target Android (`cargo-ndk` + Gradle
-   build), divalidasi di CI karena kemungkinan besar environment dev lokal
-   tidak punya Android NDK/SDK terinstall (sama seperti kasus `wasm32` yang
-   sudah terjadi, lihat `docs/decisions.md` 2026-11-29). Ini TAHAP YANG
-   MEMBUKTIKAN skeleton `mobile/android/` di atas benar-benar bisa
-   di-compile & di-package jadi APK — sampai CI ini ada dan hijau, skeleton
-   hanya tervalidasi dari sisi struktur/logic, belum dari sisi build Android
-   sungguhan.
+3. ~~Build pipeline via GitHub Actions~~ — selesai, menuntaskan Fase 4:
+   - Job `mobile-android` baru di `.github/workflows/ci.yml`, paralel
+     dengan job lain (`engine`/`engine-ffmpeg`/`engine-wasm`/`web`), tidak
+     depend ke job manapun.
+   - `uniffi-bindgen` dijadikan binary terpisah di `mobile/rust/`
+     (`[[bin]] name = "uniffi-bindgen"`, `uniffi-bindgen.rs` cuma memanggil
+     `uniffi::uniffi_bindgen_main()`) — dipakai CI lewat
+     `cargo run --features=uniffi/cli --bin uniffi-bindgen -- generate
+     --library <so> --language kotlin --out-dir <dir>` ("library mode":
+     baca metadata interface langsung dari `.so` yang sudah di-build, bukan
+     dari file `.udl` terpisah). Divalidasi berhasil generate Kotlin yang
+     benar lokal (dari `.so` x86_64 host, bukan Android — `uniffi-bindgen`
+     cuma baca metadata, tidak perlu jalan di Android) sebelum masuk CI.
+   - `cargo-ndk` cross-compile `mobile/rust/` langsung ke
+     `mobile/android/app/src/main/jniLibs/<abi>/` untuk 3 ABI: `arm64-v8a`
+     (perangkat modern), `armeabi-v7a` (perangkat lama -- dipertahankan
+     sampai ada data pengguna nyata, prinsip sama dengan item Fase 3.5
+     "tunggu pengguna nyata"), `x86_64` (emulator).
+   - NDK diinstall lewat action `nttld/setup-ndk` (versi `r27c`), Android
+     SDK sudah pre-installed di runner GitHub-hosted (tidak perlu action
+     tambahan untuk SDK).
+   - **Gradle wrapper (`gradlew`, `gradle-wrapper.jar`) SENGAJA BELUM
+     dicommit ke repo** — generate-nya butuh download jar dari
+     `services.gradle.org`, yang diblok oleh network environment dev saat
+     ini (sama pola pembatasan dengan Android SDK/NDK dan `rustup target
+     add` untuk WASM sebelumnya). CI men-generate wrapper on-the-fly
+     (`gradle wrapper --gradle-version 8.9`) sebelum `./gradlew
+     assembleDebug`, memakai Gradle yang sudah terinstall di runner lewat
+     `gradle/actions/setup-gradle`. TODO: begitu ada akses dari lingkungan
+     dev yang bisa reach `services.gradle.org`, generate & commit wrapper
+     supaya `git clone && ./gradlew` langsung jalan tanpa setup tambahan.
+   - APK debug hasil build di-upload dua tempat: sebagai GitHub Actions
+     artifact biasa (`actions/upload-artifact`, untuk histori tiap run),
+     DAN sebagai asset di GitHub Release bertag `develop` (dibuat ulang/
+     ditimpa tiap push ke `main` lewat `gh release delete ... || true` lalu
+     `gh release create`, ditandai `--prerelease`, bukan versi stabil) --
+     ini cara Kudo download APK terbaru langsung dari halaman Releases
+     tanpa perlu buka tab Actions. Step ini butuh `permissions: contents:
+     write` di level job (default `GITHUB_TOKEN` read-only) dan hanya
+     jalan untuk event `push` ke `main` (bukan `pull_request`, supaya PR
+     dari luar tidak bisa menimpa release ini).
+   - Icon app Android (`mipmap-*/ic_launcher*.png`) digenerate dari
+     `docs/assets/logo/montela-app-icon.svg` yang sudah ada (lewat
+     `rsvg-convert`, semua density standar: mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi),
+     direferensikan di `AndroidManifest.xml`.

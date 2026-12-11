@@ -123,7 +123,7 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
 
 - [x] Riset binding Rust engine ke Android (FFI/uniffi) — hasil lengkap di `docs/mobile-architecture.md`: rekomendasi `uniffi` (bukan JNI manual), permukaan API yang perlu di-bind, struktur `mobile/rust/` (crate terpisah dari `engine-core`) + `mobile/android/`, rekomendasi stack UI Kotlin + Jetpack Compose, dan daftar risiko yang perlu divalidasi saat implementasi (terutama cross-compile FFmpeg ke Android NDK)
 - [x] UI mobile dasar — detail lengkap di `docs/mobile-architecture.md`: crate `mobile/rust/` (binding uniffi `MontelaEngine`, divalidasi lokal lewat cargo test/clippy) + skeleton `mobile/android/` (Kotlin + Jetpack Compose, satu layar proof-of-concept render frame dari engine Rust ke Bitmap) — build Android sungguhan BELUM divalidasi (butuh CI, item roadmap berikutnya)
-- [ ] Build pipeline via GitHub Actions
+- [x] Build pipeline via GitHub Actions — job `mobile-android` baru di `.github/workflows/ci.yml` (lihat `docs/mobile-architecture.md` untuk detail lengkap): cross-compile `mobile/rust/` ke 3 ABI (`arm64-v8a`/`armeabi-v7a`/`x86_64`) lewat `cargo-ndk`, generate binding Kotlin lewat `uniffi-bindgen` (library mode), build APK debug lewat Gradle, lalu auto-upload APK ke GitHub Release tag `develop` (ditimpa tiap push ke `main`, prerelease, bukan versi stabil) supaya bisa langsung diunduh dari halaman Releases tanpa buka tab Actions. **Ini menuntaskan SELURUH Fase 4.**
 
 ## Fase 5 — Desktop
 

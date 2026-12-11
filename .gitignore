@@ -41,6 +41,15 @@
 # tidak dicommit, sama seperti web/src/wasm/* untuk WASM.
 /mobile/android/app/src/main/jniLibs/
 /mobile/android/app/src/main/kotlin/uniffi/
+# Gradle wrapper (gradlew, gradlew.bat, gradle-wrapper.jar) -- SEMENTARA
+# tidak dicommit karena generate-nya butuh download dari internet yang
+# diblok di environment dev ini; CI men-generate ulang sendiri tiap run
+# (lihat job mobile-android di .github/workflows/ci.yml). TODO: commit ini
+# begitu digenerate dari lingkungan yang punya akses internet.
+/mobile/android/gradlew
+/mobile/android/gradlew.bat
+/mobile/android/gradle/wrapper/gradle-wrapper.jar
+/mobile/android/gradle/wrapper/gradle-wrapper.properties
 
 # === Desktop (Tauri) ===
 /desktop/target/

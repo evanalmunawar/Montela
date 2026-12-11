@@ -86,3 +86,125 @@ jobs:
         run: npm ci
       - working-directory: web
         run: npm run build
+
+  mobile-android:
+    name: Build mobile (Android APK)
+    runs-on: ubuntu-latest
+    # contents: write dibutuhkan step terakhir ("Update GitHub Release
+    # develop") untuk membuat/menimpa release lewat `gh release` -- default
+    # GITHUB_TOKEN di repo ini read-only tanpa ini.
+    permissions:
+      contents: write
+    # Tidak depend ke job `engine` lain -- divalidasi independen di sini,
+    # sama pola dengan `engine-wasm`/`web` (cross-compile/package masing-masing
+    # jalan paralel, bukan reuse artifact).
+    #
+    # Lihat docs/mobile-architecture.md: ini job PERTAMA yang benar-benar
+    # membuktikan skeleton mobile/android/ (dibuat di commit sebelumnya) bisa
+    # di-compile jadi APK sungguhan -- environment dev tidak punya Android
+    # SDK/NDK, jadi job ini (bukan lokal) yang jadi validator satu-satunya.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/rust
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27c
+          link-to-sdk: true
+
+      # Cross-compile mobile/rust/ (crate uniffi, lihat docs/mobile-architecture.md)
+      # langsung ke jniLibs/ app Android -- 3 ABI utama (arm64 untuk perangkat
+      # modern, armeabi-v7a untuk perangkat lama, x86_64 untuk emulator).
+      # armeabi-v7a di sini sengaja dipertahankan meski sebagian besar
+      # perangkat baru sudah 64-bit, karena belum ada data pengguna nyata
+      # untuk memutuskan droppednya (lihat catatan "tunggu pengguna nyata"
+      # di Fase 3.5 roadmap, prinsip yang sama dipakai di sini).
+      - name: Cross-compile engine ke Android (.so per-ABI)
+        working-directory: mobile/rust
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          cargo ndk \
+            -o ../android/app/src/main/jniLibs \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -t x86_64 \
+            build --release
+
+      # Binding Kotlin digenerate dari .so HOST (x86_64 Linux, bukan salah
+      # satu .so Android di atas -- uniffi-bindgen cuma baca metadata
+      # interface dari binary, tidak perlu jalan di Android) lewat
+      # "library mode" uniffi-bindgen.
+      - name: Generate binding Kotlin (uniffi-bindgen)
+        working-directory: mobile/rust
+        run: |
+          cargo build --release
+          cargo run --features=uniffi/cli --bin uniffi-bindgen -- generate \
+            --library target/release/libmontela_mobile.so \
+            --language kotlin \
+            --out-dir ../android/app/src/main/kotlin \
+            --no-format
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # `gradlew`/`gradle/wrapper/gradle-wrapper.jar` SENGAJA tidak dicommit
+      # ke repo untuk sekarang -- generate wrapper butuh download jar dari
+      # services.gradle.org, yang tidak bisa dilakukan dari environment dev
+      # (network diblok, lihat docs/mobile-architecture.md soal batasan
+      # serupa untuk Android SDK/NDK). Runner GitHub Actions sudah punya
+      # Gradle terinstall (lewat `gradle/actions/setup-gradle` di atas) dan
+      # akses internet penuh, jadi wrapper digenerate di sini saja.
+      # TODO: begitu ada kesempatan dari lingkungan dev yang punya akses
+      # internet, generate & commit gradlew supaya `git clone && ./gradlew`
+      # langsung jalan tanpa perlu Gradle terinstall manual.
+      - name: Generate Gradle wrapper
+        working-directory: mobile/android
+        run: gradle wrapper --gradle-version 8.9
+
+      - name: Build APK debug
+        working-directory: mobile/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK dengan commit SHA
+        run: |
+          mkdir -p dist
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk \
+            "dist/montela-debug-${GITHUB_SHA::7}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: montela-android-debug
+          path: dist/*.apk
+
+      # Upload APK ke GitHub Release tag "develop" -- auto-update tiap push
+      # ke main (BUKAN release formal/versioned), supaya APK terbaru selalu
+      # bisa diunduh langsung dari halaman Releases tanpa perlu buka tab
+      # Actions. Hanya jalan untuk push ke main (bukan pull_request, supaya
+      # PR dari luar tidak bisa menimpa release ini).
+      - name: Update GitHub Release "develop"
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete develop --yes --cleanup-tag || true
+          gh release create develop \
+            dist/*.apk \
+            --title "Develop build (${GITHUB_SHA::7})" \
+            --notes "Build otomatis dari commit terbaru di branch main. Dibuat ulang tiap push, BUKAN release stabil -- lihat commit untuk detail perubahan." \
+            --prerelease \
+            --target "$GITHUB_SHA"

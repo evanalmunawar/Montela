@@ -5,6 +5,14 @@ edition = "2021"
 description = "Binding uniffi engine-core Montela untuk Android (lihat docs/mobile-architecture.md)"
 license = "Apache-2.0"
 
+[[bin]]
+# Binary pembangkit binding Kotlin lewat `uniffi-bindgen` ("library mode" --
+# generate dari .so yang sudah di-build, bukan dari file .udl). Dipakai CI
+# lewat `cargo run --features=uniffi/cli --bin uniffi-bindgen generate ...`,
+# lihat .github/workflows/ci.yml job `mobile-android`.
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+
 [lib]
 # "cdylib" -- dibutuhkan uniffi untuk menghasilkan .so yang di-load Android
 # lewat JNI (System.loadLibrary). "lib" (rlib) tetap disertakan supaya crate
