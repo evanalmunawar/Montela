@@ -39,14 +39,20 @@ uniffi::setup_scaffolding!();
 /// bertipe penuh di boundary-nya -- Kotlin menerima ini sebagai
 /// `MontelaException` dengan subtype yang bisa di-`catch` spesifik kalau
 /// perlu, bukan cuma pesan string generik.
+///
+/// Field dinamai `detail` (BUKAN `message`) dengan sengaja: uniffi
+/// men-generate `override val message` di tiap subclass Kotlin untuk
+/// meng-override `Throwable.message` bawaan -- kalau field di sini juga
+/// bernama `message`, hasilnya 2 deklarasi `message` yang bentrok
+/// ("Conflicting declarations") dan GAGAL DI-COMPILE Kotlin-nya.
 #[derive(Debug, uniffi::Error, thiserror::Error)]
 pub enum MontelaError {
-    #[error("JSON project tidak valid: {message}")]
-    InvalidProjectJson { message: String },
-    #[error("gagal serialize project: {message}")]
-    SerializeFailed { message: String },
-    #[error("render gagal: {message}")]
-    RenderFailed { message: String },
+    #[error("JSON project tidak valid: {detail}")]
+    InvalidProjectJson { detail: String },
+    #[error("gagal serialize project: {detail}")]
+    SerializeFailed { detail: String },
+    #[error("render gagal: {detail}")]
+    RenderFailed { detail: String },
 }
 
 /// Satu sesi editing di Android: timeline (`Project`) + source media yang
@@ -96,7 +102,7 @@ impl MontelaEngine {
     /// tiap source_id yang dipakai timeline-nya setelah ini.
     pub fn load_project_json(&self, project_json: String) -> Result<(), MontelaError> {
         let mut project: Project = serde_json::from_str(&project_json).map_err(|e| MontelaError::InvalidProjectJson {
-            message: e.to_string(),
+            detail: e.to_string(),
         })?;
         project.rebuild_index();
         self.inner.lock().unwrap().project = project;
@@ -107,7 +113,7 @@ impl MontelaEngine {
     /// Android (mis. file lokal `.montela` lewat `ContentResolver`).
     pub fn project_json(&self) -> Result<String, MontelaError> {
         let state = self.inner.lock().unwrap();
-        serde_json::to_string(&state.project).map_err(|e| MontelaError::SerializeFailed { message: e.to_string() })
+        serde_json::to_string(&state.project).map_err(|e| MontelaError::SerializeFailed { detail: e.to_string() })
     }
 
     /// Daftarkan satu source media dari bytes in-memory (mis. isi file yang
@@ -138,7 +144,7 @@ impl MontelaEngine {
         let EngineState { project, registry, .. } = &mut *state;
         let frame = compositor
             .render_at(project, position_us, registry)
-            .map_err(|e| MontelaError::RenderFailed { message: format!("{e:?}") })?;
+            .map_err(|e| MontelaError::RenderFailed { detail: format!("{e:?}") })?;
         Ok(frame.rgba)
     }
 
