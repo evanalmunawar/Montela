@@ -28,11 +28,19 @@
 !/web/src/wasm/montela_engine.d.ts
 
 # === Mobile ===
-/mobile/build/
-/mobile/.gradle/
-/mobile/local.properties
-/mobile/*.apk
-/mobile/*.aab
+# mobile/rust/ (crate uniffi): target build sama seperti engine/target/.
+/mobile/rust/target/
+# mobile/android/ (project Gradle standar).
+/mobile/android/.gradle/
+/mobile/android/local.properties
+/mobile/android/*/build/
+/mobile/android/*.apk
+/mobile/android/*.aab
+# Binding Kotlin + .so hasil generate uniffi-bindgen/cargo-ndk -- build
+# artifact, di-generate ulang tiap build (lihat TODO di app/build.gradle.kts),
+# tidak dicommit, sama seperti web/src/wasm/* untuk WASM.
+/mobile/android/app/src/main/jniLibs/
+/mobile/android/app/src/main/kotlin/uniffi/
 
 # === Desktop (Tauri) ===
 /desktop/target/

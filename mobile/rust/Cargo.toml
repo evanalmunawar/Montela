@@ -1,0 +1,31 @@
+[package]
+name = "montela-mobile"
+version = "0.0.1"
+edition = "2021"
+description = "Binding uniffi engine-core Montela untuk Android (lihat docs/mobile-architecture.md)"
+license = "Apache-2.0"
+
+[lib]
+# "cdylib" -- dibutuhkan uniffi untuk menghasilkan .so yang di-load Android
+# lewat JNI (System.loadLibrary). "lib" (rlib) tetap disertakan supaya crate
+# ini juga bisa dites langsung lewat `cargo test` seperti biasa, tanpa perlu
+# lingkungan Android (lihat docs/mobile-architecture.md soal keterbatasan
+# ini divalidasi di CI, bukan lokal).
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+# Crate ENGINE ASLI, dipakai lewat path dependency -- crate ini SENGAJA
+# terpisah dari engine-core (bukan menambah uniffi langsung di sana) supaya
+# engine-core tetap platform-agnostic dan tidak menyeret dependency uniffi
+# ke build target WASM (lihat docs/mobile-architecture.md).
+montela-engine-core = { path = "../../engine/engine-core" }
+uniffi = { version = "0.29", features = ["cli"] }
+thiserror = "2"
+serde_json = "1"
+
+[build-dependencies]
+uniffi = { version = "0.29", features = ["build"] }
+
+[dev-dependencies]
+uniffi = { version = "0.29", features = ["bindgen-tests"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

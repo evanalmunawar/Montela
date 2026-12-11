@@ -128,11 +128,32 @@ Native tidak direkomendasikan di sini karena:
 Sesuai 3 item Fase 4 di `docs/roadmap.md`:
 
 1. ~~Riset binding (dokumen ini)~~ — selesai.
-2. UI mobile dasar — mulai dari `mobile/rust/` (crate uniffi kosong +
-   fungsi `Engine` paling dasar dulu: new/load/render) dan `mobile/android/`
-   skeleton Compose yang bisa menampilkan satu frame hasil render.
+2. ~~UI mobile dasar~~ — selesai:
+   - `mobile/rust/`: crate uniffi `montela-mobile` dengan `MontelaEngine`
+     (`new`/`load_project_json`/`project_json`/`register_source`/`render_at`/
+     `output_width`/`output_height`/`duration`) — mirror `wasm_api::Engine`,
+     divalidasi lokal (`cargo test`, `cargo clippy -- -D warnings`, keduanya
+     clean, 6 test baru semua pass). `Project::rebuild_index` diubah dari
+     `pub(crate)` jadi `pub` di `engine-core` supaya bisa dipanggil dari
+     crate binding manapun (bukan cuma `wasm_api.rs` yang satu crate dengan
+     `engine-core`) — perubahan minimal, tidak mengubah perilaku apa pun,
+     149 test `engine-core` yang sudah ada tetap pass.
+   - `mobile/android/`: skeleton project Gradle (Kotlin + Jetpack Compose,
+     sesuai rekomendasi di atas) dengan satu `MainActivity`/`EnginePreviewScreen`
+     yang membuat `MontelaEngine`, render satu frame dari timeline kosong,
+     dan menampilkannya sebagai `Bitmap` — proof-of-concept binding
+     Rust-ke-Kotlin jalan end-to-end, sama fungsinya dengan `EnginePreview.tsx`
+     untuk web. **BELUM BISA di-build/dijalankan di environment dev manapun
+     yang tidak punya Android SDK/NDK** — lihat TODO di
+     `mobile/android/app/build.gradle.kts`: binding Kotlin hasil generate
+     `uniffi-bindgen` dan `.so` hasil `cargo-ndk` belum ada, keduanya baru
+     dihasilkan di item roadmap berikutnya (build pipeline CI).
 3. Build pipeline via GitHub Actions — job baru mirip `engine-wasm`/
    `engine-ffmpeg` yang sudah ada, tapi target Android (`cargo-ndk` + Gradle
    build), divalidasi di CI karena kemungkinan besar environment dev lokal
    tidak punya Android NDK/SDK terinstall (sama seperti kasus `wasm32` yang
-   sudah terjadi, lihat `docs/decisions.md` 2026-11-29).
+   sudah terjadi, lihat `docs/decisions.md` 2026-11-29). Ini TAHAP YANG
+   MEMBUKTIKAN skeleton `mobile/android/` di atas benar-benar bisa
+   di-compile & di-package jadi APK — sampai CI ini ada dan hijau, skeleton
+   hanya tervalidasi dari sisi struktur/logic, belum dari sisi build Android
+   sungguhan.

@@ -1,0 +1,56 @@
+// App module Android Montela. Skeleton UI dasar (Fase 4 item 2): satu layar
+// Compose yang memanggil MontelaEngine.renderAt lewat binding uniffi
+// (mobile/rust/, lihat docs/mobile-architecture.md) dan menampilkan hasilnya
+// sebagai Bitmap.
+//
+// TODO (Fase 4 item 3, "Build pipeline via GitHub Actions"): tambahkan step
+// `cargo-ndk` untuk cross-compile mobile/rust/ ke .so per-ABI dan generate
+// binding Kotlin lewat uniffi-bindgen, lalu letakkan hasilnya di
+// src/main/jniLibs/<abi>/ dan src/main/kotlin/ (generated) sebelum module
+// ini bisa benar-benar di-build. Skeleton ini SENGAJA belum menyertakan
+// langkah tersebut karena environment dev saat ini tidak punya Android
+// SDK/NDK/Rust target Android terinstall untuk divalidasi lokal.
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "my.id.montela.app"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "my.id.montela.app"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.0.1"
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    // JNA dibutuhkan uniffi untuk binding Kotlin yang di-generate dari
+    // mobile/rust/ (lihat docs/mobile-architecture.md) -- dipasang di sini
+    // sejak awal meski binding belum di-generate, supaya tidak terlupa saat
+    // item roadmap berikutnya (build pipeline) dikerjakan.
+    implementation("net.java.dev.jna:jna:5.14.0@aar")
+}

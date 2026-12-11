@@ -546,10 +546,14 @@ impl Project {
         }
     }
 
-    /// Bangun ulang `track_index` dari isi `tracks`. Dipanggil otomatis
-    /// setelah deserialize (lihat `project.rs`) karena index tidak
-    /// ikut tersimpan di file.
-    pub(crate) fn rebuild_index(&mut self) {
+    /// Bangun ulang `track_index` dari isi `tracks`. HARUS dipanggil setelah
+    /// deserialize manual dari JSON eksternal (`track_index` tidak ikut
+    /// tersimpan di file, lihat catatan di atas) -- dipakai tiap binding
+    /// platform yang menerima project JSON dari luar: `wasm_api.rs` (web),
+    /// `mobile/rust/src/lib.rs` (Android). `pub` (bukan `pub(crate)`) karena
+    /// binding platform itu crate terpisah dari `engine-core` sendiri (lihat
+    /// `docs/mobile-architecture.md`).
+    pub fn rebuild_index(&mut self) {
         self.track_index = self
             .tracks
             .iter()
