@@ -173,12 +173,34 @@ Sesuai 3 item Fase 4 di `docs/roadmap.md`:
      dicommit ke repo** — generate-nya butuh download jar dari
      `services.gradle.org`, yang diblok oleh network environment dev saat
      ini (sama pola pembatasan dengan Android SDK/NDK dan `rustup target
-     add` untuk WASM sebelumnya). CI men-generate wrapper on-the-fly
-     (`gradle wrapper --gradle-version 8.9`) sebelum `./gradlew
-     assembleDebug`, memakai Gradle yang sudah terinstall di runner lewat
-     `gradle/actions/setup-gradle`. TODO: begitu ada akses dari lingkungan
-     dev yang bisa reach `services.gradle.org`, generate & commit wrapper
-     supaya `git clone && ./gradlew` langsung jalan tanpa setup tambahan.
+     add` untuk WASM sebelumnya). CI men-generate wrapper on-the-fly,
+     dengan versi DISAMAKAN ke Gradle yang sudah terinstall di runner
+     (`gradle wrapper --gradle-version "$(gradle --version | sed -n
+     's/^Gradle //p')"`, bukan versi fix seperti `8.9` — percobaan pertama
+     pakai versi fix gagal karena runner sudah punya Gradle 9.9.3
+     terinstall, dan 2 versi Gradle berbeda terlibat sekaligus bikin build
+     gagal) sebelum `./gradlew assembleDebug`. TODO: begitu ada akses dari
+     lingkungan dev yang bisa reach `services.gradle.org`, generate &
+     commit wrapper supaya `git clone && ./gradlew` langsung jalan tanpa
+     setup tambahan.
+   - **Sejak Kotlin 2.0, plugin `org.jetbrains.kotlin.plugin.compose`
+     terpisah WAJIB** ditambahkan ketika `buildFeatures.compose = true`
+     (dulu cukup lewat Kotlin Android plugin saja) — ditambahkan di
+     `build.gradle.kts` root & `app/build.gradle.kts`, ketahuan dari
+     kegagalan run CI pertama.
+   - **Field error Rust jangan dinamai `message`** kalau errornya diekspos
+     lewat `#[derive(uniffi::Error)]` — uniffi men-generate `override val
+     message` otomatis di tiap subclass Kotlin exception (meng-override
+     `Throwable.message` bawaan), jadi field bernama `message` di enum
+     Rust bentrok ("Conflicting declarations") dan GAGAL DI-COMPILE. Fix:
+     field di `MontelaError` (`mobile/rust/src/lib.rs`) dinamai `detail`,
+     ketahuan dari kegagalan run CI kedua.
+   - **Hasil akhir, dikonfirmasi dari run CI yang hijau**: APK debug
+     berhasil dibuild dan ter-upload ke
+     `https://github.com/evanalmunawar/Montela/releases/tag/develop`
+     (~28 MB, asset `montela-debug-<sha pendek>.apk`) — bukti end-to-end
+     pipeline Rust→uniffi→Kotlin→APK benar-benar jalan, bukan cuma lolos
+     di atas kertas.
    - APK debug hasil build di-upload dua tempat: sebagai GitHub Actions
      artifact biasa (`actions/upload-artifact`, untuk histori tiap run),
      DAN sebagai asset di GitHub Release bertag `develop` (dibuat ulang/
