@@ -201,15 +201,148 @@ jobs:
       # bisa diunduh langsung dari halaman Releases tanpa perlu buka tab
       # Actions. Hanya jalan untuk push ke main (bukan pull_request, supaya
       # PR dari luar tidak bisa menimpa release ini).
+      #
+      # Idempotent (create-kalau-belum-ada, upload --clobber-kalau-sudah-ada),
+      # BUKAN delete+recreate -- job `desktop` (matrix 3 platform) juga
+      # menulis ke release "develop" yang sama, jalan paralel dengan job ini.
+      # delete+recreate akan race (satu job menghapus upload job lain), jadi
+      # tiap job HANYA menambah/menimpa asset miliknya sendiri, tidak pernah
+      # menghapus release secara keseluruhan.
       - name: Update GitHub Release "develop"
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete develop --yes --cleanup-tag || true
-          gh release create develop \
-            dist/*.apk \
-            --title "Develop build (${GITHUB_SHA::7})" \
-            --notes "Build otomatis dari commit terbaru di branch main. Dibuat ulang tiap push, BUKAN release stabil -- lihat commit untuk detail perubahan." \
-            --prerelease \
-            --target "$GITHUB_SHA"
+          if gh release view develop >/dev/null 2>&1; then
+            gh release upload develop dist/*.apk --clobber
+            gh release edit develop --title "Develop build (${GITHUB_SHA::7})" --target "$GITHUB_SHA"
+          else
+            gh release create develop \
+              dist/*.apk \
+              --title "Develop build (${GITHUB_SHA::7})" \
+              --notes "Build otomatis dari commit terbaru di branch main. Dibuat ulang tiap push, BUKAN release stabil -- lihat commit untuk detail perubahan." \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          fi
+
+  desktop:
+    name: Build desktop (Tauri)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-latest
+            bundle-glob: "*.deb *.AppImage"
+          - platform: windows-latest
+            bundle-glob: "*.msi"
+          - platform: macos-latest
+            bundle-glob: "*.dmg"
+    runs-on: ${{ matrix.platform }}
+    # contents: write cuma dipakai step terakhir di job ubuntu-latest (upload
+    # ke release "develop", sama pola seperti job mobile-android) -- job
+    # windows-latest/macos-latest tidak butuh ini (cuma upload-artifact biasa),
+    # tapi permission ini level JOB jadi berlaku untuk seluruh matrix.
+    permissions:
+      contents: write
+    # Tidak depend ke job lain -- dibangun independen, sama pola seperti
+    # engine-wasm/web/mobile-android (tidak reuse artifact antar job).
+    #
+    # Lihat docs/desktop-architecture.md: ini job PERTAMA yang membuktikan
+    # desktop/src-tauri/ (dibuat di commit sebelumnya, divalidasi lokal lewat
+    # cargo check/clippy/build di Linux) benar-benar bisa di-bundle jadi
+    # installer sungguhan di 3 OS -- environment dev cuma Linux, jadi
+    # Windows/macOS HANYA divalidasi di sini.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      # Dependency sistem Tauri untuk Linux (GTK/WebKit/dkk) -- sama paket
+      # yang divalidasi lokal di environment dev (lihat
+      # docs/desktop-architecture.md), ditambah patchelf/xdg-utils yang
+      # dibutuhkan proses bundling .deb/.AppImage (bukan cuma compile).
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # Frontend (web/) di-build dulu lewat jalur yang sama persis seperti job
+      # `web` di atas (build:wasm -> tsc -> vite build) -- tauri.conf.json
+      # `frontendDist` menunjuk ke `../../web/dist` hasil build ini, REUSE
+      # build web yang sama, bukan build terpisah untuk desktop (lihat
+      # keputusan arsitektur layer EngineClient di docs/desktop-architecture.md).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-pack
+        shell: bash
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - working-directory: web
+        run: npm ci
+      - working-directory: web
+        run: npm run build
+
+      # tauri-action menangani build + bundle platform-specific (.deb/.AppImage
+      # di Linux, .msi di Windows, .dmg di macOS) lewat satu action resmi,
+      # tanpa perlu tahu detail toolchain masing-masing OS secara manual.
+      # Sengaja TANPA input tagName/releaseName -- itu akan membuat action ini
+      # mencoba bikin GitHub Release sendiri dengan caranya sendiri, tidak
+      # cocok dengan pola "develop" tag yang sudah dipakai mobile-android
+      # (delete+recreate manual) -- jadi di sini action HANYA build, upload ke
+      # release dilakukan manual di step terakhir (konsisten lintas platform).
+      - name: Build Tauri app
+        uses: tauri-apps/tauri-action@v1
+        with:
+          projectPath: desktop
+
+      - name: Kumpulkan hasil bundle
+        shell: bash
+        run: |
+          mkdir -p dist
+          shopt -s globstar nullglob
+          for pattern in ${{ matrix.bundle-glob }}; do
+            for f in desktop/src-tauri/target/release/bundle/**/$pattern; do
+              cp "$f" "dist/"
+            done
+          done
+          ls -la dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: montela-desktop-${{ matrix.platform }}
+          path: dist/*
+
+      # Upload ke release "develop" yang SAMA dengan APK Android (satu release
+      # berisi build develop semua platform). Idempotent (create-kalau-belum-
+      # ada, upload --clobber-kalau-sudah-ada), BUKAN delete+recreate -- job
+      # ini sendiri adalah matrix 3 platform yang jalan PARALEL, dan job
+      # `mobile-android` juga menulis ke release yang sama di waktu yang
+      # tumpang tindih. delete+recreate akan race (saling menghapus asset job
+      # lain yang baru saja diupload); create-atau-upload aman dipanggil dari
+      # banyak job sekaligus karena tidak pernah menghapus apa pun.
+      - name: Update GitHub Release "develop"
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view develop >/dev/null 2>&1; then
+            gh release upload develop dist/* --clobber
+          else
+            gh release create develop \
+              dist/* \
+              --title "Develop build (${GITHUB_SHA::7})" \
+              --notes "Build otomatis dari commit terbaru di branch main. Dibuat ulang tiap push, BUKAN release stabil -- lihat commit untuk detail perubahan." \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          fi
