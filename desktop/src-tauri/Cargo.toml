@@ -1,0 +1,29 @@
+[package]
+name = "montela-desktop"
+version = "0.0.1"
+edition = "2021"
+description = "Shell desktop Montela (Tauri) -- engine dipanggil lewat Tauri command native Rust, lihat docs/desktop-architecture.md"
+license = "Apache-2.0"
+
+[lib]
+# "staticlib"/"cdylib" dibutuhkan konvensi Tauri mobile (belum dipakai di
+# sini, tapi standar generator Tauri menyertakannya); "rlib" supaya `main.rs`
+# tetap bisa `use montela_desktop::run()` seperti pola Tauri pada umumnya.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Crate ENGINE ASLI, dipakai lewat path dependency -- SENGAJA terpisah dari
+# engine-core (sama persis pola `mobile/rust`, lihat komentarnya) supaya
+# engine-core tetap platform-agnostic dan tidak menyeret dependency Tauri ke
+# build target WASM. FFmpeg feature AKTIF di desktop (native, bukan WASM) --
+# sama seperti di `mobile/rust`.
+montela-engine-core = { path = "../../engine/engine-core", features = ["ffmpeg"] }
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

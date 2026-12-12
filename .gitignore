@@ -52,8 +52,20 @@
 /mobile/android/gradle/wrapper/gradle-wrapper.properties
 
 # === Desktop (Tauri) ===
-/desktop/target/
-/desktop/dist/
+# Target build Rust ada di desktop/src-tauri/ (crate `montela-desktop`), BUKAN
+# /desktop/ langsung -- sama pola seperti /mobile/rust/target/.
+/desktop/src-tauri/target/
+# Schema ACL/capabilities yang di-AUTO-GENERATE `tauri-build` tiap
+# `cargo build`/`check` (bukan source yang ditulis tangan) -- build artifact,
+# sama kategori seperti binding Kotlin uniffi di mobile/android/.
+/desktop/src-tauri/gen/
+# Hasil bundle Tauri (.deb/.AppImage/.msi/.dmg/dst) -- build artifact.
+/desktop/src-tauri/target/release/bundle/
+# Ikon yang DIGENERATE tetap dicommit (desktop/src-tauri/icons/*) -- berbeda
+# dari web WASM/mobile .so yang di-generate ulang tiap build, ikon ini statis
+# (hasil `rsvg-convert`/Pillow dari docs/assets/logo/montela-app-icon.svg,
+# sama sumber seperti ikon Android) dan tidak berubah tiap build, jadi lebih
+# masuk akal dicommit sebagai asset daripada di-generate ulang tiap kali.
 
 # === Editor / OS ===
 .vscode/

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ProjectData, TimeUs } from './timelineTypes'
-import type { Engine } from './wasm/montela_engine'
-import { importWasm, createRedPng1x1 } from './engineDemoSource'
+import type { EngineClient } from './engineClient'
+import { createEngineClient } from './engineClient'
+import { createRedPng1x1 } from './engineDemoSource'
 import { registerAllImageSourcesTo } from './imageSources'
 import { registerActiveVideoFrames } from './videoFrameRegistration'
 
@@ -14,8 +15,9 @@ import { registerActiveVideoFrames } from './videoFrameRegistration'
  * bersama `Timeline.tsx`: user geser clip di timeline, `project` berubah,
  * komponen ini re-render frame di posisi playhead saat ini.
  *
- * Instance `Engine` WASM & source yang sudah didaftarkan disimpan lewat ref
- * supaya tidak perlu registerSource ulang/buat Engine baru tiap kali
+ * Instance `EngineClient` (WASM di web, Tauri command di desktop -- lihat
+ * `engineClient.ts`) & source yang sudah didaftarkan disimpan lewat ref
+ * supaya tidak perlu registerSource ulang/buat engine baru tiap kali
  * `project` berubah (register source cuma perlu sekali, render ulang tiap
  * perubahan project/posisi cukup lewat loadProjectJson + renderAt).
  */
@@ -26,25 +28,24 @@ interface EnginePreviewProps {
 
 function EnginePreview({ project, positionUs }: EnginePreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const engineRef = useRef<Engine | null>(null)
+  const engineRef = useRef<EngineClient | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const width = 64
   const height = 64
 
-  // Setup sekali: load WASM, buat Engine, daftarkan source demo.
+  // Setup sekali: buat EngineClient, daftarkan source demo.
   useEffect(() => {
     let cancelled = false
 
     async function setup() {
       try {
-        const wasm = await importWasm()
+        const engine = await createEngineClient(project.name, width, height)
         if (cancelled) return
 
-        const engine = new wasm.Engine(project.name, width, height)
         const redPng = createRedPng1x1()
-        engine.registerSource('demo-red', 'png', redPng)
+        await engine.registerSource('demo-red', 'png', redPng)
         engineRef.current = engine
 
         setStatus('ready')
@@ -79,15 +80,15 @@ function EnginePreview({ project, positionUs }: EnginePreviewProps) {
         // (idempotent) -- source baru bisa muncul kapan saja lewat
         // ImageImport.tsx SETELAH setup awal Engine ini selesai, jadi tidak
         // cukup register sekali saja di effect setup di atas.
-        registerAllImageSourcesTo(engine)
+        await registerAllImageSourcesTo(engine)
         // Sama untuk video: ambil frame yang tepat dari file video asli
         // untuk clip yang aktif di `positionUs`, lalu register ke Engine
         // lewat registerRawRgba SEBELUM render -- lihat videoFrameRegistration.ts.
         await registerActiveVideoFrames(engine, project, positionUs)
         if (cancelled) return
 
-        engine.loadProjectJson(JSON.stringify(project))
-        const rgba = engine.renderAt(positionUs)
+        await engine.loadProjectJson(JSON.stringify(project))
+        const rgba = await engine.renderAt(positionUs)
 
         canvas.width = width
         canvas.height = height

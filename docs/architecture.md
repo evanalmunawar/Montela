@@ -8,8 +8,8 @@ Montela adalah video editor profesional gratis, dibangun dari nol dengan engine 
 montela/
 ├── engine/     # Core engine (Rust) — timeline, compositing, rendering
 ├── web/        # Aplikasi web (React + Vite)
-├── mobile/     # Aplikasi Android (belum dimulai)
-├── desktop/    # Aplikasi desktop (belum dimulai, rencana: Tauri)
+├── mobile/     # Aplikasi Android (lihat docs/mobile-architecture.md)
+├── desktop/    # Aplikasi desktop Tauri (lihat docs/desktop-architecture.md)
 ├── docs/       # Dokumentasi & catatan teknis
 └── .github/    # CI/CD workflows
 ```
@@ -29,7 +29,7 @@ montela/
 
 - Satu codebase Rust (`/engine/engine-core`) dipakai di semua platform:
   - **Web**: dikompilasi ke WASM lewat `wasm-pack` (target `bundler` — modul siap pakai begitu diimpor, tidak ada `init()`/default export), API publik diekspos lewat `wasm_api.rs`
-  - **Desktop**: native binary, diintegrasikan lewat Tauri
+  - **Desktop**: native binary, diintegrasikan lewat `#[tauri::command]` (BUKAN reuse WASM di dalam webview) — lihat `docs/desktop-architecture.md` untuk arsitektur lengkap, termasuk layer abstraksi `EngineClient` di web/src yang menyatukan UI React untuk web & desktop
   - **Mobile**: via FFI dengan `uniffi` (bukan JNI manual) — lihat `docs/mobile-architecture.md` untuk riset & rencana lengkap
 - Alasan pilih Rust: performa mendekati native, memory-safe (penting untuk project solo jangka panjang), ekosistem graphics/video sudah cukup matang (`wgpu`, `symphonia`, dll) untuk dipakai sebagai fondasi tanpa menulis semuanya dari nol-nol.
 

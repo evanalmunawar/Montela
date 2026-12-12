@@ -127,8 +127,8 @@ Gap paling kritis ditemukan saat analisis: project SAAT INI cuma hidup di `useSt
 
 ## Fase 5 — Desktop
 
-- [ ] Integrasi engine ke Tauri
-- [ ] UI desktop (reuse sebagian komponen web bila memungkinkan)
+- [x] Integrasi engine ke Tauri — keputusan arsitektur: native Rust via Tauri command (BUKAN reuse WASM di webview), demi performa export yang berat. Crate baru `desktop/src-tauri/` (`montela-desktop`, terpisah dari `engine-core` lewat path dependency, sama pola seperti `mobile/rust/`) dengan `engine_commands.rs` (pola registry + handle: `EngineRegistry` menyimpan sesi editing aktif, sisi JS pegang `handle: number`) — detail lengkap di `docs/desktop-architecture.md`. Divalidasi lokal penuh: `cargo check`/`cargo clippy --all-targets -- -D warnings`/`cargo build` semua bersih (termasuk fitur `ffmpeg` aktif), regresi `engine-core` tetap hijau (147+156 test).
+- [x] UI desktop (reuse sebagian komponen web bila memungkinkan) — layer abstraksi `EngineClient` baru di `web/src/` (`engineClient.ts` + `engineClientWasm.ts` + `engineClientTauri.ts`), satu interface ASYNC dipakai kedua platform (WASM sinkron dibungkus `Promise`, Tauri IPC yang memang selalu async) — dipilih lewat deteksi runtime otomatis, UI React (`EnginePreview.tsx`, `ExportButton.tsx`, `splitClip.ts`, `imageSources.ts`, `videoFrameRegistration.ts`) SAMA PERSIS dipakai web & desktop, tidak ada fork/duplikat UI. Detail lengkap di `docs/desktop-architecture.md`.
 - [ ] Build pipeline via GitHub Actions
 
 ---

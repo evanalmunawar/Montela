@@ -21,7 +21,7 @@ import type { ProjectData, TimeUs } from './timelineTypes'
  * relatif berat dibanding sumber visual lain.
  */
 export async function registerActiveVideoFrames(
-  engine: { registerRawRgba: (sourceId: string, width: number, height: number, rgba: Uint8Array) => void },
+  engine: { registerRawRgba: (sourceId: string, width: number, height: number, rgba: Uint8Array) => Promise<void> },
   project: ProjectData,
   positionUs: TimeUs,
 ): Promise<void> {
@@ -39,7 +39,7 @@ export async function registerActiveVideoFrames(
       const frame = await getVideoFrameRgba(clip.source_id, sourceTimeSec)
       if (!frame) return
 
-      engine.registerRawRgba(clip.source_id, frame.width, frame.height, frame.rgba)
+      await engine.registerRawRgba(clip.source_id, frame.width, frame.height, frame.rgba)
     }),
   )
 }

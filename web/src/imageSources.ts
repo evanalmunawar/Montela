@@ -71,9 +71,11 @@ export async function registerImageSource(sourceId: string, file: File): Promise
  * kali) -- idempotent, aman dipanggil berkali-kali untuk instance Engine
  * yang sama maupun berbeda.
  */
-export function registerAllImageSourcesTo(engine: { registerSource: (sourceId: string, extension: string, bytes: Uint8Array) => void }): void {
+export async function registerAllImageSourcesTo(engine: {
+  registerSource: (sourceId: string, extension: string, bytes: Uint8Array) => Promise<void>
+}): Promise<void> {
   for (const [sourceId, source] of imageSources) {
-    engine.registerSource(sourceId, source.extension, source.bytes)
+    await engine.registerSource(sourceId, source.extension, source.bytes)
   }
 }
 

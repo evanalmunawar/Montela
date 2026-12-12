@@ -11,7 +11,8 @@ import {
 } from 'mediabunny'
 import type { ProjectData } from './timelineTypes'
 import { projectDurationUs } from './timelineTypes'
-import { importWasm, createRedPng1x1 } from './engineDemoSource'
+import { createEngineClient } from './engineClient'
+import { createRedPng1x1 } from './engineDemoSource'
 import { registerAllImageSourcesTo } from './imageSources'
 import { registerActiveVideoFrames } from './videoFrameRegistration'
 import { isExportSupported } from './webCodecsSupport'
@@ -47,11 +48,11 @@ import { mixdownProjectAudio } from './audioMixdown'
  * height)`) yang sudah menerima width/height sebagai parameter -- tidak
  * perlu perubahan apapun di sisi Rust untuk ini.
  *
- * Scope MVP: satu Engine terpisah dibuat khusus untuk export (bukan reuse
- * instance dari EnginePreview) supaya render-semua-frame yang berat/lama
- * tidak bentrok dengan render preview real-time yang jalan di komponen
- * lain. Source yang didaftarkan masih demo ('demo-red') sampai ada UI
- * import media sungguhan.
+ * Scope MVP: satu EngineClient terpisah dibuat khusus untuk export (bukan
+ * reuse instance dari EnginePreview) supaya render-semua-frame yang
+ * berat/lama tidak bentrok dengan render preview real-time yang jalan di
+ * komponen lain. Source yang didaftarkan masih demo ('demo-red') sampai ada
+ * UI import media sungguhan.
  */
 
 const FPS = 30
@@ -163,12 +164,11 @@ function ExportButton({ project }: ExportButtonProps) {
         throw new Error('Resolusi tidak valid (width/height harus lebih dari 0)')
       }
 
-      const wasm = await importWasm()
-      const engine = new wasm.Engine(project.name, width, height)
+      const engine = await createEngineClient(project.name, width, height)
       const redPng = createRedPng1x1()
-      engine.registerSource('demo-red', 'png', redPng)
-      registerAllImageSourcesTo(engine)
-      engine.loadProjectJson(JSON.stringify(project))
+      await engine.registerSource('demo-red', 'png', redPng)
+      await registerAllImageSourcesTo(engine)
+      await engine.loadProjectJson(JSON.stringify(project))
 
       // Dihitung dari data project (projectDurationUs), bukan engine.duration()
       // -- satu sumber kebenaran yang sama dipakai juga oleh PlaybackTransport,
@@ -227,7 +227,7 @@ function ExportButton({ project }: ExportButtonProps) {
         // yang cukup sekali di atas) karena video, beda dari gambar statis,
         // frame-nya memang berubah tiap posisi waktu.
         await registerActiveVideoFrames(engine, project, positionUs)
-        const rgba = engine.renderAt(positionUs)
+        const rgba = await engine.renderAt(positionUs)
         const imageData = new ImageData(new Uint8ClampedArray(rgba), width, height)
         ctx.putImageData(imageData, 0, 0)
 
