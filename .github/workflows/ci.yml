@@ -271,6 +271,37 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
 
+      # FFmpeg dev libraries -- dibutuhkan fitur `ffmpeg` di engine-core yang
+      # diaktifkan desktop/src-tauri (lihat Cargo.toml-nya). Cara install BEDA
+      # per-OS, tidak ada satu command universal:
+      # - Linux: apt, sama paket seperti job `engine-ffmpeg`.
+      # - Windows: vcpkg SUDAH PREINSTALLED di runner windows-latest (env
+      #   VCPKG_INSTALLATION_ROOT tersedia default) -- dynamic linking (bukan
+      #   :x64-windows-static-md) supaya tidak perlu tambahan Windows system
+      #   libs di build.rs; DLL FFmpeg otomatis ke-copy ke output lewat vcpkg
+      #   applocal deployment setelah `vcpkg integrate install`.
+      # - macOS: brew, sudah termasuk pkg-config & clang (Xcode CLT) default
+      #   di runner macos-latest.
+      - name: Install FFmpeg dev libraries (Linux)
+        if: matrix.platform == 'ubuntu-latest'
+        run: |
+          sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev libavdevice-dev clang ffmpeg
+
+      # Catatan: TIDAK perlu set PKG_CONFIG_PATH -- build.rs ffmpeg-sys-next di
+      # MSVC pakai crate `vcpkg` langsung (try_vcpkg -> vcpkg::find_package),
+      # bukan lewat pkg-config, dan otomatis pakai dynamic linking (bukan
+      # static) karena fitur `static` tidak diaktifkan di Cargo.toml kita.
+      - name: Install FFmpeg dev libraries (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          vcpkg install ffmpeg:x64-windows
+          vcpkg integrate install
+
+      - name: Install FFmpeg dev libraries (macOS)
+        if: matrix.platform == 'macos-latest'
+        run: brew install ffmpeg pkg-config
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
