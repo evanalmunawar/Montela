@@ -4,9 +4,7 @@
   "version": "0.0.1",
   "identifier": "my.id.montela.app",
   "build": {
-    "beforeDevCommand": "npm run dev --prefix ../../web",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm run build --prefix ../../web",
     "frontendDist": "../../web/dist"
   },
   "app": {

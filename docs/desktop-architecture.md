@@ -64,7 +64,15 @@ desktop/
 │   ├── build.rs            # `tauri_build::build()`, boilerplate standar
 │   ├── tauri.conf.json     # devUrl: Vite dev server (localhost:5173),
 │   │                       # frontendDist: ../../web/dist (REUSE build web,
-│   │                       # bukan build terpisah)
+│   │                       # bukan build terpisah). TIDAK ADA beforeDevCommand/
+│   │                       # beforeBuildCommand -- dicoba awalnya, tapi
+│   │                       # tauri-action menjalankan command itu dari ROOT
+│   │                       # REPO (bukan dari `desktop/`), jadi path relatif
+│   │                       # `--prefix ../../web` salah di CI (lihat run CI
+│   │                       # yang gagal). Build web/ (dev server ATAU
+│   │                       # `npm run build`) harus dijalankan MANUAL secara
+│   │                       # terpisah sebelum `cargo tauri dev`/`tauri build`
+│   │                       # -- baik lokal maupun di CI.
 │   ├── icons/               # Digenerate dari docs/assets/logo/montela-app-icon.svg
 │   │                       # (sama sumber seperti ikon Android), dicommit
 │   │                       # sebagai asset statis (bukan build artifact)
@@ -80,8 +88,29 @@ Build `desktop/src-tauri` di Linux butuh `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`
 
 `cargo tauri` CLI (untuk `tauri dev`/`tauri build`/`tauri icon`) belum berhasil ter-install lokal (compile time sangat lama, proses ter-interupsi beberapa kali oleh jeda sesi) — tidak krusial, karena `cargo build`/`check`/`clippy` langsung terhadap `desktop/src-tauri` sudah cukup untuk validasi Rust-side; `tauri build` (bundling .deb/.AppImage/.msi/.dmg per OS) akan divalidasi lewat CI (item roadmap berikutnya), sama pola seperti Android APK.
 
+## Menjalankan dev lokal
+
+Karena `tauri.conf.json` TIDAK punya `beforeDevCommand`/`beforeBuildCommand` (lihat catatan di struktur direktori di atas), `web/` harus dijalankan/dibuild manual secara terpisah:
+
+```bash
+# Terminal 1: jalankan dev server web/ (port 5173, sesuai devUrl)
+cd web && npm run dev
+
+# Terminal 2: jalankan shell desktop, connect ke dev server di atas
+cd desktop/src-tauri && cargo tauri dev
+```
+
+Untuk build rilis, `web/` di-build dulu (`npm run build`, hasil di `web/dist/`) baru `cargo tauri build` di `desktop/src-tauri/` (sama urutan yang dipakai job CI `desktop`).
+
+## Fase 5.3 — CI build pipeline
+
+✅ selesai. Job `desktop` di `.github/workflows/ci.yml`, matrix 3 OS (`ubuntu-latest`/`windows-latest`/`macos-latest`), pakai `tauri-apps/tauri-action` untuk build+bundle platform-specific (`.deb`/`.AppImage` Linux, `.msi` Windows, `.dmg` macOS). Hasil bundle diupload ke release GitHub "develop" yang SAMA dengan APK Android — dipakai pola idempotent (`gh release view` untuk cek ada/tidak, lalu `create` atau `upload --clobber`), BUKAN delete+recreate seperti sebelumnya, karena sekarang banyak job (desktop x3 + mobile-android) menulis ke release yang sama secara paralel dan delete+recreate akan saling race.
+
+**Bug ditemukan & diperbaiki saat setup CI**: percobaan pertama memakai `beforeBuildCommand: "npm run build --prefix ../../web"` di `tauri.conf.json`, gagal di CI dengan `ENOENT .../web/package.json` — ternyata `tauri-action` menjalankan `beforeBuildCommand` dari **root repo** (bukan dari `desktop/`, walau `projectPath: desktop` di-set), jadi path relatif `../../web` salah arah. Diperbaiki dengan menghapus `beforeDevCommand`/`beforeBuildCommand` sepenuhnya dari config — CI (dan dev lokal) sekarang selalu build `web/` secara eksplisit sebagai step terpisah sebelum memanggil Tauri.
+
+Tidak bisa divalidasi penuh lokal untuk Windows/macOS (runner tidak tersedia di environment dev) — sama keterbatasan seperti Android SDK/NDK, divalidasi sepenuhnya lewat CI.
+
 ## Yang belum dikerjakan
 
-- CI job build pipeline (Fase 5 item 3) — akan butuh job per-OS (Tauri bundle platform-specific: `.msi`/`.exe` Windows, `.dmg`/`.app` macOS, `.deb`/`.AppImage` Linux), kemungkinan pakai `tauri-apps/tauri-action` GitHub Action resmi.
-- `cargo tauri dev`/`tauri build` belum pernah benar-benar dijalankan sampai selesai (CLI belum terpasang) — perlu divalidasi di CI atau instalasi CLI yang lebih sabar.
+- `cargo tauri` CLI belum berhasil ter-install lokal (compile time sangat lama, proses ter-interupsi beberapa kali oleh jeda sesi) — tidak krusial untuk validasi (CI pakai `tauri-action` yang install CLI-nya sendiri di runner).
 - Auto-update, code signing, notarization macOS — belum dibahas sama sekali, di luar scope MVP.
