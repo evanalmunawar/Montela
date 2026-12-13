@@ -305,6 +305,22 @@ jobs:
       # yang disupport crate `ffmpeg-next 8.1.0` (sama masalah dengan Homebrew
       # `ffmpeg` default di macOS, lihat docs/desktop-architecture.md). Manifest
       # ini pin versi lewat `overrides` ke FFmpeg 7.1.2 yang kompatibel.
+      #
+      # `git fetch --unshallow` WAJIB sebelum `vcpkg install`: vcpkg bawaan
+      # runner windows-latest di `C:\vcpkg` adalah shallow clone, jadi
+      # `git show <baseline-sha>:versions/baseline.json` gagal (commit baseline
+      # manifest kita tidak ada di shallow history) -- errornya "git show ...
+      # failed with exit code 128", lalu ini bikin status dir vcpkg korup
+      # sampai akhirnya `vcpkg install` gagal total sebelum sempat resolve
+      # FFmpeg ("could not read status file updates dir").
+      - name: Unshallow vcpkg bawaan runner (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $isShallow = (git -C "$env:VCPKG_INSTALLATION_ROOT" rev-parse --is-shallow-repository)
+          if ($isShallow -eq 'true') {
+            git -C "$env:VCPKG_INSTALLATION_ROOT" fetch --unshallow
+          }
       - name: Install FFmpeg dev libraries (Windows)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
