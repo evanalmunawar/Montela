@@ -232,11 +232,11 @@ jobs:
       matrix:
         include:
           - platform: ubuntu-latest
-            bundle-glob: "*.deb *.AppImage"
+            bundle-extensions: "deb AppImage"
           - platform: windows-latest
-            bundle-glob: "*.msi"
+            bundle-extensions: "msi"
           - platform: macos-latest
-            bundle-glob: "*.dmg"
+            bundle-extensions: "dmg"
     runs-on: ${{ matrix.platform }}
     # contents: write cuma dipakai step terakhir di job ubuntu-latest (upload
     # ke release "develop", sama pola seperti job mobile-android) -- job
@@ -281,7 +281,14 @@ jobs:
       #   libs di build.rs; DLL FFmpeg otomatis ke-copy ke output lewat vcpkg
       #   applocal deployment setelah `vcpkg integrate install`.
       # - macOS: brew, sudah termasuk pkg-config & clang (Xcode CLT) default
-      #   di runner macos-latest.
+      #   di runner macos-latest. PAKAI `ffmpeg@7` (formula versioned), BUKAN
+      #   `ffmpeg` biasa -- `ffmpeg` default di Homebrew sekarang FFmpeg 9.1,
+      #   satu major version lebih baru dari yang disupport crate
+      #   `ffmpeg-next 8.1.0` (struct AVCodec dirombak upstream antara FFmpeg
+      #   8 dan 9: field `supported_framerates`/`pix_fmts`/dkk dihapus/pindah),
+      #   bikin compile gagal total dengan belasan error E0425/E0609/E0004.
+      #   `ffmpeg@7` keg-only (tidak di-symlink ke /opt/homebrew default),
+      #   jadi PKG_CONFIG_PATH diarahkan manual lewat `brew --prefix`.
       - name: Install FFmpeg dev libraries (Linux)
         if: matrix.platform == 'ubuntu-latest'
         run: |
@@ -300,7 +307,9 @@ jobs:
 
       - name: Install FFmpeg dev libraries (macOS)
         if: matrix.platform == 'macos-latest'
-        run: brew install ffmpeg pkg-config
+        run: |
+          brew install ffmpeg@7 pkg-config
+          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -337,15 +346,20 @@ jobs:
         with:
           projectPath: desktop
 
+      # Pakai `find -name` (bukan shell glob `for pattern in *.ext`) -- shell
+      # glob tanpa tanda kutip di `for pattern in $X; do` di-ekspansi dulu
+      # terhadap cwd SEBELUM loop jalan, dan dengan `nullglob` aktif, kalau
+      # cwd tidak punya file `*.deb`/`*.AppImage` (memang tidak ada, bundle
+      # ada di subfolder target/release/bundle/), SELURUH loop luar jadi
+      # kosong (bukan cuma loop dalam) -- bug ini sempat bikin job sukses
+      # build tapi `dist/` selalu kosong tanpa error apa pun. `find` tidak
+      # kena masalah ini karena pattern-nya string literal, bukan glob shell.
       - name: Kumpulkan hasil bundle
         shell: bash
         run: |
           mkdir -p dist
-          shopt -s globstar nullglob
-          for pattern in ${{ matrix.bundle-glob }}; do
-            for f in desktop/src-tauri/target/release/bundle/**/$pattern; do
-              cp "$f" "dist/"
-            done
+          for ext in ${{ matrix.bundle-extensions }}; do
+            find desktop/src-tauri/target/release/bundle -type f -name "*.${ext}" -exec cp {} dist/ \;
           done
           ls -la dist/
 
