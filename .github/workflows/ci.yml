@@ -299,40 +299,48 @@ jobs:
       # bukan lewat pkg-config, dan otomatis pakai dynamic linking (bukan
       # static) karena fitur `static` tidak diaktifkan di Cargo.toml kita.
       #
-      # PAKAI manifest `desktop/src-tauri/vcpkg.json` (BUKAN `vcpkg install
-      # ffmpeg:x64-windows` ad-hoc) -- port `ffmpeg` default di vcpkg baseline
-      # terbaru sudah di versi FFmpeg 9.x, satu major version lebih baru dari
-      # yang disupport crate `ffmpeg-next 8.1.0` (sama masalah dengan Homebrew
-      # `ffmpeg` default di macOS, lihat docs/desktop-architecture.md). Manifest
-      # ini pin versi lewat `overrides` ke FFmpeg 7.1.2 yang kompatibel.
+      # Port `ffmpeg` default di vcpkg baseline terbaru sudah di versi
+      # FFmpeg 9.x, satu major version lebih baru dari yang disupport crate
+      # `ffmpeg-next 8.1.0` (sama masalah dengan Homebrew `ffmpeg` default di
+      # macOS, lihat docs/desktop-architecture.md). PAKAI OVERLAY PORT, BUKAN
+      # vcpkg manifest mode (`vcpkg.json` + `vcpkg install` tanpa argumen) --
+      # sempat dicoba tapi TIDAK BISA JALAN: crate Rust `vcpkg` (dipakai
+      # `ffmpeg-sys-next` build.rs lewat `vcpkg::find_package`) HANYA paham
+      # classic-mode layout (`<VCPKG_ROOT>/installed/<triplet>/`), sama sekali
+      # tidak tahu soal direktori `vcpkg_installed/<triplet>/` ala manifest
+      # mode -- walau `vcpkg install` manifest-mode sendiri sukses penuh
+      # install FFmpeg, `ffmpeg-sys-next` tetap gagal nyari paketnya dengan
+      # error "could not read status file updates dir" karena baca folder
+      # classic-mode yang kosong.
       #
-      # `git fetch` WAJIB sebelum `vcpkg install`: vcpkg bawaan runner
-      # windows-latest di `C:\vcpkg` tidak selalu punya commit terbaru dari
-      # upstream ter-fetch secara lokal -- commit yang dipin di
-      # `builtin-baseline` manifest kita bisa saja belum ada di clone lokal
-      # itu (baik karena shallow clone ATAUPUN karena snapshot runner belum
-      # update), bikin `git show <baseline-sha>:versions/baseline.json` gagal
-      # dengan "path exists on disk, but not in <sha>" -- lalu ini bikin
-      # status dir vcpkg korup sampai akhirnya `vcpkg install` gagal total
-      # sebelum sempat resolve FFmpeg ("could not read status file updates
-      # dir"). Fix: fetch dulu (unshallow kalau shallow, fetch biasa kalau
-      # tidak) supaya commit baseline manapun yang dipin pasti tersedia.
-      - name: Update vcpkg bawaan runner (Windows)
+      # Overlay port: checkout file-file port `ffmpeg` versi 8.1.2#3 (versi
+      # 8.x terbaru yang match major version `ffmpeg-next`, git-tree
+      # c40aaa40e075d25ef1e812daa7333778890b6b0d di repo vcpkg) dari vcpkg
+      # bawaan runner `C:\vcpkg` ke folder overlay lokal, lalu install classic
+      # mode (`vcpkg install ffmpeg:x64-windows --overlay-ports=...`) supaya
+      # vcpkg pakai versi port lokal itu, BUKAN port default baseline (9.x).
+      # Perlu `git fetch` dulu kalau commit yang dipakai belum ada di clone
+      # lokal (shallow clone atau snapshot runner belum update).
+      - name: Siapkan overlay port ffmpeg (Windows)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
-          $isShallow = (git -C "$env:VCPKG_INSTALLATION_ROOT" rev-parse --is-shallow-repository)
+          $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+          $isShallow = (git -C $vcpkgRoot rev-parse --is-shallow-repository)
           if ($isShallow -eq 'true') {
-            git -C "$env:VCPKG_INSTALLATION_ROOT" fetch --unshallow origin
+            git -C $vcpkgRoot fetch --unshallow origin
           } else {
-            git -C "$env:VCPKG_INSTALLATION_ROOT" fetch origin
+            git -C $vcpkgRoot fetch origin
           }
+          $overlayDir = "$env:RUNNER_TEMP\vcpkg-overlay-ports\ffmpeg"
+          New-Item -ItemType Directory -Force -Path $overlayDir | Out-Null
+          git -C $vcpkgRoot archive c40aaa40e075d25ef1e812daa7333778890b6b0d | tar -x -C $overlayDir
+          echo "VCPKG_OVERLAY_PORTS=$env:RUNNER_TEMP\vcpkg-overlay-ports" >> $env:GITHUB_ENV
       - name: Install FFmpeg dev libraries (Windows)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
-        working-directory: desktop/src-tauri
         run: |
-          vcpkg install --triplet x64-windows
+          vcpkg install ffmpeg:x64-windows --overlay-ports="$env:VCPKG_OVERLAY_PORTS\ffmpeg"
           vcpkg integrate install
 
       - name: Install FFmpeg dev libraries (macOS)
