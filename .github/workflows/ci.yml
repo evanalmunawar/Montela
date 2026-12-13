@@ -298,11 +298,19 @@ jobs:
       # MSVC pakai crate `vcpkg` langsung (try_vcpkg -> vcpkg::find_package),
       # bukan lewat pkg-config, dan otomatis pakai dynamic linking (bukan
       # static) karena fitur `static` tidak diaktifkan di Cargo.toml kita.
+      #
+      # PAKAI manifest `desktop/src-tauri/vcpkg.json` (BUKAN `vcpkg install
+      # ffmpeg:x64-windows` ad-hoc) -- port `ffmpeg` default di vcpkg baseline
+      # terbaru sudah di versi FFmpeg 9.x, satu major version lebih baru dari
+      # yang disupport crate `ffmpeg-next 8.1.0` (sama masalah dengan Homebrew
+      # `ffmpeg` default di macOS, lihat docs/desktop-architecture.md). Manifest
+      # ini pin versi lewat `overrides` ke FFmpeg 7.1.2 yang kompatibel.
       - name: Install FFmpeg dev libraries (Windows)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
+        working-directory: desktop/src-tauri
         run: |
-          vcpkg install ffmpeg:x64-windows
+          vcpkg install --triplet x64-windows
           vcpkg integrate install
 
       - name: Install FFmpeg dev libraries (macOS)

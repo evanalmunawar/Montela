@@ -1,0 +1,15 @@
+{
+  "name": "montela-desktop",
+  "version": "0.0.1",
+  "builtin-baseline": "d07e37a8b507a250a09696253b41e1a82df0240e",
+  "dependencies": [
+    "ffmpeg"
+  ],
+  "overrides": [
+    {
+      "name": "ffmpeg",
+      "version": "7.1.2",
+      "port-version": 5
+    }
+  ]
+}

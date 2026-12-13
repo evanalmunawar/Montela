@@ -59,6 +59,10 @@
 # `cargo build`/`check` (bukan source yang ditulis tangan) -- build artifact,
 # sama kategori seperti binding Kotlin uniffi di mobile/android/.
 /desktop/src-tauri/gen/
+# Hasil instalasi vcpkg manifest mode (desktop/src-tauri/vcpkg.json) --
+# FFmpeg dev libraries yang di-download/compile vcpkg, build artifact besar,
+# bukan source.
+/desktop/src-tauri/vcpkg_installed/
 # Hasil bundle Tauri (.deb/.AppImage/.msi/.dmg/dst) -- build artifact.
 /desktop/src-tauri/target/release/bundle/
 # Ikon yang DIGENERATE tetap dicommit (desktop/src-tauri/icons/*) -- berbeda
