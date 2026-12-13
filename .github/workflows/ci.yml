@@ -414,8 +414,13 @@ jobs:
       # tumpang tindih. delete+recreate akan race (saling menghapus asset job
       # lain yang baru saja diupload); create-atau-upload aman dipanggil dari
       # banyak job sekaligus karena tidak pernah menghapus apa pun.
+      # shell: bash WAJIB -- shell default windows-latest adalah PowerShell,
+      # yang tidak paham syntax `if cmd; then ... fi` ("Missing '(' after
+      # 'if'"). Linux/macOS defaultnya sudah bash jadi aman tanpa ini, tapi
+      # dicantumkan eksplisit di sini supaya step ini konsisten di 3 platform.
       - name: Update GitHub Release "develop"
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
