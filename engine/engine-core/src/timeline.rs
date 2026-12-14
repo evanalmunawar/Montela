@@ -499,6 +499,28 @@ impl Track {
         &self.clips
     }
 
+    /// Apakah track ini akan terdengar saat mixdown audio, dengan
+    /// mempertimbangkan `muted` DAN `solo` dari SELURUH track di project
+    /// (`all_tracks`) -- bukan hanya `self`. Mirror persis `isTrackAudible()`
+    /// di `web/src/timelineTypes.ts` (lihat dokumentasi di sana untuk
+    /// penjelasan aturan solo/mute lengkap): kalau ADA satu atau lebih track
+    /// di `all_tracks` dengan `solo == true`, hanya track yang `solo == true`
+    /// yang audible (mute diabaikan untuk kasus ini); kalau TIDAK ADA track
+    /// yang di-solo sama sekali, berlaku aturan biasa (audible kecuali
+    /// `muted == true`).
+    ///
+    /// Dipakai `audio_mixer.rs` (mixdown audio native/FFmpeg) -- jalur web
+    /// (`audioMixdown.ts`) punya logic terpisah karena bekerja dengan tipe
+    /// data JS sendiri (`TrackData`), bukan `Track` Rust ini.
+    pub fn is_audible(&self, all_tracks: &[Track]) -> bool {
+        let any_solo = all_tracks.iter().any(|t| t.solo);
+        if any_solo {
+            self.solo
+        } else {
+            !self.muted
+        }
+    }
+
     /// Tambahkan clip ke track ini. Gagal jika clip bertumpuk dengan clip lain.
     pub fn add_clip(&mut self, clip: Clip) -> Result<(), TimelineError> {
         if let Some(existing) = self.clips.iter().find(|c| c.overlaps(&clip)) {

@@ -8,6 +8,7 @@
 
 use wasm_bindgen::prelude::*;
 
+pub mod audio_mixer;
 pub mod compositor;
 pub mod effects;
 pub mod keyframe;

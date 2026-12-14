@@ -22,6 +22,11 @@ use crate::compositor::SourceResolver;
 #[cfg(feature = "ffmpeg")]
 use super::video::FfmpegVideoDecoder;
 
+#[cfg(feature = "ffmpeg")]
+use super::audio::{AudioDecoder, FfmpegAudioDecoder};
+#[cfg(feature = "ffmpeg")]
+use crate::audio_mixer::AudioSourceResolver;
+
 /// Jenis file yang dikenali lewat ekstensinya, untuk menentukan decoder mana
 /// yang dipakai.
 ///
@@ -99,8 +104,19 @@ enum PendingSource {
 pub struct SourceRegistry {
     /// Sumber terdaftar, belum tentu sudah dibuatkan decoder-nya.
     sources: HashMap<String, PendingSource>,
-    /// Decoder yang sudah dibuat (lazy, dibuat saat pertama kali di-resolve).
+    /// Decoder VISUAL yang sudah dibuat (lazy, dibuat saat pertama kali di-resolve).
     decoders: HashMap<String, ResolvedDecoder>,
+    /// Decoder AUDIO yang sudah dibuat (lazy), terpisah dari `decoders` di
+    /// atas — `AudioDecoder` adalah trait yang berbeda dari `FrameDecoder`
+    /// (lihat dokumentasi `media/audio.rs`), dan sebuah `source_id` bisa saja
+    /// di-resolve lewat KEDUA jalur dalam skenario yang sama (mis. clip
+    /// video yang audio-nya diproses terpisah di jalur mixdown native —
+    /// lihat `docs/desktop-architecture.md`), jadi cache-nya tidak boleh
+    /// saling menimpa. Hanya ada saat feature `ffmpeg` aktif, karena
+    /// `FfmpegAudioDecoder` adalah satu-satunya implementasi `AudioDecoder`
+    /// native saat ini.
+    #[cfg(feature = "ffmpeg")]
+    audio_decoders: HashMap<String, FfmpegAudioDecoder>,
     /// Ukuran target rasterisasi untuk source berjenis vektor (SVG).
     vector_target_size: Dimensions,
 }
@@ -110,6 +126,8 @@ impl SourceRegistry {
         Self {
             sources: HashMap::new(),
             decoders: HashMap::new(),
+            #[cfg(feature = "ffmpeg")]
+            audio_decoders: HashMap::new(),
             vector_target_size,
         }
     }
@@ -218,6 +236,39 @@ impl SourceResolver for SourceRegistry {
         }
 
         self.decoders.get_mut(source_id).map(|d| d.as_frame_decoder())
+    }
+}
+
+/// Implementasi `AudioSourceResolver` — jalur RESOLVE TERPISAH dari
+/// `SourceResolver` di atas (visual), hanya tersedia saat feature `ffmpeg`
+/// aktif. Dengan sengaja hanya mendukung `PendingSource::Path` (native, baca
+/// dari disk) — `FfmpegAudioDecoder` butuh path file, bukan bytes
+/// in-memory, SAMA PERSIS keterbatasan `FfmpegVideoDecoder` untuk video dari
+/// bytes (lihat komentar `FileKind::Video` di `resolve()` atas). Artinya
+/// `PendingSource::Bytes`/`RawRgba` TIDAK bisa di-resolve audio (mixdown
+/// native ini memang untuk desktop/mobile yang selalu punya akses
+/// filesystem, bukan WASM).
+///
+/// Tidak mengecek ekstensi lewat `classify_extension` (yang hanya kenal
+/// visual: image/vector/video) — `FfmpegAudioDecoder` sendiri yang akan
+/// menentukan lewat FFmpeg apakah file punya audio stream yang valid
+/// (`metadata()`/`decode_all()` mengembalikan `AudioError::UnsupportedFormat`
+/// kalau tidak), jadi SEMUA path (termasuk `.mp4`/`.mov` yang juga
+/// di-resolve visual lewat `FfmpegVideoDecoder` di `resolve()` di atas) layak
+/// dicoba sebagai source audio.
+#[cfg(feature = "ffmpeg")]
+impl AudioSourceResolver for SourceRegistry {
+    fn resolve_audio(&mut self, source_id: &str) -> Option<&mut dyn AudioDecoder> {
+        if !self.audio_decoders.contains_key(source_id) {
+            let source = self.sources.get(source_id)?;
+            let path = match source {
+                PendingSource::Path(path) => path.clone(),
+                PendingSource::Bytes { .. } | PendingSource::RawRgba { .. } => return None,
+            };
+            self.audio_decoders.insert(source_id.to_string(), FfmpegAudioDecoder::new(path));
+        }
+
+        self.audio_decoders.get_mut(source_id).map(|d| d as &mut dyn AudioDecoder)
     }
 }
 
