@@ -226,6 +226,65 @@ mod ffmpeg_decoder {
                 }
             }
 
+            // PENTING: kalau belum ketemu setelah packet demuxer habis, masih
+            // ada kemungkinan beberapa frame terakhir tertahan di buffer
+            // internal decoder (lookahead/reordering, umum terjadi pada
+            // encoder seperti libx264) -- tanpa sinyal EOF eksplisit,
+            // frame-frame itu tidak pernah keluar lewat `receive_frame`.
+            // Ini terutama kena untuk posisi dekat AKHIR file (semua frame
+            // tersisa sudah masuk ke decoder lewat packet, tapi belum
+            // "dikeluarkan" semua) -- ditemukan lewat test export native
+            // yang me-render sampai mendekati durasi penuh clip (Fase 6).
+            if result.is_none() {
+                let _ = video_decoder.send_eof();
+                let mut decoded = ffmpeg::frame::Video::empty();
+                while video_decoder.receive_frame(&mut decoded).is_ok() {
+                    let pts = decoded.pts().unwrap_or(0);
+                    if pts < target_ts {
+                        continue;
+                    }
+
+                    if scaler.is_none() {
+                        scaler = Some(
+                            ScalingContext::get(
+                                decoded.format(),
+                                decoded.width(),
+                                decoded.height(),
+                                Pixel::RGBA,
+                                decoded.width(),
+                                decoded.height(),
+                                ScalingFlags::BILINEAR,
+                            )
+                            .map_err(|e| MediaError::DecodeFailed(format!("Gagal setup scaler: {e}")))?,
+                        );
+                    }
+
+                    let mut rgba_frame = ffmpeg::frame::Video::empty();
+                    scaler
+                        .as_mut()
+                        .unwrap()
+                        .run(&decoded, &mut rgba_frame)
+                        .map_err(|e| MediaError::DecodeFailed(format!("Gagal convert ke RGBA: {e}")))?;
+
+                    let width = decoded.width();
+                    let height = decoded.height();
+                    let stride = rgba_frame.stride(0);
+                    let src = rgba_frame.data(0);
+                    let row_bytes = width as usize * 4;
+                    let mut rgba = Vec::with_capacity(row_bytes * height as usize);
+                    for row in 0..height as usize {
+                        let start = row * stride;
+                        rgba.extend_from_slice(&src[start..start + row_bytes]);
+                    }
+
+                    result = Some(Frame {
+                        dimensions: Dimensions { width, height },
+                        rgba,
+                    });
+                    break;
+                }
+            }
+
             result.ok_or_else(|| {
                 MediaError::DecodeFailed(format!("Tidak ada frame ditemukan pada posisi {position}us"))
             })
@@ -336,6 +395,33 @@ mod ffmpeg_decoder {
         fn decode_at_errors_for_nonexistent_file() {
             let mut decoder = FfmpegVideoDecoder::new("/tmp/montela-test-does-not-exist.mp4");
             assert!(matches!(decoder.decode_at(0), Err(MediaError::NotFound(_))));
+        }
+
+        /// Regresi: posisi DEKAT AKHIR file pendek (semua frame dalam satu
+        /// GOP karena durasi singkat) sempat gagal dengan
+        /// "Tidak ada frame ditemukan" walau posisinya valid (masih di
+        /// dalam durasi video) -- root cause: setelah loop packet demuxer
+        /// habis, decoder TIDAK pernah di-flush (`send_eof`), jadi 1-2
+        /// frame terakhir yang masih tertahan di buffer internal decoder
+        /// (lookahead/reordering, umum pada encoder seperti libx264) tidak
+        /// pernah ter-`receive_frame`. Ditemukan saat implementasi export
+        /// native (Fase 6, `export.rs`) yang pertama kali me-render sampai
+        /// mendekati durasi penuh clip secara sistematis.
+        #[test]
+        fn decode_at_succeeds_near_end_of_short_single_gop_clip() {
+            let path = std::env::temp_dir().join("montela_test_decode_at_near_end.mp4");
+            generate_test_video(&path, "red", 2); // 2 detik @ 10fps = 20 frame, 1 GOP
+
+            let mut decoder = FfmpegVideoDecoder::new(&path);
+            // 1_800_000us & 1_900_000us sebelumnya gagal (frame ke-19 & ke-20
+            // tertahan di buffer decoder tanpa flush) -- sekarang harus
+            // berhasil karena keduanya masih di dalam durasi video.
+            for pos in [1_800_000i64, 1_900_000] {
+                let frame = decoder.decode_at(pos);
+                assert!(frame.is_ok(), "decode_at({pos}) seharusnya berhasil, got {frame:?}");
+            }
+
+            let _ = std::fs::remove_file(&path);
         }
     }
 }

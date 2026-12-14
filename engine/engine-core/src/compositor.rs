@@ -77,6 +77,25 @@ impl Compositor {
                 continue;
             }
 
+            // Track Audio tidak punya representasi visual sama sekali --
+            // clip-nya mereferensikan source audio (lewat `source_id`) yang
+            // belum tentu (dan secara desain TIDAK PERNAH) terdaftar di
+            // resolver VISUAL (`SourceResolver`, beda dari
+            // `AudioSourceResolver` yang dipakai `audio_mixer::mixdown`).
+            // Sebelumnya ini tidak pernah jadi masalah nyata karena jalur
+            // web juga tidak pernah mendaftarkan source audio ke resolver
+            // visual -- tapi diam-diam berarti compositor akan mencoba
+            // resolve clip audio sebagai visual dan gagal (`SourceNotResolved`)
+            // kalau pernah benar-benar dipanggil dengan project yang punya
+            // clip audio aktif pada posisi itu. Ditemukan saat implementasi
+            // export native (Fase 6) yang pertama kali memanggil
+            // `render_at` pada project dengan track Audio berisi clip
+            // sungguhan. Track Text TIDAK di-skip di sini -- clip teks
+            // (`clip.text`) memang dirender visual, lihat `render_clip_frame`.
+            if track.kind == crate::timeline::TrackKind::Audio {
+                continue;
+            }
+
             let Some(clip) = active_clip_at(track.clips(), position) else {
                 continue;
             };

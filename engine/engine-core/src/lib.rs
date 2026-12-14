@@ -10,6 +10,10 @@ use wasm_bindgen::prelude::*;
 
 pub mod audio_mixer;
 pub mod compositor;
+// Export project jadi file video (MP4 H.264+AAC) -- native only (butuh
+// filesystem + encoder FFmpeg), sama pola seperti project_file.rs.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod export;
 pub mod effects;
 pub mod keyframe;
 pub mod mask;
