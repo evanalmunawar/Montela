@@ -179,8 +179,17 @@ mod ffmpeg_export {
             .audio()
             .map_err(|e| ExportError::EncoderSetup(format!("Gagal setup audio encoder: {e}")))?;
         audio_encoder_ctx.set_rate(AUDIO_SAMPLE_RATE as i32);
+        // CATATAN: sengaja TIDAK memanggil `set_channels()` terpisah --
+        // method itu di-guard `#[cfg(not(feature = "ffmpeg_7_0"))]` DI
+        // DALAM crate ffmpeg-next sendiri (bukan feature proyek ini),
+        // yang aktif/tidaknya tergantung versi FFmpeg C library yang
+        // terdeteksi oleh ffmpeg-sys-next saat build -- jadi bisa saja
+        // berhasil compile di satu environment tapi gagal `no method
+        // named set_channels` di environment lain dengan FFmpeg >= 7.0
+        // (CI Windows/macOS/Linux pakai FFmpeg lebih baru dari sandbox
+        // lokal pengembangan). `set_channel_layout()` saja sudah cukup --
+        // channel count otomatis mengikuti channel layout di KEDUA versi.
         audio_encoder_ctx.set_channel_layout(audio_channel_layout);
-        audio_encoder_ctx.set_channels(audio_channel_layout.channels());
         // AAC encoder FFmpeg (native) butuh sample format planar float.
         let audio_sample_format = SampleFormat::F32(SampleType::Planar);
         audio_encoder_ctx.set_format(audio_sample_format);
