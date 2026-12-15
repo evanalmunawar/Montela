@@ -160,7 +160,11 @@ jobs:
           || echo "android.sh keluar non-zero (kemungkinan gagal di tahap Gradle/AAR yang tidak kita perlukan) -- lanjut cek apakah prebuilt FFmpeg-nya tetap lengkap"
           echo "--- Validasi 3 direktori prebuilt FFmpeg ada ---"
           for d in android-arm-neon android-arm64 android-x86_64; do
-            ls "/tmp/ffmpeg-kit/prebuilt/$d/ffmpeg/lib"/*.so > /dev/null || { echo "FFmpeg prebuilt untuk $d tidak lengkap"; exit 1; }
+            ls "/tmp/ffmpeg-kit/prebuilt/$d/ffmpeg/lib"/*.so > /dev/null || {
+              echo "FFmpeg prebuilt untuk $d tidak lengkap -- isi build.log:";
+              cat /tmp/ffmpeg-kit/build.log;
+              exit 1;
+            }
           done
 
       # Cross-compile mobile/rust/ (crate uniffi, lihat docs/mobile-architecture.md)
