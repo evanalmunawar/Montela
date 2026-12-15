@@ -51,6 +51,17 @@ Beda dari `mobile/rust::MontelaEngine` (satu `#[uniffi::Object]` yang mengelola 
 
 `registerSource`/`registerRawRgba` MASIH mengirim bytes lewat `Vec<u8>` biasa di parameter request (arah sebaliknya, bukan response) — tidak optimal untuk file besar, tapi dibiarkan dulu sampai terbukti jadi bottleneck nyata lewat pemakaian user sungguhan (prinsip yang sama dipakai untuk keputusan ABI `armeabi-v7a` tetap dipertahankan di Android CI: tunggu data nyata, jangan optimasi prematur).
 
+### 5. Export native (Fase 6) — command `engine_export` + native save dialog
+
+Command baru `engine_export` (`engine_commands.rs`) memanggil `export::export()` (`engine-core`, lihat `docs/architecture.md`). Beberapa keputusan khusus di sisi Tauri:
+
+- **`tauri-plugin-dialog`** (plugin resmi, v2.9.0) dipasang untuk native save-file dialog — user pilih sendiri lokasi & nama file output lewat dialog OS, bukan path hardcoded. Dipasang di Rust (`Cargo.toml` + `.plugin(tauri_plugin_dialog::init())` di `lib.rs`) dan JS (`@tauri-apps/plugin-dialog`, dipanggil dari `ExportButtonTauri.tsx` lewat `save()`).
+- **File `capabilities/default.json` baru** — sebelumnya `desktop/src-tauri` SAMA SEKALI tidak punya direktori `capabilities/` (jalan dengan permission core implisit minimal bawaan Tauri v2). Menambah plugin butuh capability eksplisit, jadi dibuat `capabilities/default.json` yang grant `core:default` + `dialog:default` ke window `main`.
+- **`SourceRegistry::fork_for_audio()`** (`engine-core`, lihat `docs/architecture.md`) dipanggil di dalam `engine_export` untuk menghasilkan registry audio terpisah dari registry visual sesi yang sedang aktif — `export::export()` butuh keduanya sebagai `&mut` bersamaan, yang tidak mungkin dari satu `SourceRegistry` yang sama.
+- **Progress reporting lewat event, bukan polling**: `engine_export` meng-`emit` event custom `"export-progress"` (payload `{handle, frame, total_frames}`) tiap frame video selesai di-encode (closure `on_progress` yang diteruskan ke `export::export()`). Sisi JS dengar lewat `@tauri-apps/api/event`'s `listen()`, difilter berdasar `handle` yang cocok.
+- **`EngineClient.exportToFile`** (method baru, opsional di interface `engineClient.ts`) — HANYA diimplementasikan `engineClientTauri.ts` (WASM tidak implement sama sekali, export web tetap 100% jalur terpisah lewat Mediabunny, lihat `ExportButtonWeb.tsx`). Sengaja memakai instance `Engine`/handle yang SAMA dengan yang sudah dipakai untuk setup (register source, load project) — draft pertama sempat membuat handle KEDUA khusus untuk export, ternyata berlebihan dan janggal (butuh objek `EngineClient` palsu untuk reuse helper registrasi), jadi dibatalkan dan diganti pendekatan reuse-handle ini.
+- **`ExportButton.tsx` jadi router tipis**: komponen asli (Mediabunny/WebCodecs) di-rename jadi `ExportButtonWeb.tsx`, dan `ExportButton.tsx` baru memilih antara `ExportButtonWeb.tsx`/`ExportButtonTauri.tsx` lewat `lazy()`+`Suspense` + deteksi runtime yang sama (`'__TAURI_INTERNALS__' in window`) — supaya Mediabunny (besar, web-only) tidak pernah ikut ter-bundle/tereksekusi di build Tauri, dan sebaliknya `@tauri-apps/plugin-dialog` tidak ikut ke build web murni. `Dashboard.tsx` tidak berubah, tetap pakai `<ExportButton project={project} />` apa adanya.
+
 ## Struktur direktori
 
 ```

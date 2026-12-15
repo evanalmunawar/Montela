@@ -59,5 +59,26 @@ export async function createTauriEngineClient(name: string, outputWidth: number,
     },
 
     free: () => invoke<void>('engine_free', { handle }),
+
+    exportToFile: async (outputPath, width, height, fps, onProgress) => {
+      // `handle` dari closure di atas (sama instance yang dipakai method
+      // lain) -- TIDAK perlu bikin instance Engine kedua, beda dari
+      // pendekatan awal yang sempat dicoba (lihat riwayat commit), yang
+      // malah bikin dua handle terpisah hanya karena method ini tidak ada
+      // di interface `EngineClient` saat itu.
+      let unlisten: (() => void) | null = null
+      if (onProgress) {
+        const { listen } = await import('@tauri-apps/api/event')
+        unlisten = await listen<{ handle: number; frame: number; total_frames: number }>('export-progress', (event) => {
+          if (event.payload.handle !== handle) return
+          onProgress(event.payload.frame, event.payload.total_frames)
+        })
+      }
+      try {
+        await invoke<void>('engine_export', { handle, outputPath, width, height, fps })
+      } finally {
+        unlisten?.()
+      }
+    },
   }
 }

@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability default untuk window utama Montela -- izin core bawaan Tauri (sebelumnya implisit karena tidak ada file capabilities sama sekali) ditambah izin plugin dialog (save-file picker, dibutuhkan ExportButtonTauri.tsx untuk fitur export, Fase 6).",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default"
+  ]
+}

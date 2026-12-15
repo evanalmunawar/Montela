@@ -89,6 +89,7 @@ impl ResolvedDecoder {
 /// - `Bytes`: universal — dipakai WASM (bytes dari file yang di-drop/dipilih
 ///   user di browser, lewat JS), dan bisa juga dipakai native kalau
 ///   pemanggil sudah punya bytes di tangan.
+#[derive(Clone)]
 enum PendingSource {
     #[cfg(not(target_arch = "wasm32"))]
     Path(PathBuf),
@@ -129,6 +130,33 @@ impl SourceRegistry {
             #[cfg(feature = "ffmpeg")]
             audio_decoders: HashMap::new(),
             vector_target_size,
+        }
+    }
+
+    /// Buat `SourceRegistry` KEDUA yang berbagi daftar `sources` yang sama
+    /// (di-clone, bukan di-share lewat referensi) tapi mulai dengan cache
+    /// decoder KOSONG. Dibutuhkan khusus untuk `export::export()` (Fase 6):
+    /// fungsi itu butuh SATU resolver visual (`SourceResolver`) DAN SATU
+    /// resolver audio (`AudioSourceResolver`) SEKALIGUS sebagai dua `&mut`
+    /// terpisah -- walau `SourceRegistry` mengimplementasikan KEDUA trait
+    /// itu, Rust borrow checker tidak mengizinkan dua `&mut` ke satu
+    /// instance yang sama secara bersamaan (lihat panggilan di
+    /// `desktop/src-tauri/src/engine_commands.rs::engine_export`). Dua
+    /// registry dengan `sources` yang sama tapi decoder cache independen
+    /// (satu dipakai lewat jalur visual, satu lewat jalur audio) adalah
+    /// solusi paling sederhana yang tidak butuh `unsafe`/split-borrow --
+    /// konsekuensinya source yang dipakai lewat KEDUA jalur (mis. file
+    /// video yang dirender visual DAN diambil audionya) akan di-decode dua
+    /// kali secara independen, yang memang sudah jadi perilaku bawaan
+    /// `audio_decoders`/`decoders` terpisah di dalam satu registry pun
+    /// (lihat dokumentasi field di atas).
+    pub fn fork_for_audio(&self) -> Self {
+        Self {
+            sources: self.sources.clone(),
+            decoders: HashMap::new(),
+            #[cfg(feature = "ffmpeg")]
+            audio_decoders: HashMap::new(),
+            vector_target_size: self.vector_target_size,
         }
     }
 

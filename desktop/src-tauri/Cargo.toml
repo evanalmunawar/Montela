@@ -22,6 +22,11 @@ tauri-build = { version = "2", features = [] }
 # sama seperti di `mobile/rust`.
 montela-engine-core = { path = "../../engine/engine-core", features = ["ffmpeg"] }
 tauri = { version = "2", features = [] }
+# Plugin resmi Tauri untuk native save-file dialog -- dibutuhkan fitur
+# export (Fase 6): user pilih sendiri lokasi & nama file output lewat
+# dialog OS, bukan path hardcoded. Dipasang di sisi JS juga lewat
+# `@tauri-apps/plugin-dialog` (lihat web/package.json & ExportButtonTauri.tsx).
+tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

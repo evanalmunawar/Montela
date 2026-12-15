@@ -32,7 +32,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 use montela_engine_core::compositor::Compositor;
+use montela_engine_core::export::{self, ExportSettings};
 use montela_engine_core::media::{Dimensions, SourceRegistry};
+use serde::Serialize;
+use tauri::Emitter;
 use montela_engine_core::timeline::Project;
 use tauri::ipc::Response;
 use tauri::State;
@@ -154,6 +157,83 @@ pub async fn engine_render_at(registry: State<'_, EngineRegistry>, handle: u32, 
         .map_err(|e| format!("render gagal: {e:?}"))?;
 
     Ok(Response::new(frame.rgba))
+}
+
+/// Payload event progress yang di-emit ke webview selama `engine_export`
+/// berjalan -- nama event `"export-progress"` (lihat `ExportButtonTauri.tsx`
+/// sisi JS, `listen<ExportProgressPayload>('export-progress', ...)`), satu
+/// event per frame video selesai di-encode (lihat `ProgressCallback` di
+/// `export.rs`). Audio di-mixdown sekali di awal, sebelum loop video mulai,
+/// jadi progresnya tidak dipecah lagi -- frame 0 baru muncul setelah
+/// mixdown audio selesai (kalau ada clip audio).
+#[derive(Serialize, Clone)]
+struct ExportProgressPayload {
+    handle: u32,
+    frame: u64,
+    total_frames: u64,
+}
+
+/// Export project jadi satu file MP4 (H.264+AAC) lewat `export::export()`
+/// di `engine-core` (Fase 6) -- lihat modul itu untuk detail encoder/mux.
+/// `output_path` SUDAH berupa path file tujuan lengkap (sisi JS yang
+/// menentukan lewat native save-file dialog, `tauri-plugin-dialog`, BUKAN
+/// command ini yang membuka dialog -- command Tauri tidak boleh membuka UI
+/// sendiri, itu tanggung jawab frontend).
+///
+/// Memegang lock sesi (`registry.sessions`) SELAMA SELURUH proses export
+/// berjalan (bisa lama, puluhan detik - menit tergantung durasi/resolusi
+/// project) -- SAMA seperti command lain di file ini yang memegang lock
+/// untuk durasi operasinya (`engine_render_at` untuk satu frame, di sini
+/// untuk seluruh render). Konsekuensi: command LAIN ke handle yang sama
+/// (termasuk `engine_render_at` untuk preview) akan menunggu sampai export
+/// selesai -- trade-off yang diterima untuk MVP (satu window, satu sesi
+/// aktif per saat; preview memang tidak berguna dilihat selagi export
+/// berjalan). Dibutuhkan dua instance `SourceRegistry` terpisah
+/// (`session.registry` untuk resolver VISUAL, `audio_registry` hasil
+/// `fork_for_audio()` untuk resolver AUDIO) karena `export()` butuh
+/// `&mut dyn SourceResolver` dan `&mut dyn AudioSourceResolver` SEKALIGUS
+/// -- Rust tidak mengizinkan dua `&mut` ke satu instance yang sama secara
+/// bersamaan walau `SourceRegistry` mengimplementasikan kedua trait itu;
+/// lihat dokumentasi `SourceRegistry::fork_for_audio` untuk rasional
+/// lengkapnya.
+#[tauri::command]
+pub async fn engine_export(
+    app: tauri::AppHandle,
+    registry: State<'_, EngineRegistry>,
+    handle: u32,
+    output_path: String,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> CmdResult<()> {
+    let mut sessions = registry.sessions.lock().unwrap();
+    let session = session_mut(&mut sessions, handle)?;
+
+    let mut audio_registry = session.registry.fork_for_audio();
+    let settings = ExportSettings {
+        output_size: Dimensions { width, height },
+        fps,
+        output_path: output_path.into(),
+    };
+
+    let mut on_progress = |frame: u64, total_frames: u64| {
+        // Kegagalan emit event (mis. window sudah tertutup) sengaja
+        // diabaikan -- bukan alasan untuk menghentikan export yang sedang
+        // berjalan, hanya progress bar di UI yang tidak lagi ter-update.
+        let _ = app.emit(
+            "export-progress",
+            ExportProgressPayload { handle, frame, total_frames },
+        );
+    };
+
+    export::export(
+        &session.project,
+        &settings,
+        &mut session.registry,
+        &mut audio_registry,
+        Some(&mut on_progress),
+    )
+    .map_err(|e| format!("export gagal: {e}"))
 }
 
 /// Buang sesi dari registry -- WAJIB dipanggil sisi JS lewat

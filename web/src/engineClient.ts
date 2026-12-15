@@ -33,6 +33,19 @@ export interface EngineClient {
   registerRawRgba(sourceId: string, width: number, height: number, rgba: Uint8Array): Promise<void>
   renderAt(positionUs: number): Promise<Uint8Array>
   free(): Promise<void>
+
+  /**
+   * Export project jadi satu file MP4 (H.264+AAC) lewat encoder NATIVE
+   * (`export.rs` di engine-core, via `ffmpeg-next`) -- Fase 6. HANYA
+   * tersedia di implementasi Tauri (`engineClientTauri.ts`); OPSIONAL
+   * (`?`) karena WASM (`engineClientWasm.ts`) tidak mengimplementasikannya
+   * sama sekali -- jalur web punya export-nya sendiri lewat
+   * Mediabunny/WebCodecs (`ExportButtonWeb.tsx`, tidak lewat
+   * `EngineClient` sama sekali, karena encode-nya terjadi di luar engine
+   * Rust). `onProgress` dipanggil tiap satu frame video selesai di-encode
+   * (lihat `ProgressCallback` di `export.rs`); boleh di-skip sama sekali.
+   */
+  exportToFile?(outputPath: string, width: number, height: number, fps: number, onProgress?: (frame: number, totalFrames: number) => void): Promise<void>
 }
 
 /**
