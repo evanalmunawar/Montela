@@ -116,11 +116,52 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      # NDK di-pin ke r26c (BUKAN r27c seperti sebelumnya) -- dibutuhkan
+      # untuk build FFmpeg native di bawah (lihat catatan panjang di job
+      # `mobile-ffmpeg-explore` sebelumnya, sudah dihapus setelah terbukti
+      # berhasil): script `android.sh` ffmpeg-kit + patch clang
+      # strict-mode SUDAH divalidasi jalan dengan r26c, BELUM dicoba
+      # dengan r27c. Satu NDK yang sama dipakai untuk build FFmpeg MAUPUN
+      # compile Rust (cargo ndk) di job ini, supaya tidak ada risiko
+      # ketidakcocokan ABI/toolchain antara 2 NDK berbeda.
       - uses: nttld/setup-ndk@v1
         id: setup-ndk
         with:
-          ndk-version: r27c
+          ndk-version: r26c
           link-to-sdk: true
+
+      # Build FFmpeg native (+x264 GPL untuk H.264 encode) untuk 3 ABI
+      # sekaligus lewat ffmpeg-kit (`android.sh`) -- dibutuhkan export
+      # native (Fase 6, lihat roadmap.md & docs/mobile-architecture.md).
+      # Jalur ini sudah divalidasi di job eksplorasi terpisah sebelum
+      # diintegrasikan ke sini. Catatan:
+      # - `--enable-gpl --enable-x264`: wajib untuk H.264 encode (lisensi
+      #   jadi GPL untuk komponen FFmpeg Android, dicatat di
+      #   docs/mobile-architecture.md).
+      # - Patch Android.mk: clang strict mode NDK r26c+ menolak 1
+      #   bit-field initializer di fftools FFmpeg tanpa ini.
+      # - android.sh gagal di tahap akhir (Gradle/AAR Kotlin, versi
+      #   Gradle yang dipakai ffmpeg-kit tidak cocok dengan JDK runner)
+      #   TAPI itu TIDAK relevan buat kita -- kita cuma butuh .so + header
+      #   C mentah di `prebuilt/android-*/ffmpeg/{include,lib}` yang sudah
+      #   lengkap SEBELUM tahap Gradle itu, makanya `|| echo` bukan `&&`.
+      - name: Clone ffmpeg-kit & build FFmpeg native (3 ABI)
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          git clone --depth 1 https://github.com/arthenica/ffmpeg-kit.git /tmp/ffmpeg-kit
+          sed -i 's/-Werror/-Werror -Wno-single-bit-bitfield-constant-conversion -Wno-unused-parameter/' \
+            /tmp/ffmpeg-kit/android/jni/Android.mk
+          cd /tmp/ffmpeg-kit
+          ./android.sh \
+            --enable-gpl \
+            --enable-x264 \
+            --disable-arm-v7a --disable-x86 \
+          || echo "android.sh keluar non-zero (kemungkinan gagal di tahap Gradle/AAR yang tidak kita perlukan) -- lanjut cek apakah prebuilt FFmpeg-nya tetap lengkap"
+          echo "--- Validasi 3 direktori prebuilt FFmpeg ada ---"
+          for d in android-arm-neon android-arm64 android-x86_64; do
+            ls "/tmp/ffmpeg-kit/prebuilt/$d/ffmpeg/lib"/*.so > /dev/null || { echo "FFmpeg prebuilt untuk $d tidak lengkap"; exit 1; }
+          done
 
       # Cross-compile mobile/rust/ (crate uniffi, lihat docs/mobile-architecture.md)
       # langsung ke jniLibs/ app Android -- 3 ABI utama (arm64 untuk perangkat
@@ -129,17 +170,38 @@ jobs:
       # perangkat baru sudah 64-bit, karena belum ada data pengguna nyata
       # untuk memutuskan droppednya (lihat catatan "tunggu pengguna nyata"
       # di Fase 3.5 roadmap, prinsip yang sama dipakai di sini).
-      - name: Cross-compile engine ke Android (.so per-ABI)
+      #
+      # SATU invocation `cargo ndk` per-ABI (BUKAN satu invocation untuk
+      # ke-3 ABI seperti sebelum ada FFmpeg) -- `ffmpeg-sys-next` butuh
+      # env var `FFMPEG_DIR` yang MENUNJUK KE DIREKTORI BERBEDA per-ABI
+      # (tiap ABI punya .so FFmpeg sendiri, hasil build di atas), jadi
+      # tidak bisa digabung jadi satu command lagi.
+      - name: "Cross-compile engine ke Android: arm64-v8a"
         working-directory: mobile/rust
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          FFMPEG_DIR: /tmp/ffmpeg-kit/prebuilt/android-arm64/ffmpeg
         run: |
-          cargo ndk \
-            -o ../android/app/src/main/jniLibs \
-            -t arm64-v8a \
-            -t armeabi-v7a \
-            -t x86_64 \
-            build --release
+          cargo ndk -o ../android/app/src/main/jniLibs -t arm64-v8a build --release \
+            --features montela-engine-core/ffmpeg
+
+      - name: "Cross-compile engine ke Android: armeabi-v7a"
+        working-directory: mobile/rust
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          FFMPEG_DIR: /tmp/ffmpeg-kit/prebuilt/android-arm-neon/ffmpeg
+        run: |
+          cargo ndk -o ../android/app/src/main/jniLibs -t armeabi-v7a build --release \
+            --features montela-engine-core/ffmpeg
+
+      - name: "Cross-compile engine ke Android: x86_64"
+        working-directory: mobile/rust
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          FFMPEG_DIR: /tmp/ffmpeg-kit/prebuilt/android-x86_64/ffmpeg
+        run: |
+          cargo ndk -o ../android/app/src/main/jniLibs -t x86_64 build --release \
+            --features montela-engine-core/ffmpeg
 
       # Binding Kotlin digenerate dari .so HOST (x86_64 Linux, bukan salah
       # satu .so Android di atas -- uniffi-bindgen cuma baca metadata
@@ -224,131 +286,6 @@ jobs:
               --prerelease \
               --target "$GITHUB_SHA"
           fi
-
-  # Job EKSPLORASI untuk Fase 6 (export native mobile, lihat roadmap.md) --
-  # TERPISAH dari job `mobile-android` di atas (yang sudah stabil, tidak
-  # boleh terganggu) karena jalur ini belum pernah divalidasi siapapun:
-  # cross-compile FFmpeg (dengan x264/GPL untuk H.264 encode) ke Android NDK
-  # lalu dipasangkan ke `ffmpeg-sys-next`/`ffmpeg-next`. Scope SENGAJA
-  # dipersempit ke SATU ABI dulu (arm64-v8a, ABI perangkat modern) dan BELUM
-  # menyentuh `mobile/rust` sungguhan (belum ada feature `ffmpeg` diaktifkan
-  # di sana) -- job ini cuma membuktikan toolchain-nya BISA jalan sebelum
-  # effort lanjut (3 ABI + wiring export) dikeluarkan. `continue-on-error`
-  # SENGAJA tidak dipakai -- kalau gagal, ingin terlihat jelas gagal (bukan
-  # disembunyikan), supaya laporannya akurat.
-  mobile-ffmpeg-explore:
-    name: "[Eksplorasi] FFmpeg native Android (arm64-v8a)"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: mobile/rust
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-
-      # Pin ke NDK r26c (BUKAN r27c seperti job `mobile-android`) -- versi
-      # ini yang divalidasi kompatibel dengan patch `android.sh` ffmpeg-kit
-      # di bawah (clang NDK r27+ makin strict, berisiko butuh patch
-      # tambahan yang belum diketahui). Job ini TERPISAH dari
-      # `mobile-android` justru supaya pin versi NDK yang beda ini tidak
-      # saling mengganggu.
-      - uses: nttld/setup-ndk@v1
-        id: setup-ndk
-        with:
-          ndk-version: r26c
-          link-to-sdk: true
-
-      - name: Clone ffmpeg-kit (sumber script android.sh)
-        run: git clone --depth 1 https://github.com/arthenica/ffmpeg-kit.git /tmp/ffmpeg-kit
-
-      # Patch dikenal dibutuhkan untuk NDK r26c+ (clang strict mode menolak
-      # satu bit-field initializer di fftools FFmpeg) -- tanpa ini android.sh
-      # gagal compile. Referensi: tulisan komunitas soal pensiunnya
-      # FFmpegKit resmi (April 2025) & cara memperbaikinya, dicatat di
-      # docs/mobile-architecture.md.
-      # Percobaan pertama cuma menarget pattern "-Wall -Wextra -Werror"
-      # (modul `ffmpegkit_abidetect`), TERNYATA modul yang gagal compile
-      # (`ffmpegkit`, berisi fftools_ffmpeg_mux_init.c) pakai variabel
-      # `MY_CFLAGS := -Wall -Werror ...` (TANPA -Wextra) -- pattern beda,
-      # jadi sed sebelumnya tidak match sama sekali di modul itu. Sekarang
-      # tambah flag ke SEMUA baris yang punya "-Werror" di file ini,
-      # supaya ikut kena baik di MY_CFLAGS maupun LOCAL_CFLAGS abidetect.
-      - name: Patch Android.mk untuk clang strict mode NDK r26c+
-        run: |
-          sed -i 's/-Werror/-Werror -Wno-single-bit-bitfield-constant-conversion -Wno-unused-parameter/' \
-            /tmp/ffmpeg-kit/android/jni/Android.mk
-          echo "--- isi setelah patch (baris -Werror) ---"
-          grep -n "Werror" /tmp/ffmpeg-kit/android/jni/Android.mk
-
-      # Build "full" ffmpeg-kit apa adanya (SEMUA library ikut), BUKAN
-      # minimal -- percobaan pertama sempat coba strip library satu-satu
-      # lewat flag `--disable-<nama-library>`, TERNYATA flag semacam itu
-      # TIDAK ADA di android.sh (hanya arsitektur yang punya flag
-      # disable/enable di level ini; disable per-library harus edit
-      # `scripts/ffmpeg.sh` langsung, bukan via CLI android.sh). Validasi
-      # toolchain dulu pakai default lengkap -- optimasi ukuran (strip
-      # library tidak terpakai) ditunda sampai jalur ini terbukti jalan.
-      # `--enable-gpl --enable-x264` tetap wajib untuk H.264 encode.
-      # PENTING: ANDROID_SDK_ROOT SENGAJA TIDAK di-set ke path NDK (beda
-      # dari ANDROID_NDK_ROOT) -- percobaan pertama salah set keduanya ke
-      # path NDK yang sama, akibatnya android.sh (butuh CMake dari paket SDK
-      # `cmake;*`, dicari di `$ANDROID_SDK_ROOT/cmake`) gagal nemu cmake
-      # (NDK zip tidak membundel cmake). Runner GitHub Actions SUDAH punya
-      # Android SDK lengkap + cmake terpasang di `/usr/local/lib/android/sdk`
-      # (variabel `ANDROID_HOME`/`ANDROID_SDK_ROOT` environment runner,
-      # dibiarkan apa adanya, TIDAK di-override) -- ketahuan lewat step
-      # debug yang sempat ditambah sebelumnya (sudah dihapus).
-      # `android.sh` build FFmpeg (+x264, +cpu-features) lewat `configure &&
-      # make && make install` DULU ke `prebuilt/android-arm64/ffmpeg/{include,lib}`
-      # -- baru SETELAH itu dia build wrapper JNI (ffmpeg-kit.so) dan
-      # paket Gradle/AAR Kotlin (untuk konsumsi dari Java/Kotlin, yang
-      # TIDAK kita butuhkan sama sekali, kita cuma perlu .so + header C
-      # mentah untuk ffmpeg-sys-next). Percobaan sebelumnya: proses sampai
-      # tahap FFmpeg install SUKSES, lalu gagal di Gradle (JDK runner
-      # terlalu baru untuk Gradle 8.2.1 versi ffmpeg-kit) -- ireleven buat
-      # kita. `|| true` di sini SENGAJA (bukan menyembunyikan bug beneran):
-      # yang divalidasi di step berikutnya adalah apakah `prebuilt/.../ffmpeg`
-      # lengkap, bukan apakah android.sh exit 0 secara keseluruhan.
-      - name: "Build FFmpeg (arm64-v8a, GPL, default libraries) via android.sh"
-        working-directory: /tmp/ffmpeg-kit
-        env:
-          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          ./android.sh \
-            --enable-gpl \
-            --enable-x264 \
-            --disable-arm-v7a --disable-arm-v7a-neon --disable-x86 --disable-x86-64 \
-          || echo "android.sh keluar non-zero (kemungkinan gagal di tahap Gradle/AAR yang tidak kita perlukan) -- lanjut cek apakah prebuilt FFmpeg-nya tetap lengkap"
-
-      - name: Cari hasil build & catat ukuran
-        id: find-build
-        run: |
-          PREBUILT_DIR=$(find /tmp/ffmpeg-kit/prebuilt -maxdepth 1 -type d -name "android-arm64*" | head -1)
-          echo "prebuilt_dir=$PREBUILT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Isi $PREBUILT_DIR/ffmpeg:"
-          ls -la "$PREBUILT_DIR/ffmpeg/include" "$PREBUILT_DIR/ffmpeg/lib" || { echo "FFmpeg prebuilt tidak lengkap -- android.sh gagal lebih awal dari yang diharapkan, bukan cuma di tahap Gradle"; exit 1; }
-          find "$PREBUILT_DIR" -name "*.so" -o -name "*.a" | xargs ls -lh || true
-          du -sh "$PREBUILT_DIR" || true
-
-      # Validasi akhir: coba compile `mobile/rust` dengan feature `ffmpeg`
-      # menunjuk FFMPEG_DIR ke hasil build di atas, target arm64 Android
-      # saja. Kalau step ini sukses, artinya kombinasi
-      # ffmpeg-sys-next+cargo-ndk+ffmpeg-kit-android BENAR-BENAR jalan --
-      # baru setelah itu worth lanjut ke 3 ABI + wiring export sungguhan
-      # (lihat roadmap.md Fase 6).
-      - name: Coba compile mobile/rust (feature ffmpeg, arm64 saja) -- VALIDASI UTAMA
-        working-directory: mobile/rust
-        env:
-          FFMPEG_DIR: ${{ steps.find-build.outputs.prebuilt_dir }}/ffmpeg
-          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          cargo ndk -t arm64-v8a build --features montela-engine-core/ffmpeg --verbose
 
   desktop:
     name: Build desktop (Tauri)
