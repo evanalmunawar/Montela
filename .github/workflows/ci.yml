@@ -225,6 +225,107 @@ jobs:
               --target "$GITHUB_SHA"
           fi
 
+  # Job EKSPLORASI untuk Fase 6 (export native mobile, lihat roadmap.md) --
+  # TERPISAH dari job `mobile-android` di atas (yang sudah stabil, tidak
+  # boleh terganggu) karena jalur ini belum pernah divalidasi siapapun:
+  # cross-compile FFmpeg (dengan x264/GPL untuk H.264 encode) ke Android NDK
+  # lalu dipasangkan ke `ffmpeg-sys-next`/`ffmpeg-next`. Scope SENGAJA
+  # dipersempit ke SATU ABI dulu (arm64-v8a, ABI perangkat modern) dan BELUM
+  # menyentuh `mobile/rust` sungguhan (belum ada feature `ffmpeg` diaktifkan
+  # di sana) -- job ini cuma membuktikan toolchain-nya BISA jalan sebelum
+  # effort lanjut (3 ABI + wiring export) dikeluarkan. `continue-on-error`
+  # SENGAJA tidak dipakai -- kalau gagal, ingin terlihat jelas gagal (bukan
+  # disembunyikan), supaya laporannya akurat.
+  mobile-ffmpeg-explore:
+    name: "[Eksplorasi] FFmpeg native Android (arm64-v8a)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/rust
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      # Pin ke NDK r26c (BUKAN r27c seperti job `mobile-android`) -- versi
+      # ini yang divalidasi kompatibel dengan patch `android.sh` ffmpeg-kit
+      # di bawah (clang NDK r27+ makin strict, berisiko butuh patch
+      # tambahan yang belum diketahui). Job ini TERPISAH dari
+      # `mobile-android` justru supaya pin versi NDK yang beda ini tidak
+      # saling mengganggu.
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r26c
+          link-to-sdk: true
+
+      - name: Clone ffmpeg-kit (sumber script android.sh)
+        run: git clone --depth 1 https://github.com/arthenica/ffmpeg-kit.git /tmp/ffmpeg-kit
+
+      # Patch dikenal dibutuhkan untuk NDK r26c+ (clang strict mode menolak
+      # satu bit-field initializer di fftools FFmpeg) -- tanpa ini android.sh
+      # gagal compile. Referensi: tulisan komunitas soal pensiunnya
+      # FFmpegKit resmi (April 2025) & cara memperbaikinya, dicatat di
+      # docs/mobile-architecture.md.
+      - name: Patch Android.mk untuk clang strict mode NDK r26c+
+        run: |
+          sed -i 's/-Wall -Wextra -Werror/-Wall -Wextra -Werror -Wno-single-bit-bitfield-constant-conversion -Wno-unused-parameter/' \
+            /tmp/ffmpeg-kit/android/jni/Android.mk
+
+      # Build MINIMAL -- hanya komponen yang dibutuhkan export.rs (H.264
+      # encode via x264, AAC encode/decode bawaan libavcodec, MP4 muxer),
+      # BUKAN build "full" ffmpeg-kit yang menyeret puluhan codec/protocol
+      # tidak terpakai (ukuran APK). `--enable-gpl` wajib untuk x264 (GPL,
+      # bukan LGPL) -- konsekuensi lisensi: build FFmpeg Android jadi GPL,
+      # dicatat di docs/mobile-architecture.md.
+      - name: Build FFmpeg (arm64-v8a, GPL minimal: x264+aac+mp4) via android.sh
+        working-directory: /tmp/ffmpeg-kit
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_SDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          ./android.sh \
+            --enable-gpl \
+            --enable-x264 \
+            --disable-arm-v7a --disable-arm-v7a-neon --disable-x86 --disable-x86-64 \
+            --disable-lame --disable-libvpx --disable-xvidcore --disable-libwebp \
+            --disable-libtheora --disable-libvorbis --disable-opencore-amr \
+            --disable-shine --disable-speex --disable-fribidi --disable-giflib \
+            --disable-libass --disable-freetype --disable-fontconfig --disable-libiconv \
+            --disable-libsamplerate --disable-soxr --disable-libvidstab --disable-rubberband \
+            --disable-snappy --disable-tesseract --disable-twolame --disable-sdl \
+            --disable-libaom --disable-dav1d --disable-kvazaar --disable-openh264 \
+            --disable-opus --disable-vo-amrwbenc --disable-zimg --disable-chromaprint \
+            --disable-cpu-features --disable-jpeg
+
+      - name: Cari hasil build & catat ukuran
+        id: find-build
+        run: |
+          PREBUILT_DIR=$(find /tmp/ffmpeg-kit/prebuilt -maxdepth 1 -type d -name "android-arm64*" | head -1)
+          echo "prebuilt_dir=$PREBUILT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Isi $PREBUILT_DIR:"
+          find "$PREBUILT_DIR" -name "*.so" -exec ls -lh {} \; || true
+          du -sh "$PREBUILT_DIR" || true
+
+      # Validasi akhir: coba compile `mobile/rust` dengan feature `ffmpeg`
+      # menunjuk FFMPEG_DIR ke hasil build di atas, target arm64 Android
+      # saja. Kalau step ini sukses, artinya kombinasi
+      # ffmpeg-sys-next+cargo-ndk+ffmpeg-kit-android BENAR-BENAR jalan --
+      # baru setelah itu worth lanjut ke 3 ABI + wiring export sungguhan
+      # (lihat roadmap.md Fase 6).
+      - name: Coba compile mobile/rust (feature ffmpeg, arm64 saja) -- VALIDASI UTAMA
+        working-directory: mobile/rust
+        env:
+          FFMPEG_DIR: ${{ steps.find-build.outputs.prebuilt_dir }}/ffmpeg
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          cargo ndk -t arm64-v8a build --features montela-engine-core/ffmpeg --verbose
+
   desktop:
     name: Build desktop (Tauri)
     strategy:
