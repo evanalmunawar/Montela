@@ -295,7 +295,8 @@ jobs:
           ./android.sh \
             --enable-gpl \
             --enable-x264 \
-            --disable-arm-v7a --disable-arm-v7a-neon --disable-x86 --disable-x86-64
+            --disable-arm-v7a --disable-arm-v7a-neon --disable-x86 --disable-x86-64 \
+          || { echo "===== build.log ====="; find . -maxdepth 2 -name "build.log" -exec cat {} \; ; exit 1; }
 
       - name: Cari hasil build & catat ukuran
         id: find-build
