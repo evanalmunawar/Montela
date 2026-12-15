@@ -277,13 +277,16 @@ jobs:
           sed -i 's/-Wall -Wextra -Werror/-Wall -Wextra -Werror -Wno-single-bit-bitfield-constant-conversion -Wno-unused-parameter/' \
             /tmp/ffmpeg-kit/android/jni/Android.mk
 
-      # Build MINIMAL -- hanya komponen yang dibutuhkan export.rs (H.264
-      # encode via x264, AAC encode/decode bawaan libavcodec, MP4 muxer),
-      # BUKAN build "full" ffmpeg-kit yang menyeret puluhan codec/protocol
-      # tidak terpakai (ukuran APK). `--enable-gpl` wajib untuk x264 (GPL,
-      # bukan LGPL) -- konsekuensi lisensi: build FFmpeg Android jadi GPL,
-      # dicatat di docs/mobile-architecture.md.
-      - name: "Build FFmpeg (arm64-v8a, GPL minimal: x264+aac+mp4) via android.sh"
+      # Build "full" ffmpeg-kit apa adanya (SEMUA library ikut), BUKAN
+      # minimal -- percobaan pertama sempat coba strip library satu-satu
+      # lewat flag `--disable-<nama-library>`, TERNYATA flag semacam itu
+      # TIDAK ADA di android.sh (hanya arsitektur yang punya flag
+      # disable/enable di level ini; disable per-library harus edit
+      # `scripts/ffmpeg.sh` langsung, bukan via CLI android.sh). Validasi
+      # toolchain dulu pakai default lengkap -- optimasi ukuran (strip
+      # library tidak terpakai) ditunda sampai jalur ini terbukti jalan.
+      # `--enable-gpl --enable-x264` tetap wajib untuk H.264 encode.
+      - name: "Build FFmpeg (arm64-v8a, GPL, default libraries) via android.sh"
         working-directory: /tmp/ffmpeg-kit
         env:
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -292,16 +295,7 @@ jobs:
           ./android.sh \
             --enable-gpl \
             --enable-x264 \
-            --disable-arm-v7a --disable-arm-v7a-neon --disable-x86 --disable-x86-64 \
-            --disable-lame --disable-libvpx --disable-xvidcore --disable-libwebp \
-            --disable-libtheora --disable-libvorbis --disable-opencore-amr \
-            --disable-shine --disable-speex --disable-fribidi --disable-giflib \
-            --disable-libass --disable-freetype --disable-fontconfig --disable-libiconv \
-            --disable-libsamplerate --disable-soxr --disable-libvidstab --disable-rubberband \
-            --disable-snappy --disable-tesseract --disable-twolame --disable-sdl \
-            --disable-libaom --disable-dav1d --disable-kvazaar --disable-openh264 \
-            --disable-opus --disable-vo-amrwbenc --disable-zimg --disable-chromaprint \
-            --disable-cpu-features --disable-jpeg
+            --disable-arm-v7a --disable-arm-v7a-neon --disable-x86 --disable-x86-64
 
       - name: Cari hasil build & catat ukuran
         id: find-build
