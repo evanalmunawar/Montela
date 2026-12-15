@@ -272,10 +272,19 @@ jobs:
       # gagal compile. Referensi: tulisan komunitas soal pensiunnya
       # FFmpegKit resmi (April 2025) & cara memperbaikinya, dicatat di
       # docs/mobile-architecture.md.
+      # Percobaan pertama cuma menarget pattern "-Wall -Wextra -Werror"
+      # (modul `ffmpegkit_abidetect`), TERNYATA modul yang gagal compile
+      # (`ffmpegkit`, berisi fftools_ffmpeg_mux_init.c) pakai variabel
+      # `MY_CFLAGS := -Wall -Werror ...` (TANPA -Wextra) -- pattern beda,
+      # jadi sed sebelumnya tidak match sama sekali di modul itu. Sekarang
+      # tambah flag ke SEMUA baris yang punya "-Werror" di file ini,
+      # supaya ikut kena baik di MY_CFLAGS maupun LOCAL_CFLAGS abidetect.
       - name: Patch Android.mk untuk clang strict mode NDK r26c+
         run: |
-          sed -i 's/-Wall -Wextra -Werror/-Wall -Wextra -Werror -Wno-single-bit-bitfield-constant-conversion -Wno-unused-parameter/' \
+          sed -i 's/-Werror/-Werror -Wno-single-bit-bitfield-constant-conversion -Wno-unused-parameter/' \
             /tmp/ffmpeg-kit/android/jni/Android.mk
+          echo "--- isi setelah patch (baris -Werror) ---"
+          grep -n "Werror" /tmp/ffmpeg-kit/android/jni/Android.mk
 
       # Build "full" ffmpeg-kit apa adanya (SEMUA library ikut), BUKAN
       # minimal -- percobaan pertama sempat coba strip library satu-satu
