@@ -283,7 +283,7 @@ jobs:
       # tidak terpakai (ukuran APK). `--enable-gpl` wajib untuk x264 (GPL,
       # bukan LGPL) -- konsekuensi lisensi: build FFmpeg Android jadi GPL,
       # dicatat di docs/mobile-architecture.md.
-      - name: Build FFmpeg (arm64-v8a, GPL minimal: x264+aac+mp4) via android.sh
+      - name: "Build FFmpeg (arm64-v8a, GPL minimal: x264+aac+mp4) via android.sh"
         working-directory: /tmp/ffmpeg-kit
         env:
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
