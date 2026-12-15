@@ -264,23 +264,6 @@ jobs:
           ndk-version: r26c
           link-to-sdk: true
 
-      # DEBUG sementara: cek apa yang sudah tersedia di runner GitHub Actions
-      # soal Android SDK/cmake, sebelum memutuskan cara install cmake yang
-      # dibutuhkan android.sh (cpu-features NDK pakai CMake, dicari di
-      # $ANDROID_SDK_ROOT/cmake oleh android.sh, bukan di dalam NDK zip itu
-      # sendiri).
-      - name: "DEBUG: cek Android SDK & cmake yang tersedia"
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          echo "--- isi ANDROID_HOME (jika ada) ---"
-          ls -la "$ANDROID_HOME" 2>&1 || true
-          echo "--- cari cmake manapun di sistem ---"
-          which cmake || true
-          find / -maxdepth 6 -iname "cmake" -type d 2>/dev/null || true
-          echo "--- sdkmanager tersedia? ---"
-          which sdkmanager || find / -maxdepth 6 -iname "sdkmanager" 2>/dev/null || true
-
       - name: Clone ffmpeg-kit (sumber script android.sh)
         run: git clone --depth 1 https://github.com/arthenica/ffmpeg-kit.git /tmp/ffmpeg-kit
 
@@ -303,11 +286,19 @@ jobs:
       # toolchain dulu pakai default lengkap -- optimasi ukuran (strip
       # library tidak terpakai) ditunda sampai jalur ini terbukti jalan.
       # `--enable-gpl --enable-x264` tetap wajib untuk H.264 encode.
+      # PENTING: ANDROID_SDK_ROOT SENGAJA TIDAK di-set ke path NDK (beda
+      # dari ANDROID_NDK_ROOT) -- percobaan pertama salah set keduanya ke
+      # path NDK yang sama, akibatnya android.sh (butuh CMake dari paket SDK
+      # `cmake;*`, dicari di `$ANDROID_SDK_ROOT/cmake`) gagal nemu cmake
+      # (NDK zip tidak membundel cmake). Runner GitHub Actions SUDAH punya
+      # Android SDK lengkap + cmake terpasang di `/usr/local/lib/android/sdk`
+      # (variabel `ANDROID_HOME`/`ANDROID_SDK_ROOT` environment runner,
+      # dibiarkan apa adanya, TIDAK di-override) -- ketahuan lewat step
+      # debug yang sempat ditambah sebelumnya (sudah dihapus).
       - name: "Build FFmpeg (arm64-v8a, GPL, default libraries) via android.sh"
         working-directory: /tmp/ffmpeg-kit
         env:
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
-          ANDROID_SDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           ./android.sh \
             --enable-gpl \
