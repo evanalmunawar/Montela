@@ -304,6 +304,17 @@ jobs:
       # (variabel `ANDROID_HOME`/`ANDROID_SDK_ROOT` environment runner,
       # dibiarkan apa adanya, TIDAK di-override) -- ketahuan lewat step
       # debug yang sempat ditambah sebelumnya (sudah dihapus).
+      # `android.sh` build FFmpeg (+x264, +cpu-features) lewat `configure &&
+      # make && make install` DULU ke `prebuilt/android-arm64/ffmpeg/{include,lib}`
+      # -- baru SETELAH itu dia build wrapper JNI (ffmpeg-kit.so) dan
+      # paket Gradle/AAR Kotlin (untuk konsumsi dari Java/Kotlin, yang
+      # TIDAK kita butuhkan sama sekali, kita cuma perlu .so + header C
+      # mentah untuk ffmpeg-sys-next). Percobaan sebelumnya: proses sampai
+      # tahap FFmpeg install SUKSES, lalu gagal di Gradle (JDK runner
+      # terlalu baru untuk Gradle 8.2.1 versi ffmpeg-kit) -- ireleven buat
+      # kita. `|| true` di sini SENGAJA (bukan menyembunyikan bug beneran):
+      # yang divalidasi di step berikutnya adalah apakah `prebuilt/.../ffmpeg`
+      # lengkap, bukan apakah android.sh exit 0 secara keseluruhan.
       - name: "Build FFmpeg (arm64-v8a, GPL, default libraries) via android.sh"
         working-directory: /tmp/ffmpeg-kit
         env:
@@ -313,15 +324,16 @@ jobs:
             --enable-gpl \
             --enable-x264 \
             --disable-arm-v7a --disable-arm-v7a-neon --disable-x86 --disable-x86-64 \
-          || { echo "===== build.log ====="; find . -maxdepth 2 -name "build.log" -exec cat {} \; ; exit 1; }
+          || echo "android.sh keluar non-zero (kemungkinan gagal di tahap Gradle/AAR yang tidak kita perlukan) -- lanjut cek apakah prebuilt FFmpeg-nya tetap lengkap"
 
       - name: Cari hasil build & catat ukuran
         id: find-build
         run: |
           PREBUILT_DIR=$(find /tmp/ffmpeg-kit/prebuilt -maxdepth 1 -type d -name "android-arm64*" | head -1)
           echo "prebuilt_dir=$PREBUILT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Isi $PREBUILT_DIR:"
-          find "$PREBUILT_DIR" -name "*.so" -exec ls -lh {} \; || true
+          echo "Isi $PREBUILT_DIR/ffmpeg:"
+          ls -la "$PREBUILT_DIR/ffmpeg/include" "$PREBUILT_DIR/ffmpeg/lib" || { echo "FFmpeg prebuilt tidak lengkap -- android.sh gagal lebih awal dari yang diharapkan, bukan cuma di tahap Gradle"; exit 1; }
+          find "$PREBUILT_DIR" -name "*.so" -o -name "*.a" | xargs ls -lh || true
           du -sh "$PREBUILT_DIR" || true
 
       # Validasi akhir: coba compile `mobile/rust` dengan feature `ffmpeg`
