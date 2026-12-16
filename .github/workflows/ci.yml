@@ -201,6 +201,8 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           FFMPEG_DIR: /tmp/ffmpeg-kit/prebuilt/android-arm-neon/ffmpeg
         run: |
+          echo "--- DEBUG: isi \$FFMPEG_DIR/lib ---"
+          ls -la "$FFMPEG_DIR/lib" || echo "DIREKTORI TIDAK ADA"
           cargo ndk -o ../android/app/src/main/jniLibs -t armeabi-v7a build --release \
             --features montela-engine-core/ffmpeg
 
