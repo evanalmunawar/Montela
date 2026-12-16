@@ -145,6 +145,12 @@ jobs:
       #   TAPI itu TIDAK relevan buat kita -- kita cuma butuh .so + header
       #   C mentah di `prebuilt/android-*/ffmpeg/{include,lib}` yang sudah
       #   lengkap SEBELUM tahap Gradle itu, makanya `|| echo` bukan `&&`.
+      # `nasm` dibutuhkan x264 KHUSUS untuk assembly x86/x86_64 (arm & arm64
+      # tidak butuh -- makanya ke-2 ABI arm sukses tanpa ini sebelumnya,
+      # baru ketahuan pas giliran x86_64: "(*) nasm command not found").
+      - name: Install nasm (dibutuhkan x264 untuk assembly x86_64)
+        run: sudo apt-get update && sudo apt-get install -y nasm
+
       - name: Clone ffmpeg-kit & build FFmpeg native (3 ABI)
         env:
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
