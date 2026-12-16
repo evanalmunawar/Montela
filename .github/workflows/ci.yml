@@ -158,6 +158,42 @@ jobs:
           git clone --depth 1 https://github.com/arthenica/ffmpeg-kit.git /tmp/ffmpeg-kit
           sed -i 's/-Werror/-Werror -Wno-single-bit-bitfield-constant-conversion -Wno-unused-parameter/' \
             /tmp/ffmpeg-kit/android/jni/Android.mk
+          # Trim ukuran FFmpeg: `android.sh` tidak punya flag CLI
+          # --disable-<library> per-codec (cuma per-arsitektur), jadi
+          # satu-satunya cara mengecilkan build adalah menyisipkan flag
+          # `./configure` langsung ke variabel $CONFIGURE_POSTFIX di script
+          # internal `scripts/android/ffmpeg.sh` (sebelum baris flag
+          # --enable-gpl/--enable-libx264 milik android.sh sendiri
+          # ditambahkan di baris berikutnya, supaya tidak saling override).
+          # `--disable-everything` membuang SEMUA decoder/encoder/
+          # (de)muxer/parser/protocol/filter bawaan FFmpeg, lalu kita
+          # nyalakan manual HANYA yang Montela benar-benar pakai:
+          #   - decoder h264/hevc: baca video source user (H.264 paling
+          #     umum, HEVC ditambahkan karena banyak HP modern -- terutama
+          #     iPhone & flagship Android -- merekam H.265 by default)
+          #   - decoder aac: baca audio dari source video yang sama
+          #   - encoder libx264 + aac: satu-satunya target output Montela
+          #     (export.rs selalu H.264+AAC, lihat docs/decisions.md) --
+          #     WAJIB dideklarasikan terpisah dari decoder lewat
+          #     --enable-encoder (divalidasi lokal: tanpa ini, configure
+          #     tetap sukses tapi "Enabled encoders:" kosong sama sekali --
+          #     --enable-libx264/--enable-gpl TIDAK otomatis menyalakan
+          #     encoder-nya sendiri, cuma menyediakan library-nya)
+          #   - demuxer mov (mencakup mp4/mov/m4a/3gp sekaligus, 1 demuxer
+          #     FFmpeg menangani semua kontainer itu) + matroska (mkv) --
+          #     registry.rs cuma kenal ekstensi mp4/mov/mkv, jadi tidak ada
+          #     kontainer lain yang perlu didukung
+          #   - muxer mp4: satu-satunya format output export.rs
+          #   - parser h264/hevc/aac: wajib menyertai decoder yang sama
+          #     (FFmpeg memisahkan parsing bitstream dari decoding)
+          #   - protocol file: baca/tulis file lokal saja, TIDAK perlu
+          #     network (http/rtmp/dst) sama sekali untuk Montela
+          # Scaler (swscale, RGBA<->YUV420P) & resampler audio TIDAK kena
+          # --disable-everything (keduanya library terpisah, bukan bagian
+          # avcodec/avformat) -- tetap aktif seperti sebelumnya.
+          sed -i 's|CONFIGURE_POSTFIX+=" --enable-gpl"|CONFIGURE_POSTFIX+=" --disable-everything --enable-decoder=h264,hevc,aac --enable-encoder=libx264,aac --enable-parser=h264,hevc,aac --enable-demuxer=mov,matroska --enable-muxer=mp4 --enable-protocol=file --enable-gpl"|' \
+            /tmp/ffmpeg-kit/scripts/android/ffmpeg.sh
+          grep -n "disable-everything" /tmp/ffmpeg-kit/scripts/android/ffmpeg.sh
           cd /tmp/ffmpeg-kit
           ./android.sh \
             --enable-gpl \
@@ -184,6 +220,10 @@ jobs:
             ln -sf "$f" "${f%_neon.so}.so"
           done
           ls -la
+          echo "--- Ukuran total prebuilt FFmpeg per ABI (setelah trim) ---"
+          du -sh /tmp/ffmpeg-kit/prebuilt/android-arm-neon/ffmpeg \
+                 /tmp/ffmpeg-kit/prebuilt/android-arm64/ffmpeg \
+                 /tmp/ffmpeg-kit/prebuilt/android-x86_64/ffmpeg
 
       # Cross-compile mobile/rust/ (crate uniffi, lihat docs/mobile-architecture.md)
       # langsung ke jniLibs/ app Android -- 3 ABI utama (arm64 untuk perangkat

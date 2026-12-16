@@ -357,11 +357,51 @@ Mirror persis pola `engine_commands.rs::engine_export` sisi Tauri (lihat
   via binding uniffi → file MP4 benar-benar ada → `ExportProgressListener`
   benar-benar terpanggil).
 
-### Ukuran FFmpeg Android (belum dioptimasi, ditunda sengaja)
+### Ukuran FFmpeg Android — trimming per-library
 
-Build "full"/belum di-trim: `libavcodec.so` saja ~8.8 MB, total prebuilt
-(FFmpeg+x264+cpu-features) ~20 MB untuk `arm64-v8a` sendiri. Trimming per-
-library butuh edit langsung `scripts/ffmpeg.sh` milik `ffmpeg-kit` (argumen
-`configure`), BUKAN lewat flag CLI `android.sh` (yang cuma punya
-enable/disable per-arsitektur, bukan per-library) — belum dilakukan,
-sengaja ditunda demi memprioritaskan wiring export penuh dulu.
+Build awal ("full", belum di-trim): `libavcodec.so` saja ~8.8 MB, total
+prebuilt (FFmpeg+x264+cpu-features) ~20 MB untuk `arm64-v8a` sendiri.
+`android.sh` TIDAK punya flag CLI `--disable-<library>` per-codec (cuma
+enable/disable per-arsitektur) — jadi trimming dilakukan dengan menyisipkan
+flag `./configure` langsung ke variabel `$CONFIGURE_POSTFIX` di script
+internal `scripts/android/ffmpeg.sh` (lewat `sed` di CI, pola yang sama
+dengan patch clang strict-mode yang sudah ada, bukan file yang dicommit ke
+repo `ffmpeg-kit` sendiri karena itu di-clone fresh tiap run CI).
+
+`--disable-everything` membuang SEMUA decoder/encoder/(de)muxer/parser/
+protocol/filter bawaan FFmpeg (ratusan codec yang tidak pernah dipakai
+Montela — Theora, FLAC, RealMedia, dst), lalu dinyalakan ulang HANYA yang
+benar-benar dibutuhkan:
+
+- **Decoder**: `h264`, `hevc` (H.265 — banyak HP modern, terutama iPhone
+  dan flagship Android, merekam default H.265), `aac`.
+- **Encoder**: `libx264`, `aac` — satu-satunya target output `export.rs`
+  (H.264+AAC, lihat `docs/decisions.md`). **Temuan penting divalidasi
+  lokal**: `--enable-libx264`/`--enable-gpl` (yang sudah dipasang
+  `android.sh` sendiri) TIDAK otomatis menyalakan encoder-nya — tanpa
+  `--enable-encoder=libx264,aac` eksplisit, `./configure` tetap SUKSES tapi
+  "Enabled encoders:" benar-benar kosong (ketahuan lewat validasi lokal di
+  host, bukan di CI Android, sebelum flag ini di-push — lihat di bawah).
+- **Demuxer**: `mov` (satu demuxer FFmpeg ini sekaligus menangani mp4/mov/
+  m4a/3gp — bukan beberapa demuxer terpisah), `matroska` (mkv) — persis
+  mengikuti 3 ekstensi yang dikenal `media/registry.rs::classify_extension`
+  (`mp4`/`mov`/`mkv`), tidak ada kontainer lain yang perlu didukung.
+- **Muxer**: `mp4` — satu-satunya format output `export.rs`.
+- **Parser**: `h264`, `hevc`, `aac` — wajib menyertai decoder yang sama
+  (FFmpeg memisahkan parsing bitstream dari decoding sebagai 2 komponen
+  berbeda).
+- **Protocol**: `file` — baca/tulis file lokal saja, TIDAK butuh network
+  (http/rtmp/dst) sama sekali untuk Montela.
+- `swscale` (convert RGBA↔YUV420P) dan `swresample` (convert sample format
+  audio) TIDAK kena `--disable-everything` — keduanya library terpisah dari
+  avcodec/avformat, tetap aktif seperti sebelumnya, tidak di-filter.
+
+Divalidasi lokal SEBELUM dipush ke CI: `./configure` + `make` FFmpeg dari
+source asli (x86_64 host, bukan cross-compile Android — tapi logic
+enable/disable komponennya identik, independen dari target arsitektur)
+dengan kombinasi flag yang sama persis, mengonfirmasi build sukses dan
+"Enabled encoders: aac, libx264" + "Enabled decoders: aac, h264, hevc" +
+"Enabled demuxers: matroska, mov" + "Enabled muxers: mov, mp4" cocok
+persis seperti yang diharapkan — baru setelah itu diterapkan ke CI
+Android. Ukuran hasil trim ini dicetak di log CI (`du -sh` per ABI setelah
+build) untuk pembanding langsung dengan baseline ~20 MB di atas.
