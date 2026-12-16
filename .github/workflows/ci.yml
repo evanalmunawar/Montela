@@ -172,6 +172,18 @@ jobs:
               exit 1;
             }
           done
+          # KHUSUS varian arm-v7a-neon: ffmpeg-kit menamai .so dengan akhiran
+          # "_neon" (libavcodec_neon.so, dst) untuk membedakan dari varian
+          # arm-v7a non-neon hipotetis -- ffmpeg-sys-next (lewat flag
+          # linker -lavcodec dkk) mengharapkan nama polos tanpa akhiran.
+          # Buat symlink nama polos di direktori yang sama supaya linker
+          # ketemu.
+          echo "--- Buat symlink nama polos untuk .so arm-neon (strip akhiran _neon) ---"
+          cd /tmp/ffmpeg-kit/prebuilt/android-arm-neon/ffmpeg/lib
+          for f in *_neon.so; do
+            ln -sf "$f" "${f%_neon.so}.so"
+          done
+          ls -la
 
       # Cross-compile mobile/rust/ (crate uniffi, lihat docs/mobile-architecture.md)
       # langsung ke jniLibs/ app Android -- 3 ABI utama (arm64 untuk perangkat
