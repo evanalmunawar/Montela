@@ -26,7 +26,7 @@
 //! `.montela` portable lintas platform tanpa konversi, lihat
 //! `project_file.rs`/`projectFile.ts`.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use montela_engine_core::compositor::Compositor;
 use montela_engine_core::media::{Dimensions, SourceRegistry};
@@ -53,6 +53,31 @@ pub enum MontelaError {
     SerializeFailed { detail: String },
     #[error("render gagal: {detail}")]
     RenderFailed { detail: String },
+    /// Export gagal -- bungkus `export::ExportError` dari engine-core (semua
+    /// variannya diratakan jadi satu string `detail`, sama seperti cara
+    /// `engine_commands.rs::engine_export` sisi Tauri memformat error-nya
+    /// lewat `format!("export gagal: {e}")`, supaya pesan yang dilihat
+    /// pengguna Android & desktop konsisten).
+    #[error("export gagal: {detail}")]
+    ExportFailed { detail: String },
+}
+
+/// Callback foreign-trait untuk melaporkan progress export ke sisi Kotlin --
+/// pola `#[uniffi::export(with_foreign)]` persis seperti contoh resmi di
+/// <https://mozilla.github.io/uniffi-rs/0.29/foreign_traits.html>. Kotlin
+/// mengimplementasikan trait ini (mis. untuk update progress bar), lalu
+/// instance-nya diteruskan ke `MontelaEngine::export` sebagai `Arc<dyn
+/// ExportProgressListener>`.
+///
+/// Dua batasan uniffi 0.29 untuk foreign trait yang WAJIB dipatuhi: (1)
+/// setiap method HARUS mengembalikan `Result<_, _>` (uniffi panic kalau sisi
+/// foreign melempar error yang tidak tertangani), (2) semua parameter harus
+/// lewat BY VALUE (referensi tidak didukung lintas boundary foreign-trait
+/// ini) -- karenanya `frame`/`total_frames` di sini bertipe `u64` biasa,
+/// bukan `&u64`.
+#[uniffi::export(with_foreign)]
+pub trait ExportProgressListener: Send + Sync {
+    fn on_progress(&self, frame: u64, total_frames: u64) -> Result<(), MontelaError>;
 }
 
 /// Satu sesi editing di Android: timeline (`Project`) + source media yang
@@ -163,6 +188,99 @@ impl MontelaEngine {
     pub fn duration(&self) -> i64 {
         self.inner.lock().unwrap().project.duration()
     }
+
+    /// Export timeline saat ini jadi satu file MP4 (H.264 + AAC) di
+    /// `output_path` -- path filesystem biasa (mis. direktori cache/files
+    /// khusus app di Android, lihat `Context.getCacheDir()`/
+    /// `getExternalFilesDir()`); menyalin hasilnya ke scoped storage/
+    /// `MediaStore` (kalau dibutuhkan, mis. agar muncul di galeri) adalah
+    /// tanggung jawab sisi Kotlin, di luar cakupan Rust ini -- sama seperti
+    /// `output_path` juga cuma path filesystem biasa di jalur Tauri desktop
+    /// (lihat `engine_commands.rs::engine_export`; native save-dialog yang
+    /// memilih path itu murni logic Tauri/JS, bukan Rust).
+    ///
+    /// Mirror PERSIS pola `engine_commands.rs::engine_export` sisi desktop:
+    /// `SourceRegistry::fork_for_audio()` untuk dapat resolver visual DAN
+    /// resolver audio sebagai dua `&mut` terpisah (lihat dokumentasi method
+    /// itu untuk kenapa dibutuhkan), lalu panggil
+    /// `montela_engine_core::export::export()` yang sama persis dipakai di
+    /// kedua platform native.
+    ///
+    /// `listener` menerima progress lewat `on_progress(frame, total_frames)`
+    /// -- kalau implementasi Kotlin mengembalikan error (mis. export
+    /// dibatalkan user dari UI), error itu SENGAJA diabaikan di sini dan
+    /// bukan menghentikan proses export yang sedang berjalan, persis seperti
+    /// `engine_commands.rs` mengabaikan kegagalan `app.emit(...)` -- hanya
+    /// progress reporting yang berhenti, video yang sedang di-encode tetap
+    /// diselesaikan sampai akhir.
+    pub fn export(
+        &self,
+        output_path: String,
+        width: u32,
+        height: u32,
+        fps: u32,
+        listener: Arc<dyn ExportProgressListener>,
+    ) -> Result<(), MontelaError> {
+        self.export_impl(output_path, width, height, fps, listener)
+    }
+}
+
+// `export_impl` SENGAJA di `impl` block TERPISAH dari `#[uniffi::export]` di
+// atas (bukan method lain di blok yang sama) -- punya 2 definisi `fn
+// export_impl` dengan `#[cfg(feature = "ffmpeg")]`/`#[cfg(not(...))]` yang
+// saling eksklusif di DALAM satu blok `#[uniffi::export]` membuat macro itu
+// meng-expand keduanya sebelum cfg-stripping selesai, menghasilkan item
+// uniffi-scaffolding yang namanya bentrok ("defined multiple times") --
+// tidak masalah kalau keduanya berada di `impl` polos tanpa atribut uniffi
+// sama sekali, seperti di sini.
+impl MontelaEngine {
+    #[cfg(feature = "ffmpeg")]
+    fn export_impl(
+        &self,
+        output_path: String,
+        width: u32,
+        height: u32,
+        fps: u32,
+        listener: Arc<dyn ExportProgressListener>,
+    ) -> Result<(), MontelaError> {
+        use montela_engine_core::export::{self, ExportSettings};
+
+        let mut state = self.inner.lock().unwrap();
+        let mut audio_registry = state.registry.fork_for_audio();
+        let settings = ExportSettings {
+            output_size: Dimensions { width, height },
+            fps,
+            output_path: output_path.into(),
+        };
+
+        let mut on_progress = |frame: u64, total_frames: u64| {
+            let _ = listener.on_progress(frame, total_frames);
+        };
+
+        let EngineState { project, registry, .. } = &mut *state;
+        export::export(project, &settings, registry, &mut audio_registry, Some(&mut on_progress))
+            .map_err(|e| MontelaError::ExportFailed { detail: e.to_string() })
+    }
+
+    /// Stub saat fitur `ffmpeg` tidak aktif (mis. build/test host biasa
+    /// tanpa `--features montela-engine-core/ffmpeg`) -- CI Android SELALU
+    /// mengaktifkan fitur ini (lihat `.github/workflows/ci.yml`), jadi stub
+    /// ini murni supaya crate tetap bisa di-compile & di-test tanpa FFmpeg
+    /// terpasang (mis. `cargo test` lokal tanpa dependency sistem FFmpeg),
+    /// bukan jalur yang akan pernah dipakai di APK Android sungguhan.
+    #[cfg(not(feature = "ffmpeg"))]
+    fn export_impl(
+        &self,
+        _output_path: String,
+        _width: u32,
+        _height: u32,
+        _fps: u32,
+        _listener: Arc<dyn ExportProgressListener>,
+    ) -> Result<(), MontelaError> {
+        Err(MontelaError::ExportFailed {
+            detail: "fitur ffmpeg tidak aktif di build ini -- export tidak tersedia".to_string(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -236,6 +354,71 @@ mod tests {
         let engine = MontelaEngine::new("Test".to_string(), 10, 10);
         let result = engine.load_project_json("bukan json sama sekali {{{".to_string());
         assert!(result.is_err());
+    }
+
+    /// Listener progress yang cuma mencatat tiap panggilan `on_progress` ke
+    /// `Vec` -- dipakai test export untuk memastikan callback foreign-trait
+    /// benar-benar terpanggil (bukan diam-diam di-skip), bukan untuk
+    /// memverifikasi nilai frame/total_frames persis (angka itu bergantung
+    /// FPS internal encoder, sudah diverifikasi lewat test `export.rs`
+    /// sendiri di engine-core).
+    #[cfg(feature = "ffmpeg")]
+    #[derive(Debug)]
+    struct RecordingProgressListener {
+        calls: Mutex<Vec<(u64, u64)>>,
+    }
+
+    #[cfg(feature = "ffmpeg")]
+    impl ExportProgressListener for RecordingProgressListener {
+        fn on_progress(&self, frame: u64, total_frames: u64) -> Result<(), MontelaError> {
+            self.calls.lock().unwrap().push((frame, total_frames));
+            Ok(())
+        }
+    }
+
+    /// Regresi end-to-end Fase 6 sisi Android: `MontelaEngine::export`
+    /// (dengan fitur `ffmpeg` aktif, lihat `[features] ffmpeg` di
+    /// `Cargo.toml`) harus benar-benar menghasilkan file MP4 lewat jalur
+    /// yang PERSIS SAMA dipakai Android sungguhan -- `register_source`
+    /// (bytes in-memory, bukan `register` path-based yang dipakai test
+    /// `export.rs` di engine-core) lalu `export()` lewat uniffi, bukan
+    /// memanggil `montela_engine_core::export::export()` langsung. Test
+    /// korektnes isi video/audio MP4 itu sendiri (durasi, kedua stream ada)
+    /// sudah lengkap di `engine-core/src/export.rs`; test ini fokus pada
+    /// permukaan binding uniffi: `fork_for_audio()` terpanggil dengan benar
+    /// (tidak panic borrow), `ExportProgressListener` foreign-trait
+    /// terpanggil, dan file output benar-benar ada.
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn export_via_uniffi_binding_produces_output_file_and_reports_progress() {
+        use montela_engine_core::timeline::{Clip, Track, TrackKind};
+
+        let engine = MontelaEngine::new("Test Export".to_string(), 16, 16);
+        engine.register_source("img1".to_string(), "png".to_string(), red_png_1x1());
+
+        let mut track = Track::new("v1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "img1", 0, 500_000).unwrap()).unwrap();
+        {
+            let mut state = engine.inner.lock().unwrap();
+            state.project.add_track(track);
+        }
+
+        let output_path = std::env::temp_dir().join("montela_mobile_test_export_via_uniffi.mp4");
+        let _ = std::fs::remove_file(&output_path);
+
+        let listener = Arc::new(RecordingProgressListener { calls: Mutex::new(Vec::new()) });
+
+        engine
+            .export(output_path.to_str().unwrap().to_string(), 16, 16, 10, listener.clone())
+            .expect("export lewat binding uniffi harus berhasil");
+
+        assert!(output_path.exists(), "file output MP4 harus benar-benar dibuat");
+        assert!(
+            !listener.calls.lock().unwrap().is_empty(),
+            "ExportProgressListener::on_progress harus terpanggil minimal sekali"
+        );
+
+        let _ = std::fs::remove_file(&output_path);
     }
 
     /// Regresi: JSON ini harus identik persis dengan yang dipakai

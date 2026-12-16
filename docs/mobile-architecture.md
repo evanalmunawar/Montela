@@ -215,3 +215,153 @@ Sesuai 3 item Fase 4 di `docs/roadmap.md`:
      `docs/assets/logo/montela-app-icon.svg` yang sudah ada (lewat
      `rsvg-convert`, semua density standar: mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi),
      direferensikan di `AndroidManifest.xml`.
+
+## Export native Android (Fase 6) — FFmpeg cross-compile 3 ABI + `MontelaEngine::export`
+
+Menuntaskan item Fase 6 terakhir untuk mobile (equivalent `engine_export`
+Tauri di desktop, lihat `docs/desktop-architecture.md` bagian 5). Dua bagian
+besar: (A) membuat FFmpeg native ter-link untuk 3 ABI Android di CI — risiko
+#1 yang disebut di atas, sebelumnya belum tervalidasi sama sekali — dan (B)
+menyambungkan `engine-core::export::export()` ke permukaan uniffi.
+
+### A. Cross-compile FFmpeg untuk Android (3 ABI, di job `mobile-android`)
+
+**Konteks penting**: FFmpegKit (solusi precompiled FFmpeg-Android yang
+paling dikenal, oleh arthenica) **resmi di-retire 1 April 2025** — binary-nya
+ditarik dari Maven Central. Fork komunitas yang masih ada
+("ffmpegkit-maintained") tidak cukup untuk project ini: cuma `arm64-v8a`
+(hilang `armeabi-v7a`/`x86_64`), dan cuma LGPL (tanpa x264 — tidak bisa
+*encode* H.264, cuma decode). Satu-satunya jalur yang viable: **cross-compile
+sendiri dari source**, memakai script build `android.sh` milik
+`arthenica/ffmpeg-kit` (ada di root repo itu, bukan di subdirektori) dengan
+flag `--enable-gpl --enable-x264`. **Konsekuensi lisensi: build FFmpeg
+Android project ini sekarang GPL** (karena x264), berbeda dari build FFmpeg
+desktop yang mungkin dikonfigurasi lebih permisif — perlu diperhatikan kalau
+nanti distribusi APK dipertimbangkan ulang dari sisi lisensi.
+
+Kombinasi `ffmpeg-sys-next` + `cargo-ndk` + FFmpeg hasil build `ffmpeg-kit`
+ini belum pernah divalidasi siapa pun sebelumnya (tidak ada issue/discussion
+GitHub yang membahas kombinasi persis ini) — seluruh langkah di bawah
+ditemukan lewat trial-and-error di CI, bukan mengikuti panduan yang sudah
+ada.
+
+Urutan build di job `mobile-android` (`.github/workflows/ci.yml`):
+
+1. **NDK dipin ke `r26c`** (bukan `r27c` yang dipakai sebelumnya murni untuk
+   Rust cross-compile) — dipilih karena patch clang strict-mode di bawah
+   divalidasi khusus terhadap r26c; NDK yang sama dipakai baik untuk build
+   FFmpeg maupun `cargo ndk` supaya tidak ada mismatch toolchain antar 2
+   versi NDK berbeda dalam satu job.
+2. **`nasm` di-install** (`apt-get install -y nasm`) — dibutuhkan x264 untuk
+   assembly SIMD x86/x86_64 (arm/arm64 tidak butuh). Hilang secara default
+   di runner, gejalanya `x264: failed` tanpa pesan jelas sampai `build.log`
+   di-dump eksplisit ("(*) nasm command not found").
+3. **`ANDROID_SDK_ROOT` TIDAK di-override** — percobaan pertama salah
+   mengarahkannya ke path NDK (sama dengan `ANDROID_NDK_ROOT`), merusak
+   lookup CMake dependency `cpu-features` (`android.sh` mencarinya khusus di
+   `$ANDROID_SDK_ROOT/cmake`). Runner GitHub Actions sudah punya Android SDK
+   lengkap (termasuk cmake) ter-pre-install dengan env var sudah benar — cuma
+   `ANDROID_NDK_ROOT` yang perlu di-set manual (ke path output
+   `nttld/setup-ndk`).
+4. **Clone `arthenica/ffmpeg-kit`**, patch `android/jni/Android.mk` lewat
+   `sed` menambahkan `-Wno-single-bit-bitfield-constant-conversion
+   -Wno-unused-parameter` ke setiap baris yang mengandung `-Werror` (bukan
+   substring CFLAGS spesifik — percobaan pertama yang menyasar string persis
+   salah match ke modul yang tidak bermasalah, modul yang sungguhan gagal
+   compile punya variabel CFLAGS berbeda) — dibutuhkan karena clang
+   strict-mode di NDK r26c+ menolak satu inisialisasi bit-field di
+   `fftools_ffmpeg_mux_init.c` yang dulunya cuma warning.
+5. **`./android.sh --enable-gpl --enable-x264 --disable-arm-v7a
+   --disable-x86`** — nama arsitektur di flag CLI `android.sh` BEDA dari
+   konvensi Rust/Android biasa (`arm-v7a`/`arm-v7a-neon`/`arm64-v8a`/
+   `x86`/`x86-64`, bukan `armeabi-v7a`/`x86_64`); tidak ada flag
+   `--disable-<library>` per-codec di level CLI ini (cuma per-arsitektur) —
+   jadi build FFmpeg saat ini masih "full"/belum di-trim ukurannya (optimasi
+   ukuran sengaja ditunda, lihat bagian Risiko). Tahap akhir `android.sh`
+   (packaging AAR Kotlin/Gradle) SENGAJA dibiarkan gagal (`|| echo ...`
+   bukan `&&`/exit 1) karena tidak relevan — cuma native `.so` + header C
+   yang dibutuhkan (sudah lengkap sebelum tahap ini lewat `make install`),
+   dan tahap AAR itu reliably gagal di runner karena mismatch versi
+   JDK/Gradle bundled ("Unsupported class file major version 69").
+6. **Fix nama file `_neon`**: output `arm-v7a-neon` dari `ffmpeg-kit`
+   menamai `.so`-nya dengan suffix `_neon` (mis. `libavcodec_neon.so`),
+   sementara `ffmpeg-sys-next` meng-generate flag linker nama polos
+   (`-lavcodec`) — fix: symlink yang menghapus suffix
+   (`for f in *_neon.so; do ln -sf "$f" "${f%_neon.so}.so"; done`) di
+   `prebuilt/android-arm-neon/ffmpeg/lib`. Ketahuan lewat `ld.lld: error:
+   unable to find library` khusus untuk ABI ini saja (arm64-v8a & x86_64
+   tidak kena masalah ini).
+7. **3 `cargo ndk` invocation TERPISAH** (bukan satu command `-t arm64-v8a -t
+   armeabi-v7a -t x86_64` seperti sebelum FFmpeg ada) — karena
+   `ffmpeg-sys-next`'s `build.rs` baca `FFMPEG_DIR` untuk SATU target ABI per
+   invocation, dan tiap ABI build FFmpeg ke direktori `prebuilt/` terpisah.
+   Tiap step set `FFMPEG_DIR` ke direktori yang sesuai
+   (`prebuilt/android-{arm-neon,arm64,x86_64}/ffmpeg`), tambahkan
+   `--features montela-engine-core/ffmpeg` (unifikasi fitur cargo lewat CLI,
+   valid walau `mobile/rust` sendiri juga sudah punya passthrough feature
+   `ffmpeg` sendiri di `Cargo.toml`), tetap tulis ke `jniLibs/` yang sama
+   (semua ABI gabung di satu tree untuk APK akhir).
+
+Hasil akhir divalidasi hijau di CI (semua 8 job termasuk `mobile-android`
+dengan 3 ABI FFmpeg penuh) sebelum lanjut ke bagian B.
+
+### B. `MontelaEngine::export` — permukaan uniffi untuk export native
+
+Mirror persis pola `engine_commands.rs::engine_export` sisi Tauri (lihat
+`docs/desktop-architecture.md`), disesuaikan untuk boundary uniffi:
+
+- **Progress callback lewat foreign trait** (bukan event Tauri):
+  `#[uniffi::export(with_foreign)] trait ExportProgressListener { fn
+  on_progress(&self, frame: u64, total_frames: u64) -> Result<(),
+  MontelaError>; }`. Kotlin mengimplementasikan trait ini, Rust menerimanya
+  sebagai `Arc<dyn ExportProgressListener>`. Dua batasan uniffi 0.29 untuk
+  foreign trait: tiap method WAJIB `Result<_, _>` (uniffi panic kalau sisi
+  foreign melempar error tak tertangani), dan semua parameter WAJIB by
+  value (referensi tidak didukung lintas boundary ini). Kegagalan
+  `on_progress` (mis. Kotlin membatalkan export) SENGAJA diabaikan di dalam
+  closure Rust yang membungkusnya (`let _ = listener.on_progress(...)`) —
+  cuma progress reporting yang berhenti, encode yang sedang berjalan tetap
+  diselesaikan, identik dengan `engine_export` mengabaikan kegagalan
+  `app.emit(...)`.
+- **`fork_for_audio()`** dipakai identik dengan jalur Tauri, untuk masalah
+  borrow checker yang sama (butuh `&mut dyn SourceResolver` DAN `&mut dyn
+  AudioSourceResolver` simultan dari satu `SourceRegistry`).
+- **Error** dibungkus varian baru `MontelaError::ExportFailed { detail:
+  String }` (`e.to_string()` dari `export::ExportError`), konsisten dengan
+  konvensi field `detail` (bukan `message`) yang sudah ada di file ini.
+- **`export_impl` di `impl` block TERPISAH** dari blok `#[uniffi::export]`
+  utama — dua definisi `fn export_impl` yang saling eksklusif lewat
+  `#[cfg(feature = "ffmpeg")]`/`#[cfg(not(...))]` DI DALAM satu blok
+  `#[uniffi::export]` membuat macro itu meng-expand keduanya sebelum
+  cfg-stripping selesai, menghasilkan item scaffolding uniffi dengan nama
+  bentrok ("defined multiple times") — fix: pindahkan `export_impl` ke
+  `impl MontelaEngine` polos (tanpa atribut uniffi) yang terpisah, dipanggil
+  dari method `export` publik (satu-satunya yang diekspos lewat
+  `#[uniffi::export]`).
+- **Feature passthrough** `[features] ffmpeg =
+  ["montela-engine-core/ffmpeg"]` ditambahkan di `mobile/rust/Cargo.toml`
+  untuk kejelasan manifest, walau CI sebenarnya sudah berfungsi tanpa ini
+  lewat sintaks unifikasi `--features montela-engine-core/ffmpeg` langsung
+  dari CLI.
+- **`output_path` murni path filesystem** (sama seperti sisi Tauri) — sisi
+  Kotlin bertanggung jawab menyediakan path yang bisa ditulis (mis.
+  `Context.getCacheDir()`/`getExternalFilesDir()`) dan, kalau perlu muncul di
+  galeri/scoped storage, menyalin hasilnya ke `MediaStore` setelah export
+  selesai — di luar cakupan Rust ini sama sekali.
+- Divalidasi: `cargo test`/`cargo clippy --all-targets -- -D warnings` clean
+  TANPA fitur `ffmpeg` (stub `export_impl` mengembalikan `ExportFailed` yang
+  jelas, 6 test lama tetap pass, tanpa warning dead-code berkat `#[cfg]` yang
+  konsisten di helper test), DAN `cargo test --features ffmpeg`/`cargo
+  clippy --all-targets --features ffmpeg -- -D warnings` juga clean (7 test
+  termasuk satu test baru end-to-end: `register_source` bytes → `export()`
+  via binding uniffi → file MP4 benar-benar ada → `ExportProgressListener`
+  benar-benar terpanggil).
+
+### Ukuran FFmpeg Android (belum dioptimasi, ditunda sengaja)
+
+Build "full"/belum di-trim: `libavcodec.so` saja ~8.8 MB, total prebuilt
+(FFmpeg+x264+cpu-features) ~20 MB untuk `arm64-v8a` sendiri. Trimming per-
+library butuh edit langsung `scripts/ffmpeg.sh` milik `ffmpeg-kit` (argumen
+`configure`), BUKAN lewat flag CLI `android.sh` (yang cuma punya
+enable/disable per-arsitektur, bukan per-library) — belum dilakukan,
+sengaja ditunda demi memprioritaskan wiring export penuh dulu.
