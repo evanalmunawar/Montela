@@ -25,14 +25,14 @@ function Landing() {
 
       <section className="home__hero">
         <div className="home__hero-copy">
-          <h1>Edit video selevel studio, langsung di browser.</h1>
+          <h1>Edit video selevel studio, di mana pun kamu kerja.</h1>
           <p>
             Montela adalah editor video gratis dengan engine render sendiri, dibangun dari nol dengan
-            Rust dan WebAssembly. Tanpa instalasi, tanpa watermark, tanpa langganan.
+            Rust. Tersedia di browser, desktop, dan Android -- tanpa watermark, tanpa langganan.
           </p>
           <div className="home__hero-actions">
             <Link to="/dashboard" className="home__cta-primary">
-              Mulai proyek baru
+              Mulai di browser
             </Link>
             <span className="home__hero-note">Tidak perlu akun. Proyek tersimpan di perangkatmu.</span>
           </div>
@@ -79,7 +79,7 @@ function LogoMark() {
           <stop offset="1" stopColor="#81d4fa" />
         </linearGradient>
       </defs>
-      <rect width="512" height="512" rx="112" fill="#010615" />
+      <rect width="512" height="512" rx="112" fill="#0b0e16" />
       <path transform="translate(-22 0)" fill="url(#montelaGrad)" d="M140 112Q140 82 168 97L308 177 222 415 168 415Q140 415 140 388zM340 143l66 38q34 25 0 50L260 392z" />
     </svg>
   )
@@ -142,9 +142,9 @@ function Waveform() {
 function PanelIconLayers() {
   return (
     <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-      <path d="M16 4 L28 10 L16 16 L4 10 Z" fill="none" stroke="#14B8A6" strokeWidth="2" strokeLinejoin="round" />
-      <path d="M4 16 L16 22 L28 16" fill="none" stroke="#14B8A6" strokeWidth="2" strokeLinejoin="round" opacity="0.6" />
-      <path d="M4 22 L16 28 L28 22" fill="none" stroke="#14B8A6" strokeWidth="2" strokeLinejoin="round" opacity="0.35" />
+      <path d="M16 4 L28 10 L16 16 L4 10 Z" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinejoin="round" />
+      <path d="M4 16 L16 22 L28 16" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinejoin="round" opacity="0.6" />
+      <path d="M4 22 L16 28 L28 22" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinejoin="round" opacity="0.35" />
     </svg>
   )
 }
@@ -152,10 +152,10 @@ function PanelIconLayers() {
 function PanelIconEngine() {
   return (
     <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-      <rect x="12" y="12" width="8" height="8" rx="1.5" fill="none" stroke="#6366F1" strokeWidth="2" />
+      <rect x="12" y="12" width="8" height="8" rx="1.5" fill="none" stroke="#81d4fa" strokeWidth="2" />
       <path
         d="M16 4 V9 M16 23 V28 M4 16 H9 M23 16 H28 M8 8 L11 11 M21 21 L24 24 M24 8 L21 11 M11 21 L8 24"
-        stroke="#6366F1"
+        stroke="#81d4fa"
         strokeWidth="2"
         strokeLinecap="round"
       />
@@ -166,9 +166,9 @@ function PanelIconEngine() {
 function PanelIconExport() {
   return (
     <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-      <path d="M16 4 V20" stroke="#14B8A6" strokeWidth="2" strokeLinecap="round" />
-      <path d="M9 13 L16 20 L23 13" fill="none" stroke="#14B8A6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M5 24 H27 V28 H5 Z" fill="#14B8A6" opacity="0.25" />
+      <path d="M16 4 V20" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" />
+      <path d="M9 13 L16 20 L23 13" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M5 24 H27 V28 H5 Z" fill="#3b82f6" opacity="0.25" />
     </svg>
   )
 }

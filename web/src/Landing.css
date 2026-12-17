@@ -2,26 +2,36 @@
  * Beranda aplikasi -- dark studio theme (bukan gradient flat generik),
  * dirancang supaya halaman ini sendiri terasa seperti cuplikan dari dalam
  * aplikasi editor, bukan landing marketing yang menjelaskan dari luar.
- * Palet diturunkan dari logo (docs/assets/logo/): teal #14B8A6, indigo
- * #6366F1, dasar near-black kebiruan #0A0E14 (bukan #111/#0B0B0B generik).
+ * Palet diselaraskan dengan logo baru (docs/assets/logo/, gradient
+ * #3B82F6 -> #81D4FA) dan senada dengan token MEA Ecosystem secara nuansa
+ * (biru sebagai aksen tunggal, bukan teal+indigo lagi) -- TAPI sengaja
+ * tidak mengimpor variable --mea-* mentah-mentah: Montela project
+ * terpisah dari MEA Ecosystem, jadi nama variable & nilai dasarnya
+ * sendiri (mis. --home-bg sedikit lebih netral dibanding --mea-bg yang
+ * navy pekat #010615), cukup senada bukan identik.
+ *
+ * Variable di-prefix & di-scope ke `.home` (bukan :root global) supaya
+ * tidak bocor/bentrok ke halaman lain (mis. Dashboard.tsx) yang mungkin
+ * punya definisi token warnanya sendiri.
  */
 
-:root {
-  --ink: #f8fafc;
-  --ink-dim: #94a3b8;
-  --ink-faint: #64748b;
-  --bg: #0a0e14;
-  --surface: #121722;
-  --surface-raised: #1a202c;
-  --border: #242c3a;
-  --teal: #14b8a6;
-  --indigo: #6366f1;
+.home {
+  --home-ink: #f8fafc;
+  --home-ink-dim: #9aa3b2;
+  --home-ink-faint: #666f80;
+  --home-bg: #0b0e16;
+  --home-surface: #12161f;
+  --home-surface-raised: #1a1f2b;
+  --home-border: #252b38;
+  --home-accent: #3b82f6;
+  --home-accent-light: #81d4fa;
+  --home-accent-hover: #60a5fa;
 }
 
 .home {
   min-height: 100vh;
-  background: var(--bg);
-  color: var(--ink);
+  background: var(--home-bg);
+  color: var(--home-ink);
   font-family: 'Inter', system-ui, sans-serif;
   display: flex;
   flex-direction: column;
@@ -41,7 +51,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 1.25rem clamp(1.25rem, 4vw, 3rem);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--home-border);
 }
 
 .home__brand {
@@ -54,19 +64,19 @@
 }
 
 .home__nav-cta {
-  color: var(--ink);
+  color: var(--home-ink);
   text-decoration: none;
   font-size: 0.9rem;
   font-weight: 500;
   padding: 0.5rem 1.1rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--home-border);
   border-radius: 0.4rem;
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 
 .home__nav-cta:hover {
-  border-color: var(--teal);
-  color: var(--teal);
+  border-color: var(--home-accent);
+  color: var(--home-accent);
 }
 
 /* ---------- Hero ---------- */
@@ -101,7 +111,7 @@
 .home__hero-copy p {
   font-size: 1.05rem;
   line-height: 1.6;
-  color: var(--ink-dim);
+  color: var(--home-ink-dim);
   margin: 0 0 1.75rem;
   max-width: 42ch;
 }
@@ -115,8 +125,8 @@
 
 .home__cta-primary {
   display: inline-block;
-  background: var(--teal);
-  color: #04221d;
+  background: var(--home-accent);
+  color: #f8fafc;
   font-weight: 700;
   font-size: 1rem;
   padding: 0.85rem 1.75rem;
@@ -126,7 +136,7 @@
 }
 
 .home__cta-primary:hover {
-  background: #2dd4bf;
+  background: var(--home-accent-hover);
 }
 
 .home__cta-primary:active {
@@ -135,14 +145,14 @@
 
 .home__hero-note {
   font-size: 0.85rem;
-  color: var(--ink-faint);
+  color: var(--home-ink-faint);
 }
 
 /* ---------- Mockup timeline ---------- */
 
 .timeline-mock {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--home-surface);
+  border: 1px solid var(--home-border);
   border-radius: 0.75rem;
   overflow: hidden;
   box-shadow: 0 1.5rem 3rem -1rem rgba(0, 0, 0, 0.5);
@@ -154,14 +164,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--home-border);
 }
 
 .timeline-mock__preview-frame {
   width: 78%;
   aspect-ratio: 16 / 9;
   border-radius: 0.35rem;
-  background: linear-gradient(135deg, var(--teal) 0%, var(--indigo) 100%);
+  background: linear-gradient(135deg, var(--home-accent) 0%, var(--home-accent-light) 100%);
   position: relative;
   opacity: 0.85;
 }
@@ -192,13 +202,13 @@
   display: flex;
   align-items: center;
   font-size: 0.68rem;
-  color: var(--ink-faint);
+  color: var(--home-ink-faint);
 }
 
 .timeline-mock__track-lane {
   position: relative;
   flex: 1;
-  background: var(--surface-raised);
+  background: var(--home-surface-raised);
   border-radius: 0.3rem;
 }
 
@@ -230,7 +240,7 @@
 }
 
 .timeline-mock__waveform rect {
-  fill: var(--teal);
+  fill: var(--home-accent);
   opacity: 0.8;
 }
 
@@ -263,12 +273,12 @@
   max-width: 82rem;
   margin: 0 auto;
   width: 100%;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--home-border);
 }
 
 .home__panel {
   padding: clamp(2rem, 4vw, 2.75rem) clamp(1.25rem, 3vw, 2.25rem);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--home-border);
 }
 
 .home__panel:last-child {
@@ -289,7 +299,7 @@
 .home__panel p {
   font-size: 0.9rem;
   line-height: 1.55;
-  color: var(--ink-dim);
+  color: var(--home-ink-dim);
   margin: 0;
 }
 
@@ -300,19 +310,19 @@
   align-items: center;
   justify-content: space-between;
   padding: 1.25rem clamp(1.25rem, 4vw, 3rem);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--home-border);
   font-size: 0.82rem;
-  color: var(--ink-faint);
+  color: var(--home-ink-faint);
 }
 
 .home__footer a {
-  color: var(--ink-faint);
+  color: var(--home-ink-faint);
   text-decoration: none;
   transition: color 0.15s ease;
 }
 
 .home__footer a:hover {
-  color: var(--teal);
+  color: var(--home-accent);
 }
 
 /* ---------- Responsive ---------- */
@@ -333,7 +343,7 @@
 
   .home__panel {
     border-right: none;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--home-border);
   }
 
   .home__panel:last-child {
