@@ -1,14 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
-  <!-- Varian monochrome/outline untuk dark background: putih solid, tanpa gradient -->
-  <g transform="translate(120 120) rotate(-12) translate(-78 -56)">
-    <rect x="0" y="0" width="156" height="112" rx="18" fill="none" stroke="#ffffff" stroke-width="6" stroke-opacity="0.55"/>
-  </g>
-
-  <g transform="translate(120 120) rotate(12) translate(-78 -56)">
-    <rect x="0" y="0" width="156" height="112" rx="18" fill="none" stroke="#ffffff" stroke-width="6"/>
-    <path d="M 62 36 L 62 76 L 98 56 Z" fill="#ffffff"/>
-    <circle cx="140" cy="20" r="5" fill="#ffffff"/>
-    <circle cx="140" cy="56" r="5" fill="#ffffff"/>
-    <circle cx="140" cy="92" r="5" fill="#ffffff"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs><linearGradient id="montelaGrad" gradientUnits="userSpaceOnUse" x1="140" y1="0" x2="422" y2="0"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#81d4fa"/></linearGradient></defs>
+  
+  <g transform="translate(-22 0)"><path fill="#ffffff" d="M140 112Q140 82 168 97L308 177 222 415 168 415Q140 415 140 388zM340 143l66 38q34 25 0 50L260 392z"/></g>
 </svg>

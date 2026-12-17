@@ -69,16 +69,18 @@ function Landing() {
   )
 }
 
-/** Mark logo kecil di nav -- 2 bentuk overlapping clip, simplifikasi dari docs/assets/logo/. */
+/** Mark logo kecil di nav -- tombol play terbelah (splice), sama dengan docs/assets/logo/. */
 function LogoMark() {
   return (
-    <svg width="28" height="28" viewBox="0 0 240 240" aria-hidden="true">
-      <g transform="translate(120 120) rotate(-12) translate(-78 -56)">
-        <rect x="0" y="0" width="156" height="112" rx="18" fill="#0E7490" />
-      </g>
-      <g transform="translate(120 120) rotate(10) translate(-70 -60)">
-        <rect x="0" y="0" width="140" height="120" rx="18" fill="#14B8A6" />
-      </g>
+    <svg width="28" height="28" viewBox="0 0 512 512" aria-hidden="true">
+      <defs>
+        <linearGradient id="montelaGrad" gradientUnits="userSpaceOnUse" x1="140" y1="0" x2="422" y2="0">
+          <stop offset="0" stopColor="#3b82f6" />
+          <stop offset="1" stopColor="#81d4fa" />
+        </linearGradient>
+      </defs>
+      <rect width="512" height="512" rx="112" fill="#010615" />
+      <path transform="translate(-22 0)" fill="url(#montelaGrad)" d="M140 112Q140 82 168 97L308 177 222 415 168 415Q140 415 140 388zM340 143l66 38q34 25 0 50L260 392z" />
     </svg>
   )
 }
