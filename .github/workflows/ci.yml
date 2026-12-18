@@ -393,10 +393,6 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri
-
       # Dependency sistem Tauri untuk Linux (GTK/WebKit/dkk) -- sama paket
       # yang divalidasi lokal di environment dev (lihat
       # docs/desktop-architecture.md), ditambah patchelf/xdg-utils yang
@@ -484,6 +480,26 @@ jobs:
         run: |
           brew install ffmpeg@7 pkg-config
           echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+          # File .pc pkg-config nyimpen libdir ABSOLUT ke folder Cellar yang
+          # include revision bottle (mis. .../Cellar/ffmpeg@7/7.1.6_1/lib),
+          # BUKAN cuma symlink stabil /opt/homebrew/opt/ffmpeg@7. Kalau
+          # Homebrew bump versi/revision formula di antara dua run CI
+          # (terjadi 2026-12-18: 7.1.6 -> 7.1.6_1), rust-cache yang sudah
+          # nyimpen hasil compile build.rs ffmpeg-sys-next dari run
+          # sebelumnya TIDAK otomatis invalidate -- cargo tetap pakai OUT_DIR
+          # lama yang masih nunjuk ke folder Cellar versi lama yang sudah
+          # tidak ada, bikin linker gagal nyari -lavutil dkk. Simpan versi
+          # persis yang kepasang supaya dipakai sebagai cache-bust di bawah.
+          echo "FFMPEG_BREW_VERSION=$(brew list --versions ffmpeg@7)" >> "$GITHUB_ENV"
+
+      # Sengaja ditaruh SETELAH install FFmpeg (bukan di awal job seperti job
+      # lain) supaya cache-bust bisa menyertakan versi FFmpeg yang baru saja
+      # ter-install di runner INI -- kalau rust-cache dipasang sebelum tahu
+      # versi itu, key-nya tidak bisa ikut berubah saat Homebrew bump versi.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          cache-bust: ${{ matrix.platform == 'macos-latest' && env.FFMPEG_BREW_VERSION || '' }}
 
       - uses: actions/setup-node@v4
         with:
