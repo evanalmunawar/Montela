@@ -24,6 +24,17 @@
   overflow: hidden;
 }
 
+/* Keyboard focus terlihat jelas di seluruh kontrol editor (tombol, select,
+   input, range) -- cuma muncul saat navigasi keyboard (:focus-visible),
+   tidak mengganggu klik mouse biasa. */
+.studio button:focus-visible,
+.studio select:focus-visible,
+.studio input:focus-visible,
+.studio a:focus-visible {
+  outline: 2px solid var(--studio-accent-light);
+  outline-offset: 2px;
+}
+
 .studio__header {
   display: flex;
   align-items: center;
@@ -287,7 +298,20 @@
 .timeline__track-lane {
   position: relative;
   flex: 1;
-  background: rgba(255, 255, 255, 0.08);
+  min-height: 56px;
+  /* Garis grid tiap 60px = tiap 1 detik, SELARAS dengan konstanta
+     PIXELS_PER_SECOND = 60 di Timeline.tsx (penempatan clip dihitung dari
+     konstanta itu). Kalau konstanta itu berubah, nilai di sini juga harus
+     ikut berubah supaya grid tetap pas dengan posisi clip sungguhan. */
+  background:
+    repeating-linear-gradient(
+      to right,
+      rgba(255, 255, 255, 0.06) 0,
+      rgba(255, 255, 255, 0.06) 1px,
+      transparent 1px,
+      transparent 60px
+    ),
+    rgba(255, 255, 255, 0.05);
   border-radius: 0.25rem;
 }
 
@@ -326,15 +350,15 @@
   flex-direction: column;
   gap: 0.25rem;
   font-size: 0.8rem;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--studio-ink-dim);
   text-align: left;
 }
 
 .export-button__options select,
 .export-button__custom-resolution input {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
   border-radius: 0.4rem;
   padding: 0.35rem 0.5rem;
   font-size: 0.85rem;
@@ -749,16 +773,16 @@
   flex-direction: column;
   gap: 0.25rem;
   font-size: 0.8rem;
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--studio-ink-dim);
   flex: 1;
 }
 
 .text-editor__field input,
 .text-editor__field textarea,
 .text-editor__field select {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: white;
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
   border-radius: 0.4rem;
   padding: 0.35rem 0.5rem;
   font-size: 0.85rem;
@@ -868,9 +892,9 @@
 
 .clip-properties-panel__row select,
 .clip-properties-panel__row input {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: white;
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
   border-radius: 0.4rem;
   padding: 0.35rem 0.5rem;
   font-size: 0.85rem;
@@ -900,13 +924,13 @@
 
 .keyframe-editor__label {
   font-size: 0.8rem;
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--studio-ink-dim);
 }
 
 .keyframe-editor__header button {
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: white;
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
   border-radius: 0.4rem;
   padding: 0.2rem 0.5rem;
   font-size: 0.7rem;
