@@ -489,17 +489,26 @@ jobs:
           # sebelumnya TIDAK otomatis invalidate -- cargo tetap pakai OUT_DIR
           # lama yang masih nunjuk ke folder Cellar versi lama yang sudah
           # tidak ada, bikin linker gagal nyari -lavutil dkk. Simpan versi
-          # persis yang kepasang supaya dipakai sebagai cache-bust di bawah.
+          # persis yang kepasang supaya dipakai di cache key rust-cache di bawah.
           echo "FFMPEG_BREW_VERSION=$(brew list --versions ffmpeg@7)" >> "$GITHUB_ENV"
 
       # Sengaja ditaruh SETELAH install FFmpeg (bukan di awal job seperti job
-      # lain) supaya cache-bust bisa menyertakan versi FFmpeg yang baru saja
+      # lain) supaya cache key bisa menyertakan versi FFmpeg yang baru saja
       # ter-install di runner INI -- kalau rust-cache dipasang sebelum tahu
       # versi itu, key-nya tidak bisa ikut berubah saat Homebrew bump versi.
+      #
+      # CATATAN: percobaan pertama pakai input `cache-bust` GAGAL DIAM-DIAM --
+      # Swatinem/rust-cache@v2 tidak punya input bernama itu (cuma muncul
+      # sebagai '##[warning] Unexpected input(s)' di log CI, bukan error
+      # keras), jadi nilainya diabaikan total dan cache key tidak pernah
+      # benar-benar berubah walau Homebrew bump versi FFmpeg lagi. Input yang
+      # BENAR untuk menyertakan env var ke fingerprint cache key adalah
+      # `env-vars` (daftar NAMA env var, dipisah koma/spasi -- bukan nilainya
+      # langsung).
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
-          cache-bust: ${{ matrix.platform == 'macos-latest' && env.FFMPEG_BREW_VERSION || '' }}
+          env-vars: FFMPEG_BREW_VERSION
 
       - uses: actions/setup-node@v4
         with:
