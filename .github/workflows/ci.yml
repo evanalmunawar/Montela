@@ -195,6 +195,16 @@ jobs:
             /tmp/ffmpeg-kit/scripts/android/ffmpeg.sh
           grep -n "disable-everything" /tmp/ffmpeg-kit/scripts/android/ffmpeg.sh
           cd /tmp/ffmpeg-kit
+          # CMAKE_POLICY_VERSION_MINIMUM: runner GitHub Actions sudah ikut
+          # CMake versi baru yang MEMBUANG dukungan untuk
+          # `cmake_minimum_required` versi lama (< 3.5) -- salah satu
+          # dependency yang di-vendor ffmpeg-kit (mis. x264) masih pakai
+          # CMakeLists.txt lawas, jadi configure-nya gagal duluan sebelum
+          # sempat masuk ke FFmpeg sendiri. Env var ini dibaca CMake >= 3.31
+          # untuk tetap menerima project lama tanpa perlu tahu persis script
+          # internal mana yang memanggil cmake (ffmpeg-kit punya banyak
+          # layer shell script bawaan, lihat upstream repo).
+          export CMAKE_POLICY_VERSION_MINIMUM=3.5
           ./android.sh \
             --enable-gpl \
             --enable-x264 \
