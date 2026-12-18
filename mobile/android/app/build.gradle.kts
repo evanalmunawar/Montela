@@ -40,6 +40,68 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    // Signing config untuk build release -- SELALU dibaca dari env var
+    // (bukan hardcode path/password di repo), supaya keystore asli (dibuat
+    // 2026-12-19, disimpan terpisah oleh Kudo) tidak pernah masuk git.
+    // CI (lihat .github/workflows/ci.yml job mobile-android) men-decode
+    // secret ANDROID_KEYSTORE_BASE64 jadi file sebelum step build, lalu
+    // mengisi 3 env var di bawah dari secret lain.
+    //
+    // Kalau env var ini TIDAK ada (mis. build lokal developer tanpa akses ke
+    // secret CI), signingConfig release sengaja di-skip (lihat blok
+    // buildTypes di bawah) -- assembleRelease tetap bisa jalan lokal untuk
+    // keperluan testing, hasilnya cuma APK unsigned yang tidak bisa
+    // diinstall langsung ke device tanpa di-sign manual dulu.
+    val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+    val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+    val hasReleaseSigningEnv = !releaseKeystorePath.isNullOrBlank() &&
+        !releaseKeystorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    if (hasReleaseSigningEnv) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (hasReleaseSigningEnv) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
+    // Split APK per-ABI (arm64-v8a, armeabi-v7a, x86_64) -- MENGGANTIKAN 1
+    // APK universal yang sebelumnya menggabung ke-3 .so native (FFmpeg +
+    // engine Rust) sekaligus, bikin ukuran APK jauh lebih besar dari
+    // perlu untuk device manapun (device ARM64 modern tetap ikut membawa
+    // .so armeabi-v7a & x86_64 yang tidak pernah dipakai). Dengan splits
+    // ini, Gradle menghasilkan 1 APK terpisah PER ABI, masing-masing hanya
+    // berisi .so untuk ABI itu saja.
+    //
+    // `universalApk = false` -- sengaja TIDAK menghasilkan APK universal
+    // tambahan (akan menggandakan waktu build CI tanpa kepakai, karena
+    // user selalu didistribusikan 3 APK per-ABI lewat android.zip, lihat
+    // ci.yml).
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
+        }
+    }
 }
 
 dependencies {

@@ -317,26 +317,59 @@ jobs:
         working-directory: mobile/android
         run: gradle wrapper --gradle-version "$(gradle --version | sed -n 's/^Gradle //p')"
 
-      - name: Build APK debug
-        working-directory: mobile/android
-        run: ./gradlew assembleDebug --no-daemon
+      # Decode keystore release dari secret ANDROID_KEYSTORE_BASE64 ke file
+      # sementara di $RUNNER_TEMP (bukan di working directory repo -- supaya
+      # tidak pernah ketulis/ke-commit tidak sengaja). 4 env var di bawah
+      # dibaca langsung oleh signingConfigs.create("release") di
+      # mobile/android/app/build.gradle.kts (lihat komentar di sana).
+      #
+      # Kalau salah satu/semua secret belum di-set di repo (mis. belum
+      # sempat ditambahkan Kudo), step ini SENGAJA tidak gagal keras --
+      # `base64 -d` dari string kosong cuma menghasilkan file kosong, dan
+      # build.gradle.kts sendiri yang mendeteksi env var kosong lalu skip
+      # signing config (APK release jadi unsigned, build tetap jalan untuk
+      # validasi CI, cuma tidak bisa didistribusikan sampai secret diisi).
+      - name: Siapkan keystore release dari secret
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/montela-release.keystore"
 
-      - name: Rename APK dengan commit SHA
+      - name: Build APK release (split per-ABI)
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/montela-release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      # `splits.abi` (lihat build.gradle.kts) menghasilkan 1 APK per-ABI di
+      # app/build/outputs/apk/release/, dinamai otomatis oleh Gradle sesuai
+      # ABI (app-arm64-v8a-release.apk, dst). Semuanya dizip jadi SATU
+      # android.zip (bukan 3 asset .apk terpisah di Release) sesuai
+      # permintaan Kudo -- lebih gampang didownload sekali klik, device user
+      # tinggal ekstrak lalu pilih APK sesuai arsitektur HP-nya (kebanyakan
+      # pengguna: arm64-v8a).
+      - name: Kumpulkan & zip APK per-ABI
         run: |
           mkdir -p dist
-          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk \
-            "dist/montela-debug-${GITHUB_SHA::7}.apk"
+          cd mobile/android/app/build/outputs/apk/release
+          ls -la
+          zip -j "$OLDPWD/dist/montela-android-${GITHUB_SHA::7}.zip" *.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: montela-android-debug
-          path: dist/*.apk
+          name: montela-android
+          path: dist/*.zip
 
-      # Upload APK ke GitHub Release tag "develop" -- auto-update tiap push
-      # ke main (BUKAN release formal/versioned), supaya APK terbaru selalu
-      # bisa diunduh langsung dari halaman Releases tanpa perlu buka tab
-      # Actions. Hanya jalan untuk push ke main (bukan pull_request, supaya
-      # PR dari luar tidak bisa menimpa release ini).
+      # Upload android.zip (berisi 3 APK release per-ABI, lihat step
+      # "Kumpulkan & zip APK per-ABI" di atas) ke GitHub Release tag
+      # "develop" -- auto-update tiap push ke main (BUKAN release
+      # formal/versioned), supaya build terbaru selalu bisa diunduh langsung
+      # dari halaman Releases tanpa perlu buka tab Actions. Hanya jalan
+      # untuk push ke main (bukan pull_request, supaya PR dari luar tidak
+      # bisa menimpa release ini).
       #
       # Idempotent (create-kalau-belum-ada, upload --clobber-kalau-sudah-ada),
       # BUKAN delete+recreate -- job `desktop` (matrix 3 platform) juga
@@ -350,11 +383,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view develop >/dev/null 2>&1; then
-            gh release upload develop dist/*.apk --clobber
+            gh release upload develop dist/*.zip --clobber
             gh release edit develop --title "Develop build (${GITHUB_SHA::7})" --target "$GITHUB_SHA"
           else
             gh release create develop \
-              dist/*.apk \
+              dist/*.zip \
               --title "Develop build (${GITHUB_SHA::7})" \
               --notes "Build otomatis dari commit terbaru di branch main. Dibuat ulang tiap push, BUKAN release stabil -- lihat commit untuk detail perubahan." \
               --prerelease \
