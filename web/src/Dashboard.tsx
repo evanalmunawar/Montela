@@ -225,127 +225,168 @@ function Dashboard() {
     setBulkSelectionList([])
   }
 
+  // Ada panel kontekstual (TextEditor mode edit, atau ClipPropertiesPanel)
+  // yang pantas tampil di sidebar kanan? TextEditor SELALU dirender (juga
+  // sebagai form "tambah teks baru" saat tidak ada seleksi), jadi sidebar
+  // baru dianggap kosong kalau tidak ada clip media yang dipilih DAN juga
+  // tidak ada track Text sama sekali (lihat TextEditor.tsx -- kalau tidak
+  // ada track Text, isinya cuma hint sebaris, bukan form).
+  const hasTextTrack = project.tracks.some((t) => t.kind === 'Text')
+  const sidebarHasContent = selectedMediaClip !== null || hasTextTrack
+
   return (
-    <main className="placeholder">
-      <h1>Montela</h1>
-      <p>Video editor profesional, gratis, dibangun dari nol.</p>
-      <p className="status">🚧 Dalam pengembangan awal</p>
-      <EnginePreview project={project} positionUs={positionUs} />
-      <div className="history-controls">
-        <button type="button" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
-          ↶ Undo
-        </button>
-        <button type="button" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
-          ↷ Redo
-        </button>
+    <main className="studio">
+      <header className="studio__header">
+        <div className="studio__brand">
+          Montela
+          <span className="studio__brand-badge">🚧 Dalam pengembangan awal</span>
+        </div>
+        <div className="studio__header-group">
+          <button type="button" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
+            ↶ Undo
+          </button>
+          <button type="button" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
+            ↷ Redo
+          </button>
+        </div>
+        <div className="studio__header-group">
+          <ProjectFileControls project={project} onOpenProject={setProject} />
+        </div>
+        <div className="studio__header-group studio__header-group--end">
+          <ExportButton project={project} />
+        </div>
+      </header>
+
+      <div className="studio__stage">
+        <div className="studio__viewport">
+          <EnginePreview project={project} positionUs={positionUs} />
+          <PlaybackTransport project={project} positionUs={positionUs} onPositionChange={setPositionUs} />
+          <div className="studio__toolbar-section">
+            <span className="studio__toolbar-label">Import media</span>
+            <div className="studio__import-row">
+              <ImageImport project={project} onChange={setProject} />
+              <VideoImport project={project} onChange={setProject} />
+              <AudioImport project={project} onChange={setProject} />
+            </div>
+          </div>
+        </div>
+
+        <aside className="studio__sidebar">
+          {!sidebarHasContent && (
+            <p className="studio__sidebar-empty">
+              Pilih clip di timeline untuk mengatur transisi, efek, dan properti lainnya.
+            </p>
+          )}
+          <TextEditor
+            key={selectedTextClip?.clipId ?? 'new'}
+            project={project}
+            selectedClip={selectedTextClip}
+            onChange={setProject}
+            onDoneEditing={() => setSelectedTextClip(null)}
+          />
+          {selectedMediaClip && (
+            <ClipPropertiesPanel
+              key={selectedMediaClip.clipId}
+              project={project}
+              selectedClip={selectedMediaClip}
+              positionUs={positionUs}
+              onChange={setProject}
+              onClose={() => setSelectedMediaClip(null)}
+            />
+          )}
+        </aside>
       </div>
-      <ProjectFileControls project={project} onOpenProject={setProject} />
-      <PlaybackTransport project={project} positionUs={positionUs} onPositionChange={setPositionUs} />
-      <Timeline
-        project={project}
-        onChange={setProject}
-        positionUs={positionUs}
-        onSelectClip={(selection) => {
-          const track = project.tracks.find((t) => t.id === selection.trackId)
-          // Clip teks membuka TextEditor; clip video/audio membuka
-          // ClipPropertiesPanel (transisi & efek). Keduanya saling eksklusif.
-          if (track?.kind === 'Text') {
-            setSelectedTextClip(selection)
-            setSelectedMediaClip(null)
-          } else if (track?.kind === 'Video' || track?.kind === 'Audio') {
-            setSelectedMediaClip(selection)
-            setSelectedTextClip(null)
-          }
-        }}
-        groupSelection={groupSelectionClipIds}
-        onToggleGroupSelection={handleToggleGroupSelection}
-        bulkSelectionMode={bulkSelectionMode}
-        bulkSelection={bulkSelectionClipIds}
-        onToggleBulkSelection={handleToggleBulkSelection}
-      />
-      <div className="group-controls">
-        <button type="button" onClick={handleGroup} disabled={groupSelectionList.length < 2} title="Gabungkan clip yang dipilih (Ctrl/Cmd+klik) jadi satu grup">
-          🔗 Group ({groupSelectionList.length})
-        </button>
-        <button type="button" onClick={handleUngroup} disabled={!selectedClipGroupId} title="Lepas clip yang dipilih dari grupnya">
-          ✂🔗 Ungroup
-        </button>
-        {groupError && <p className="group-controls__error">{groupError}</p>}
-      </div>
-      <div className="bulk-controls">
-        <button
-          type="button"
-          className={bulkSelectionMode ? 'bulk-controls__toggle bulk-controls__toggle--active' : 'bulk-controls__toggle'}
-          onClick={handleToggleBulkSelectionMode}
-          title="Aktifkan mode pilih banyak clip sekaligus (tap/klik tiap clip untuk toggle, tanpa perlu Ctrl/Shift -- jalan juga di layar sentuh)"
-        >
-          ☑ {bulkSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
-        </button>
-        {bulkSelectionMode && (
-          <>
-            <span className="bulk-controls__count">{bulkSelectionList.length} terpilih</span>
-            <button
-              type="button"
-              onClick={handleBulkDelete}
-              disabled={bulkSelectionList.length === 0}
-              title="Hapus semua clip terpilih, sisakan gap (tidak menggeser clip lain)"
-            >
-              🗑 Hapus Terpilih
+
+      <div className="studio__timeline-dock">
+        <div className="studio__timeline-toolbar">
+          <div className="split-controls">
+            <button type="button" onClick={handleSplit} disabled={!canSplit || splitStatus === 'splitting'} title="Potong clip di posisi playhead">
+              ✂ {splitStatus === 'splitting' ? 'Memotong...' : 'Split Clip'}
             </button>
             <button
               type="button"
-              onClick={handleBulkRippleDelete}
-              disabled={bulkSelectionList.length === 0}
-              title="Hapus semua clip terpilih & tutup gap (ripple, per track yang sama)"
+              onClick={handleDelete}
+              disabled={!selectedClipForSplit}
+              title="Hapus clip, sisakan gap (tidak menggeser clip lain)"
             >
-              🗑↤ Ripple Delete Terpilih
+              🗑 Delete
             </button>
-          </>
-        )}
+            <button
+              type="button"
+              onClick={handleRippleDelete}
+              disabled={!selectedClipForSplit}
+              title="Hapus clip & tutup gap (geser clip sesudahnya di track yang sama)"
+            >
+              🗑↤ Ripple Delete
+            </button>
+            {splitStatus === 'error' && <p className="split-controls__error">{splitErrorMessage}</p>}
+          </div>
+          <div className="group-controls">
+            <button type="button" onClick={handleGroup} disabled={groupSelectionList.length < 2} title="Gabungkan clip yang dipilih (Ctrl/Cmd+klik) jadi satu grup">
+              🔗 Group ({groupSelectionList.length})
+            </button>
+            <button type="button" onClick={handleUngroup} disabled={!selectedClipGroupId} title="Lepas clip yang dipilih dari grupnya">
+              ✂🔗 Ungroup
+            </button>
+            {groupError && <p className="group-controls__error">{groupError}</p>}
+          </div>
+          <div className="bulk-controls">
+            <button
+              type="button"
+              className={bulkSelectionMode ? 'bulk-controls__toggle bulk-controls__toggle--active' : 'bulk-controls__toggle'}
+              onClick={handleToggleBulkSelectionMode}
+              title="Aktifkan mode pilih banyak clip sekaligus (tap/klik tiap clip untuk toggle, tanpa perlu Ctrl/Shift -- jalan juga di layar sentuh)"
+            >
+              ☑ {bulkSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+            </button>
+            {bulkSelectionMode && (
+              <>
+                <span className="bulk-controls__count">{bulkSelectionList.length} terpilih</span>
+                <button
+                  type="button"
+                  onClick={handleBulkDelete}
+                  disabled={bulkSelectionList.length === 0}
+                  title="Hapus semua clip terpilih, sisakan gap (tidak menggeser clip lain)"
+                >
+                  🗑 Hapus Terpilih
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkRippleDelete}
+                  disabled={bulkSelectionList.length === 0}
+                  title="Hapus semua clip terpilih & tutup gap (ripple, per track yang sama)"
+                >
+                  🗑↤ Ripple Delete Terpilih
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="studio__timeline-scroll">
+          <Timeline
+            project={project}
+            onChange={setProject}
+            positionUs={positionUs}
+            onSelectClip={(selection) => {
+              const track = project.tracks.find((t) => t.id === selection.trackId)
+              // Clip teks membuka TextEditor; clip video/audio membuka
+              // ClipPropertiesPanel (transisi & efek). Keduanya saling eksklusif.
+              if (track?.kind === 'Text') {
+                setSelectedTextClip(selection)
+                setSelectedMediaClip(null)
+              } else if (track?.kind === 'Video' || track?.kind === 'Audio') {
+                setSelectedMediaClip(selection)
+                setSelectedTextClip(null)
+              }
+            }}
+            groupSelection={groupSelectionClipIds}
+            onToggleGroupSelection={handleToggleGroupSelection}
+            bulkSelectionMode={bulkSelectionMode}
+            bulkSelection={bulkSelectionClipIds}
+            onToggleBulkSelection={handleToggleBulkSelection}
+          />
+        </div>
       </div>
-      <div className="split-controls">
-        <button type="button" onClick={handleSplit} disabled={!canSplit || splitStatus === 'splitting'} title="Potong clip di posisi playhead">
-          ✂ {splitStatus === 'splitting' ? 'Memotong...' : 'Split Clip'}
-        </button>
-        <button
-          type="button"
-          onClick={handleDelete}
-          disabled={!selectedClipForSplit}
-          title="Hapus clip, sisakan gap (tidak menggeser clip lain)"
-        >
-          🗑 Delete
-        </button>
-        <button
-          type="button"
-          onClick={handleRippleDelete}
-          disabled={!selectedClipForSplit}
-          title="Hapus clip & tutup gap (geser clip sesudahnya di track yang sama)"
-        >
-          🗑↤ Ripple Delete
-        </button>
-        {splitStatus === 'error' && <p className="split-controls__error">{splitErrorMessage}</p>}
-      </div>
-      <ImageImport project={project} onChange={setProject} />
-      <VideoImport project={project} onChange={setProject} />
-      <AudioImport project={project} onChange={setProject} />
-      <TextEditor
-        key={selectedTextClip?.clipId ?? 'new'}
-        project={project}
-        selectedClip={selectedTextClip}
-        onChange={setProject}
-        onDoneEditing={() => setSelectedTextClip(null)}
-      />
-      {selectedMediaClip && (
-        <ClipPropertiesPanel
-          key={selectedMediaClip.clipId}
-          project={project}
-          selectedClip={selectedMediaClip}
-          positionUs={positionUs}
-          onChange={setProject}
-          onClose={() => setSelectedMediaClip(null)}
-        />
-      )}
-      <ExportButton project={project} />
     </main>
   )
 }

@@ -1,38 +1,172 @@
-.placeholder {
-  min-height: 100vh;
+/* ==========================================================================
+   Studio shell -- layout editor profesional (Grid: header / stage / dock)
+   Palet senada dengan beranda (Landing.css: --home-*), tapi diberi prefix
+   --studio-* sendiri karena scope-nya beda (app shell, bukan marketing page)
+   dan supaya dua halaman tidak saling mengunci kalau salah satu direvisi.
+   ========================================================================== */
+.studio {
+  --studio-bg: #0b0e16;
+  --studio-surface: #10141e;
+  --studio-surface-raised: #171c28;
+  --studio-border: #242b3a;
+  --studio-accent: #3b82f6;
+  --studio-accent-light: #81d4fa;
+  --studio-accent-hover: #60a5fa;
+  --studio-ink: #f8fafc;
+  --studio-ink-dim: #9aa3b2;
+
+  height: 100vh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  font-family: 'Inter', system-ui, sans-serif;
+  color: var(--studio-ink);
+  background: var(--studio-bg);
+  overflow: hidden;
+}
+
+.studio__header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 1.25rem;
+  background: var(--studio-surface);
+  border-bottom: 1px solid var(--studio-border);
+  flex-wrap: wrap;
+}
+
+.studio__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 700;
+  font-size: 1rem;
+  margin-right: 0.5rem;
+  white-space: nowrap;
+}
+
+.studio__brand-badge {
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--studio-ink-dim);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--studio-border);
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+}
+
+.studio__header-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.studio__header-group--end {
+  margin-left: auto;
+}
+
+.studio__stage {
+  display: grid;
+  grid-template-columns: 1fr 22rem;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.studio__viewport {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 1.25rem;
+  gap: 1rem;
+}
+
+.studio__sidebar {
+  border-left: 1px solid var(--studio-border);
+  background: var(--studio-surface);
+  overflow-y: auto;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.studio__sidebar-empty {
+  margin: auto;
   text-align: center;
-  font-family: system-ui, sans-serif;
-  color: #0f172a;
-  background: linear-gradient(135deg, #14b8a6 0%, #6366f1 100%);
+  color: var(--studio-ink-dim);
+  font-size: 0.85rem;
+  max-width: 14rem;
 }
 
-.placeholder h1 {
-  font-size: 3rem;
-  margin: 0;
-  color: white;
+.studio__toolbar-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
 }
 
-.placeholder p {
-  margin: 0;
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 1.1rem;
+.studio__toolbar-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--studio-ink-dim);
+  text-transform: uppercase;
 }
 
-.placeholder .status {
-  margin-top: 1rem;
-  font-size: 0.95rem;
-  background: rgba(255, 255, 255, 0.15);
-  padding: 0.4rem 1rem;
-  border-radius: 999px;
+.studio__import-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.studio__timeline-dock {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 46vh;
+  background: var(--studio-surface);
+  border-top: 1px solid var(--studio-border);
+}
+
+.studio__timeline-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.studio__timeline-scroll {
+  flex: 1;
+  overflow: auto;
+  padding: 0.75rem 1rem;
+}
+
+@media (max-width: 860px) {
+  .studio {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  .studio__stage {
+    grid-template-columns: 1fr;
+  }
+
+  .studio__sidebar {
+    border-left: none;
+    border-top: 1px solid var(--studio-border);
+  }
+
+  .studio__timeline-dock {
+    max-height: none;
+  }
 }
 
 .engine-preview {
-  margin-top: 1.5rem;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -40,12 +174,13 @@
 }
 
 .engine-preview__canvas {
-  width: 128px;
-  height: 128px;
+  width: min(100%, 48rem, 40vh);
+  height: auto;
+  aspect-ratio: 1 / 1;
   image-rendering: pixelated;
-  border: 2px solid rgba(255, 255, 255, 0.4);
+  border: 1px solid var(--studio-border);
   border-radius: 0.5rem;
-  background: rgba(0, 0, 0, 0.2);
+  background: #000;
 }
 
 .engine-preview__error {
@@ -54,11 +189,6 @@
 }
 
 .timeline {
-  margin-top: 1.5rem;
-  width: min(90vw, 640px);
-  background: rgba(0, 0, 0, 0.2);
-  border-radius: 0.5rem;
-  padding: 0.5rem;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -176,7 +306,6 @@
 }
 
 .export-button {
-  margin-top: 1.5rem;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -222,18 +351,23 @@
 }
 
 .export-button__trigger {
-  background: white;
-  color: #312e81;
+  background: var(--studio-accent);
+  color: white;
   font-weight: 600;
   padding: 0.6rem 1.5rem;
   border: none;
-  border-radius: 999px;
+  border-radius: 0.5rem;
   font-size: 0.95rem;
   cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.export-button__trigger:hover:not(:disabled) {
+  background: var(--studio-accent-hover);
 }
 
 .export-button__trigger:disabled {
-  opacity: 0.7;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
@@ -250,7 +384,7 @@
      sebagai dua kotak terpisah, bukan menyatu jadi satu blok. */
   position: absolute;
   inset: 0 2px;
-  background: #0ea5e9;
+  background: var(--studio-accent);
   border: 1px solid rgba(255, 255, 255, 0.5);
   border-radius: 0.25rem;
   display: flex;
@@ -263,7 +397,7 @@
 }
 
 .timeline__clip--dragging {
-  background: #38bdf8;
+  background: var(--studio-accent-light);
 }
 
 .timeline__clip--audio {
@@ -333,46 +467,47 @@
 }
 
 .playback-transport {
-  margin-top: 1rem;
   display: flex;
   align-items: center;
   gap: 0.75rem;
 }
 
 .playback-transport button {
-  background: white;
-  color: #312e81;
+  background: var(--studio-accent);
+  color: white;
   font-weight: 600;
   padding: 0.4rem 1.25rem;
   border: none;
-  border-radius: 999px;
+  border-radius: 0.5rem;
   font-size: 0.9rem;
   cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.playback-transport button:hover:not(:disabled) {
+  background: var(--studio-accent-hover);
 }
 
 .playback-transport button:disabled {
-  opacity: 0.6;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 .playback-transport__time {
   font-size: 0.85rem;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--studio-ink-dim);
   font-variant-numeric: tabular-nums;
 }
 
-.audio-import {
-  margin-top: 1rem;
-}
-
 .audio-import button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .audio-import button:disabled {
@@ -392,18 +527,15 @@
   margin-top: 0.5rem;
 }
 
-.image-import {
-  margin-top: 1rem;
-}
-
 .image-import button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .image-import button:disabled {
@@ -423,18 +555,15 @@
   margin-top: 0.5rem;
 }
 
-.video-import {
-  margin-top: 1rem;
-}
-
 .video-import button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .video-import button:disabled {
@@ -451,17 +580,17 @@
 .history-controls {
   display: flex;
   gap: 0.5rem;
-  margin-top: 0.5rem;
 }
 
 .history-controls button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .history-controls button:disabled {
@@ -472,17 +601,17 @@
 .project-file-controls {
   display: flex;
   gap: 0.5rem;
-  margin-top: 0.5rem;
 }
 
 .project-file-controls button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .project-file-controls button:disabled {
@@ -501,17 +630,17 @@
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-  margin-top: 0.5rem;
 }
 
 .split-controls button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .split-controls button:disabled {
@@ -531,17 +660,17 @@
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-  margin-top: 0.5rem;
 }
 
 .group-controls button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .group-controls button:disabled {
@@ -561,17 +690,17 @@
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-  margin-top: 0.5rem;
 }
 
 .bulk-controls button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .bulk-controls button:disabled {
@@ -598,12 +727,10 @@
 }
 
 .text-editor {
-  margin-top: 1rem;
   padding: 1rem;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
   border-radius: 0.75rem;
-  max-width: 28rem;
   text-align: left;
   display: flex;
   flex-direction: column;
@@ -663,13 +790,14 @@
 }
 
 .text-editor__actions button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .text-editor__hint {
@@ -679,12 +807,10 @@
 }
 
 .clip-properties-panel {
-  margin-top: 1rem;
   padding: 1rem;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border);
   border-radius: 0.75rem;
-  max-width: 28rem;
   text-align: left;
   display: flex;
   flex-direction: column;
@@ -704,10 +830,10 @@
 }
 
 .clip-properties-panel__header button {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  border-radius: 999px;
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  border-radius: 0.5rem;
   padding: 0.3rem 0.8rem;
   font-size: 0.8rem;
   cursor: pointer;
