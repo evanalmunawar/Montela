@@ -120,6 +120,45 @@ impl MontelaEngine {
         }
     }
 
+    /// Sama seperti [`Self::new`], TAPI timeline-nya langsung diisi SATU
+    /// clip teks demo ("MONTELA", putih, rata tengah) yang memenuhi seluruh
+    /// frame dari waktu 0 sampai `duration_us`.
+    ///
+    /// Dipakai KHUSUS oleh layar proof-of-concept Android
+    /// (`MainActivity.kt::EnginePreviewScreen`) -- sebelumnya layar itu
+    /// me-render `Self::new` biasa (timeline kosong), yang MEMANG
+    /// menghasilkan frame transparan penuh by design (lihat test
+    /// `render_at_without_clips_returns_blank_transparent_frame` di bawah).
+    /// Transparan-penuh di atas `Surface` Compose yang juga putih/transparan
+    /// terlihat PERSIS SAMA seperti kalau binding-nya gagal total (layar
+    /// kosong tanpa indikasi apa pun), jadi proof-of-concept itu tidak
+    /// benar-benar membuktikan apa-apa secara visual ke pengguna awam --
+    /// cuma berguna lewat Logcat/debugger. Clip teks di sini TIDAK butuh
+    /// `register_source` (lihat dokumentasi `Clip::new_text`/`TextLayer`,
+    /// teks melekat langsung ke clip, bukan source media eksternal), jadi
+    /// aman dipanggil dari constructor tanpa langkah tambahan di sisi
+    /// Kotlin.
+    #[uniffi::constructor]
+    pub fn new_with_demo_text(name: String, output_width: u32, output_height: u32, duration_us: i64) -> Self {
+        use montela_engine_core::timeline::{Clip, Track, TrackKind, TextLayer};
+
+        let engine = Self::new(name, output_width, output_height);
+        let mut track = Track::new("demo-text-track", TrackKind::Text, "Demo");
+        let text = TextLayer::new("MONTELA", (output_height as f64) * 0.2);
+        // `Clip::new_text` cuma gagal kalau `duration_us <= 0` (lihat
+        // `Clip::new`/`InvalidDuration`) -- pemanggil dari Kotlin selalu
+        // memberi durasi dari UI yang sudah tervalidasi positif (mis.
+        // `renderAt` dipanggil dengan hasil `duration()`), jadi `unwrap()`
+        // di sini aman dan menyederhanakan boundary uniffi (tidak perlu
+        // `Result` tambahan untuk kegagalan yang seharusnya tidak pernah
+        // terjadi dalam pemakaian demo ini).
+        track
+            .add_clip(Clip::new_text("demo-text-clip", 0, duration_us, text).expect("duration_us demo harus > 0"))
+            .expect("clip tunggal di track baru tidak mungkin overlap");
+        engine.inner.lock().unwrap().project.add_track(track);
+        engine
+    }
+
     /// Ganti seluruh timeline dengan `Project` hasil deserialize dari
     /// `project_json` (format JSON yang sama seperti yang dihasilkan
     /// `project_json()`, dan sama seperti `ProjectData` web). Source media
@@ -309,6 +348,26 @@ mod tests {
         let rgba = engine.render_at(0).unwrap();
         assert_eq!(rgba.len(), 2 * 2 * 4);
         assert!(rgba.iter().all(|&b| b == 0), "frame kosong harus transparan penuh");
+    }
+
+    #[test]
+    fn new_with_demo_text_renders_non_transparent_frame() {
+        // Regresi untuk bug 2026-12-20: layar proof-of-concept Android
+        // (MainActivity.kt) sebelumnya pakai `MontelaEngine::new` biasa
+        // (timeline kosong, SELALU transparan penuh -- lihat test di atas),
+        // yang terlihat PERSIS SAMA seperti binding gagal total di layar HP
+        // (tidak crash, tidak ada pesan error, tapi kosong). Test ini
+        // memastikan `new_with_demo_text` benar-benar menghasilkan piksel
+        // yang TIDAK transparan (ada tulisan "MONTELA"), supaya regresi
+        // "diam-diam balik ke timeline kosong" ketahuan di CI, bukan cuma
+        // ketahuan lagi lewat laporan pengguna di device nyata.
+        let engine = MontelaEngine::new_with_demo_text("Demo".to_string(), 64, 36, 1_000_000);
+        let rgba = engine.render_at(0).unwrap();
+        assert_eq!(rgba.len(), 64 * 36 * 4);
+        assert!(
+            rgba.chunks_exact(4).any(|px| px[3] != 0),
+            "frame demo harus punya piksel non-transparan (teks \"MONTELA\")"
+        );
     }
 
     #[test]

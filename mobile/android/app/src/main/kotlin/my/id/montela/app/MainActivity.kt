@@ -6,8 +6,10 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -18,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import java.nio.ByteBuffer
@@ -54,8 +57,12 @@ private const val TAG = "MontelaEnginePreview"
 
 @Composable
 fun EnginePreviewScreen() {
-    val outputWidth = 64
-    val outputHeight = 64
+    // 320x180 (bukan 64x64 seperti sebelumnya) -- supaya teks demo "MONTELA"
+    // (lihat `newWithDemoText` di mobile/rust/src/lib.rs) cukup besar untuk
+    // benar-benar terbaca di layar, bukan cuma kotak 64px yang nyaris tidak
+    // kelihatan detailnya di HP.
+    val outputWidth = 320
+    val outputHeight = 180
 
     // Skeleton proof-of-concept ini SEBELUMNYA memanggil MontelaEngine (lewat
     // binding uniffi, native .so di jniLibs/) langsung di dalam `remember {}`
@@ -69,12 +76,27 @@ fun EnginePreviewScreen() {
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val bitmap = remember {
         try {
-            // Timeline kosong -- frame hasil render_at akan transparan penuh
-            // (sama seperti test
+            // SEBELUMNYA pakai constructor `MontelaEngine(...)` biasa --
+            // timeline KOSONG, jadi frame hasil render_at SELALU transparan
+            // penuh (sama seperti test
             // `render_at_without_clips_returns_blank_transparent_frame` di
-            // mobile/rust/src/lib.rs). Tujuan layar ini cuma membuktikan
-            // binding-nya jalan, bukan menampilkan hasil edit sungguhan.
-            val engine = MontelaEngine("Proof of Concept", outputWidth.toUInt(), outputHeight.toUInt())
+            // mobile/rust/src/lib.rs). Transparan penuh di atas Surface
+            // Compose yang juga putih terlihat PERSIS SAMA seperti binding
+            // gagal total -- dilaporkan Kudo 2026-12-20: app tidak crash,
+            // tidak ada pesan error, tapi layar kosong putih, bikin tidak
+            // yakin apakah binding-nya beneran jalan atau diam-diam gagal.
+            //
+            // `newWithDemoText` (constructor uniffi kedua, lihat
+            // mobile/rust/src/lib.rs) mengisi satu clip teks "MONTELA" yang
+            // memenuhi frame -- kalau binding+render BENAR-BENAR jalan,
+            // sekarang ada teks putih yang kelihatan jelas, bukan cuma
+            // "tidak error" yang ambigu.
+            val engine = MontelaEngine.newWithDemoText(
+                "Proof of Concept",
+                outputWidth.toUInt(),
+                outputHeight.toUInt(),
+                1_000_000L,
+            )
             val rgba = engine.renderAt(0L)
 
             val bmp = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
@@ -94,7 +116,33 @@ fun EnginePreviewScreen() {
     Column(modifier = Modifier.padding(16.dp)) {
         Text("Montela — proof of concept engine Rust di Android")
         if (bitmap != null) {
-            Image(bitmap = bitmap.asImageBitmap(), contentDescription = "Preview frame dari engine Rust")
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Preview frame dari engine Rust",
+                modifier = Modifier
+                    // Bitmap 320x180 ditampilkan apa adanya jadi 320dp x
+                    // 180dp TANPA width/height eksplisit -- Compose Image
+                    // tidak otomatis membesarkan bitmap kecil ke lebar
+                    // layar, jadi perlu dipaksa supaya terlihat jelas
+                    // (bukan cuma kotak kecil di pojok kiri atas layar HP).
+                    .fillMaxWidth()
+                    // Background HITAM EKSPLISIT di belakang bitmap --
+                    // frame hasil render TRANSPARAN di luar area teks (lihat
+                    // dokumentasi `newWithDemoText` di
+                    // mobile/rust/src/lib.rs), dan TextLayer default warna
+                    // PUTIH (lihat `TextLayer::new`). Tanpa background
+                    // eksplisit ini, area transparan di sekitar teks
+                    // menunjukkan apa pun yang ada di baliknya (Surface
+                    // Compose, biasanya terang di light theme) -- teks putih
+                    // jadi susah/tidak kontras. Warna latar di sini BUKAN
+                    // bagian dari frame hasil render Rust sama sekali, cuma
+                    // backdrop visual di sisi Kotlin supaya transparansi
+                    // alpha channel-nya kelihatan jelas sebagai "berhasil
+                    // render", bukan "menyatu dengan background jadi
+                    // seolah-olah kosong" seperti screenshot yang dilaporkan
+                    // Kudo sebelumnya.
+                    .background(Color.Black),
+            )
         } else {
             Text("Gagal memuat engine: ${errorMessage ?: "tidak diketahui"}")
             Text("Lihat Logcat (tag \"$TAG\") untuk detail lengkap.")
