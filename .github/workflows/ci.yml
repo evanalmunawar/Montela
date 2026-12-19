@@ -521,23 +521,23 @@ jobs:
       #   bikin compile gagal total dengan belasan error E0425/E0609/E0004.
       #   `ffmpeg@7` keg-only (tidak di-symlink ke /opt/homebrew default),
       #   jadi PKG_CONFIG_PATH diarahkan manual lewat `brew --prefix`.
-      # PPA savoury1/ffmpeg4 WAJIB -- repo apt BAWAAN Ubuntu 22.04 cuma
-      # punya FFmpeg 4.4.2 (candaan nama PPA ini tapi isinya FFmpeg versi
-      # modern, bukan cuma 4.x -- lihat paket di bawah, >= 6.x), sedangkan
-      # crate `ffmpeg-next 8` yang dipakai engine-core butuh FFmpeg >= 6
-      # (API channel-layout baru: symbol `swr_alloc_set_opts2` &
-      # `av_channel_layout_default` TIDAK ADA di FFmpeg 4.4, link gagal
-      # dengan "undefined symbol" -- ditemukan 2026-12-19 setelah
-      # ubuntu-latest diganti ubuntu-22.04 demi kompatibilitas glibc, lihat
-      # komentar `matrix.include` di atas). PPA ini dipilih (bukan compile
-      # FFmpeg dari source, yang jauh lebih lambat di CI) karena sudah umum
-      # dipakai komunitas Ubuntu 22.04 untuk kebutuhan serupa dan menyediakan
+      # PPA ubuntuhandbook1/ffmpeg7 WAJIB -- repo apt BAWAAN Ubuntu 22.04
+      # cuma punya FFmpeg 4.4 (lihat percobaan PERTAMA 2026-12-19 pakai PPA
+      # savoury1/ffmpeg4, GAGAL -- namanya "ffmpeg4" ternyata memang berarti
+      # tetap versi 4.x, cuma rebuild lebih baru dari versi 4, BUKAN FFmpeg
+      # modern seperti dikira semula), sedangkan crate `ffmpeg-next 8` yang
+      # dipakai engine-core butuh FFmpeg >= 6 (API channel-layout baru:
+      # symbol `swr_alloc_set_opts2` & `av_channel_layout_default` TIDAK ADA
+      # di FFmpeg 4.4, link gagal dengan "undefined symbol"). PPA
+      # ubuntuhandbook1/ffmpeg7 (BEDA dari savoury1/ffmpeg4) dikonfirmasi
+      # menyediakan FFmpeg 7.0 asli untuk jammy/22.04, mencakup semua
       # paket -dev yang dibutuhkan ffmpeg-sys-next (build.rs lewat
-      # pkg-config) tanpa perubahan apa pun di sisi Rust.
+      # pkg-config) tanpa perubahan apa pun di sisi Rust. Dipilih PPA
+      # (bukan compile FFmpeg dari source, yang jauh lebih lambat di CI).
       - name: Tambah PPA FFmpeg modern untuk Ubuntu 22.04
         if: matrix.platform == 'ubuntu-22.04'
         run: |
-          sudo add-apt-repository -y ppa:savoury1/ffmpeg4
+          sudo add-apt-repository -y ppa:ubuntuhandbook1/ffmpeg7
           sudo apt-get update
 
       - name: Install FFmpeg dev libraries (Linux)
