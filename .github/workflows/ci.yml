@@ -277,6 +277,49 @@ jobs:
           cargo ndk -o ../android/app/src/main/jniLibs -t x86_64 build --release \
             --features montela-engine-core/ffmpeg
 
+      # `ffmpeg-sys-next` (dipakai montela-engine-core via fitur `ffmpeg`)
+      # me-LINK DINAMIS ke libavcodec/libavutil/dkk (BUKAN static -- FFmpeg
+      # dibuild sebagai shared library oleh ffmpeg-kit di atas, lihat
+      # `android.sh` tanpa flag --lts/--full static), jadi 3 step
+      # cross-compile di atas menghasilkan `libmontela_mobile.so` yang
+      # me-REFERENCE libavcodec.so dkk lewat DT_NEEDED, TAPI tidak otomatis
+      # ikut MENYALIN .so FFmpeg itu sendiri ke jniLibs/ -- `cargo ndk -o`
+      # cuma menyalin output crate ini sendiri. Tanpa step ini, APK yang
+      # ter-install HANYA berisi libmontela_mobile.so tanpa dependency-nya,
+      # dan Android gagal dlopen saat runtime dengan error
+      # "library libavcodec.so not found" (persis bug yang dilaporkan Kudo:
+      # app langsung force-close/gagal render saat dibuka pertama kali).
+      #
+      # Salin SEMUA .so di tiap folder prebuilt FFmpeg (bukan cuma
+      # libavcodec -- ada 6 komponen: avcodec, avformat, avutil, swscale,
+      # avfilter, avdevice, lihat dependency chain `ffmpeg-sys-next`) ke
+      # jniLibs/<abi>/ yang SAMA dengan hasil cross-compile Rust supaya
+      # linker Android menemukan semuanya di namespace native library yang
+      # sama. Nama folder ABI jniLibs Android ("arm64-v8a", "armeabi-v7a",
+      # "x86_64") BEDA dari nama folder prebuilt ffmpeg-kit
+      # ("android-arm64", "android-arm-neon", "android-x86_64"), makanya
+      # dipetakan manual di sini (bukan loop otomatis by name).
+      - name: Salin .so FFmpeg ke jniLibs (dependency runtime libmontela_mobile.so)
+        run: |
+          declare -A FFMPEG_DIR_FOR_ABI=(
+            ["arm64-v8a"]="/tmp/ffmpeg-kit/prebuilt/android-arm64/ffmpeg/lib"
+            ["armeabi-v7a"]="/tmp/ffmpeg-kit/prebuilt/android-arm-neon/ffmpeg/lib"
+            ["x86_64"]="/tmp/ffmpeg-kit/prebuilt/android-x86_64/ffmpeg/lib"
+          )
+          for abi in "${!FFMPEG_DIR_FOR_ABI[@]}"; do
+            src="${FFMPEG_DIR_FOR_ABI[$abi]}"
+            dest="mobile/android/app/src/main/jniLibs/$abi"
+            mkdir -p "$dest"
+            echo "--- Menyalin .so FFmpeg untuk $abi ($src -> $dest) ---"
+            # `find -L` (bukan `cp *.so`) supaya symlink nama-polos buatan
+            # step sebelumnya (strip akhiran _neon, khusus armeabi-v7a)
+            # ikut di-resolve jadi file sungguhan, bukan ikut dicopy sebagai
+            # symlink rusak yang menunjuk ke path di luar jniLibs/.
+            find -L "$src" -maxdepth 1 -name '*.so' -exec cp -v {} "$dest/" \;
+          done
+          echo "--- Isi jniLibs/ setelah disalin ---"
+          find mobile/android/app/src/main/jniLibs -type f -name '*.so' | sort
+
       # Binding Kotlin digenerate dari .so HOST (x86_64 Linux, bukan salah
       # satu .so Android di atas -- uniffi-bindgen cuma baca metadata
       # interface dari binary, tidak perlu jalan di Android) lewat
@@ -356,7 +399,15 @@ jobs:
           mkdir -p dist
           cd mobile/android/app/build/outputs/apk/release
           ls -la
-          zip -j "$OLDPWD/dist/montela-android-${GITHUB_SHA::7}.zip" *.apk
+          # Nama file SENGAJA tetap (TANPA SHA commit) -- supaya
+          # `gh release upload develop ... --clobber` di step berikutnya
+          # benar-benar MENIMPA asset lama, bukan menambah terus setiap
+          # push (versi lama pola ini pakai nama ber-SHA, dan menumpuk jadi
+          # 30+ APK sampah di release sebelum dibersihkan 2026-12-19).
+          # Commit SHA tetap terlihat lewat judul release
+          # ("Develop build (<sha>)") & `--target`, jadi tidak ada informasi
+          # yang hilang.
+          zip -j "$OLDPWD/dist/montela-android.zip" *.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -400,7 +451,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: ubuntu-latest
+          # `ubuntu-22.04` (BUKAN `ubuntu-latest`/24.04+) SENGAJA dipilih --
+          # binary di-link terhadap glibc milik OS runner saat compile-time,
+          # dan symbol versioning glibc itu BACKWARD-compatible TAPI TIDAK
+          # forward-compatible: binary hasil compile di glibc baru (mis.
+          # 2.42/2.43 di ubuntu-latest 24.04+) GAGAL jalan sama sekali
+          # ("version GLIBC_2.4x not found") di sistem user dengan glibc
+          # lebih lama (mis. Ubuntu 24.04 LTS biasa = glibc 2.39), sedangkan
+          # binary dari glibc lebih lama TETAP jalan normal di sistem dengan
+          # glibc lebih baru. Dikonfirmasi 2026-12-19: Kudo melaporkan .deb &
+          # AppImage dari ubuntu-latest sama sekali tidak bisa dibuka di
+          # sistemnya sendiri (Ubuntu 24.04, glibc 2.39) -- device TIDAK
+          # exotic, cuma lebih lama dari runner. ubuntu-22.04 (glibc 2.35)
+          # dipilih sebagai baseline kompatibilitas yang jauh lebih luas
+          # (mencakup hampir semua distro turunan Debian/Ubuntu yang masih
+          # didukung saat ini), TANPA kehilangan fitur apa pun yang Montela
+          # butuh (Tauri/WebKitGTK/FFmpeg semua tersedia di 22.04).
+          - platform: ubuntu-22.04
             bundle-extensions: "deb AppImage"
           - platform: windows-latest
             bundle-extensions: "msi"
@@ -431,7 +498,7 @@ jobs:
       # docs/desktop-architecture.md), ditambah patchelf/xdg-utils yang
       # dibutuhkan proses bundling .deb/.AppImage (bukan cuma compile).
       - name: Install Linux system dependencies
-        if: matrix.platform == 'ubuntu-latest'
+        if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
@@ -455,7 +522,7 @@ jobs:
       #   `ffmpeg@7` keg-only (tidak di-symlink ke /opt/homebrew default),
       #   jadi PKG_CONFIG_PATH diarahkan manual lewat `brew --prefix`.
       - name: Install FFmpeg dev libraries (Linux)
-        if: matrix.platform == 'ubuntu-latest'
+        if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev libavdevice-dev clang ffmpeg
 
@@ -586,12 +653,23 @@ jobs:
       # kosong (bukan cuma loop dalam) -- bug ini sempat bikin job sukses
       # build tapi `dist/` selalu kosong tanpa error apa pun. `find` tidak
       # kena masalah ini karena pattern-nya string literal, bukan glob shell.
+      #
+      # PATTERN DIPERKETAT jadi "Montela*.${ext}" (BUKAN cuma "*.${ext}") --
+      # linuxdeploy-plugin-appimage (dipakai tauri-action untuk bundling
+      # AppImage) download tool bantu `linuxdeploy-*.AppImage` dan
+      # `linuxdeploy-plugin-appimage.AppImage` ke subfolder yang SAMA
+      # (target/release/bundle/appimage/), bukan cuma hasil akhirnya
+      # (Montela_x.y.z_amd64.AppImage) -- `find -name "*.AppImage"` polos
+      # ikut menangkap ke-2 tool bantu itu, bikin "APK/AppImage" sampah
+      # (bukan hasil build Montela sama sekali) ikut ter-upload ke GitHub
+      # Release (ditemukan & dibersihkan manual 2026-12-19, lihat
+      # `montela.md` project memory untuk detail insiden).
       - name: Kumpulkan hasil bundle
         shell: bash
         run: |
           mkdir -p dist
           for ext in ${{ matrix.bundle-extensions }}; do
-            find desktop/src-tauri/target/release/bundle -type f -name "*.${ext}" -exec cp {} dist/ \;
+            find desktop/src-tauri/target/release/bundle -type f -name "Montela*.${ext}" -exec cp {} dist/ \;
           done
           ls -la dist/
 
