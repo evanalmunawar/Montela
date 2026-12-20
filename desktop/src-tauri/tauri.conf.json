@@ -32,7 +32,7 @@
     "linux": {
       "deb": {
         "files": {
-          "/usr/lib/montela/": "ffmpeg-libs/"
+          "/usr/lib/montela": "ffmpeg-libs/"
         }
       }
     }

@@ -14,7 +14,7 @@ import android.net.Uri
  * scoped sementara), sama filosofinya dengan `<input type="file">` di
  * `VideoImport.tsx`/`ImageImport.tsx`/`AudioImport.tsx` web.
  *
- * `mimeType` membatasi jenis file yang muncul di picker, mis. "video/*".
+ * `mimeType` membatasi jenis file yang muncul di picker, mis. "video" + wildcard.
  */
 @Composable
 fun rememberMediaPickerLauncher(
