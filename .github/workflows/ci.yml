@@ -547,6 +547,47 @@ jobs:
           echo "--- Versi FFmpeg yang terpasang (validasi >= 6) ---"
           ffmpeg -version | head -1
 
+      # .deb (BEDA dari .AppImage) TIDAK otomatis self-contained -- ditemukan
+      # 2026-12-20, user lapor .deb icon-nya di menu aplikasi tidak bisa
+      # dibuka sama sekali (bukan crash, proses exit diam-diam karena
+      # Terminal=false di .desktop entry) padahal .AppImage normal. Root
+      # cause: `ldd` pada binary hasil .deb nunjuk 6 library FFmpeg "not
+      # found" (libavutil/avformat/avdevice/swscale/swresample/avcodec) --
+      # .deb punya `Depends:` cuma ke libwebkit2gtk & libgtk-3, SAMA SEKALI
+      # tidak declare dependency FFmpeg, dan tidak bundle .so apa pun.
+      #
+      # Fix: copy .so runtime FFmpeg (yang BARU diinstall step di atas lewat
+      # PPA ubuntuhandbook1/ffmpeg7) ke folder staging `ffmpeg-libs/` di
+      # sebelah tauri.conf.json -- dipakai config `bundle.linux.deb.files`
+      # (lihat tauri.conf.json) untuk ikut di-copy ke dalam paket .deb di
+      # /usr/lib/montela/. RPATH binary diarahkan ke folder itu lewat
+      # desktop/src-tauri/.cargo/config.toml ($ORIGIN/../lib/montela).
+      #
+      # Dipilih approach BUNDLE (bukan declare apt dependency ke PPA
+      # ubuntuhandbook1/ffmpeg7 di DEBIAN/control) -- user pilih self-contained
+      # (sama seperti AppImage) karena dependency ke PPA pihak ketiga artinya
+      # user harus `add-apt-repository` manual dulu sebelum `apt install` .deb
+      # ini, jauh lebih ribet daripada double-click .deb yang langsung jalan.
+      #
+      # `dpkg -L <pkg>` dipakai (bukan nebak path) supaya tidak hardcode path
+      # arch-specific (mis. /usr/lib/x86_64-linux-gnu/) yang bisa beda kalau
+      # runner GitHub Actions ganti arsitektur dasar di masa depan. `-L` pada
+      # paket versioned (mis. libavcodec61) ikut list symlink unversioned DAN
+      # file .so.MAJOR asli-nya; filter cuma yang benar-benar file (`-f`,
+      # bukan dir) dan namanya match pola *.so* supaya tidak ikut headers/doc.
+      - name: Siapkan .so FFmpeg untuk dibundle ke .deb (Linux)
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          mkdir -p desktop/src-tauri/ffmpeg-libs
+          for pkg in $(dpkg -l | awk '/^ii  lib(avformat|avcodec|avutil|swscale|avfilter|avdevice|swresample)[0-9]*:/ {print $2}'); do
+            echo "--- Paket runtime: $pkg ---"
+            dpkg -L "$pkg" | grep -E '\.so(\.[0-9]+)*$' | while read -r f; do
+              [ -f "$f" ] && cp -av "$f" desktop/src-tauri/ffmpeg-libs/
+            done
+          done
+          echo "--- Isi ffmpeg-libs/ yang akan dibundle ---"
+          ls -la desktop/src-tauri/ffmpeg-libs/
+
       # Catatan: TIDAK perlu set PKG_CONFIG_PATH -- build.rs ffmpeg-sys-next di
       # MSVC pakai crate `vcpkg` langsung (try_vcpkg -> vcpkg::find_package),
       # bukan lewat pkg-config, dan otomatis pakai dynamic linking (bukan

@@ -66,6 +66,10 @@
 # (hasil `rsvg-convert`/Pillow dari docs/assets/logo/montela-app-icon.svg,
 # sama sumber seperti ikon Android) dan tidak berubah tiap build, jadi lebih
 # masuk akal dicommit sebagai asset daripada di-generate ulang tiap kali.
+# Staging .so FFmpeg yang di-copy CI dari apt (lihat job `desktop`) supaya
+# ikut dibundle ke .deb lewat tauri.conf.json bundle.linux.deb.files --
+# build artifact runtime-specific, bukan source, jangan dicommit.
+/desktop/src-tauri/ffmpeg-libs/
 
 # === Editor / OS ===
 .vscode/

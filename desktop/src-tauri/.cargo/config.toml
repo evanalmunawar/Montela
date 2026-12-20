@@ -1,0 +1,31 @@
+# RPATH untuk binary Linux (`montela-desktop`) supaya bisa nemu shared
+# library FFmpeg yang di-bundle MANUAL ke dalam paket .deb (lihat
+# tauri.conf.json -> bundle.linux.deb.files dan komentar panjang di
+# .github/workflows/ci.yml job `desktop`).
+#
+# KENAPA PERLU: .deb TIDAK seperti .AppImage. linuxdeploy (dipakai
+# tauri-action untuk bundle AppImage) otomatis scan `ldd` binary dan copy
+# semua shared library yang dia butuhkan + set rpath $ORIGIN otomatis --
+# makanya .AppImage sudah self-contained dari awal (dikonfirmasi 2026-12-20,
+# lihat montela.md project memory). Tauri punya FITUR deb.files untuk COPY
+# file ke dalam .deb, tapi TIDAK otomatis set RPATH binary yang mau cari
+# file itu di-runtime -- itu harus di-set manual lewat flag linker di sini.
+#
+# $ORIGIN = folder tempat binary itu sendiri ada setelah di-install, yaitu
+# /usr/bin (lihat DEBIAN/control hasil `dpkg-deb` yang taruh binary di
+# usr/bin/montela-desktop). File .so FFmpeg kita taruh di /usr/lib/montela/
+# (lihat tauri.conf.json), jadi path relatifnya $ORIGIN/../lib/montela.
+#
+# Linker butuh rpath ganda ($ORIGIN/../lib/montela DULU baru fallback ke
+# system default) supaya kalau user KEBETULAN juga sudah install FFmpeg
+# sistem (lewat PPA ubuntuhandbook1/ffmpeg7 misalnya), tidak bentrok --
+# urutan rpath menentukan prioritas pencarian, linker di CI (ubuntu-22.04,
+# sama OS dengan yang dipakai build .AppImage & .deb) comot dari lib yang
+# sama yang dipasang `apt-get install` makanya SONAME/ABI cocok.
+#
+# HANYA untuk target Linux -- Windows pakai vcpkg applocal deployment
+# (DLL otomatis ke-copy di sebelah .exe), macOS pakai .dylib bundling
+# bawaan Tauri/cargo-bundle lewat install_name_tool, keduanya TIDAK butuh
+# rpath manual seperti ini.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-args=-Wl,-rpath,$ORIGIN/../lib/montela"]
