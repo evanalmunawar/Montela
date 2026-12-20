@@ -111,6 +111,19 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui-tooling-preview")
+    // Ikon Add/Delete/PlayArrow dipakai toolbar editor (MainActivity.kt) --
+    // ada di artifact "core" (bukan "extended"), cukup untuk ikon umum yang
+    // dipakai di sini tanpa menambah ukuran APK signifikan.
+    implementation("androidx.compose.material:material-icons-core")
+    // ViewModel + integrasi Compose (`viewModel()`) -- EditorViewModel
+    // (state timeline/preview/export) dipegang lifecycle-aware lewat ini,
+    // bukan `remember{}` biasa, supaya selamat dari configuration change
+    // (rotasi layar) tanpa kehilangan state timeline yang sedang disusun.
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    // viewModelScope.launch (EditorViewModel: import/export async) butuh
+    // coroutine dispatcher Android (Dispatchers.Main) dari artifact ini,
+    // BUKAN cuma kotlinx-coroutines-core polos.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // JNA dibutuhkan uniffi untuk binding Kotlin yang di-generate dari
     // mobile/rust/ (lihat docs/mobile-architecture.md) -- dipasang di sini
     // sejak awal meski binding belum di-generate, supaya tidak terlupa saat

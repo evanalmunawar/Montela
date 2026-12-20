@@ -1,44 +1,54 @@
 package my.id.montela.app
 
-import android.graphics.Bitmap
 import android.os.Bundle
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import java.nio.ByteBuffer
-import uniffi.montela_mobile.MontelaEngine
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 /**
- * Skeleton UI mobile dasar (Fase 4 item 2, lihat docs/mobile-architecture.md).
- *
- * Satu layar yang membuat sesi [MontelaEngine] (lewat binding uniffi,
- * mobile/rust/), render SATU frame dari timeline kosong (bukti bahwa
- * binding Rust<->Kotlin benar-benar jalan end-to-end: engine Rust, lewat
- * uniffi, sampai tampil di layar Android), dan menampilkannya sebagai
- * [Bitmap] di Compose `Image`.
- *
- * BELUM ada: import media, timeline UI, editing -- ini cuma proof-of-concept
- * minimal "engine Rust nyambung ke Android" sebelum UI editor sungguhan
- * dibangun di atasnya, sama fungsinya dengan `EnginePreview.tsx` di web
- * (proof-of-concept render WASM ke `<canvas>` sebelum `Timeline.tsx` dibangun).
+ * Editor Montela Android -- layar utama, MENGGANTIKAN proof-of-concept
+ * sebelumnya (lihat riwayat commit `ae9b8db`, yang cuma render teks demo
+ * statis). Sekarang editor inti sungguhan: import media, susun clip di
+ * timeline ([TimelineView]), preview hasil render ([PreviewView]), dan
+ * export ([EditorViewModel.exportProject]) -- mirror fungsi gabungan
+ * `App.tsx` + `Dashboard.tsx` sisi web/desktop, scope DIBATASI ke fitur
+ * paling inti (lihat docs/mobile-architecture.md & diskusi 2026-12-20):
+ * BELUM ada trim presisi dengan handle visual, transform/keyframe, efek,
+ * transisi, atau project file save/load dari storage lokal -- semua itu
+ * fitur lanjutan yang bisa ditambah di atas fondasi ini.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,130 +56,145 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    EnginePreviewScreen()
+                    EditorScreen()
                 }
             }
         }
     }
 }
 
-private const val TAG = "MontelaEnginePreview"
+private class EditorViewModelFactory(private val appContext: android.content.Context) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+        return EditorViewModel(appContext) as T
+    }
+}
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EnginePreviewScreen() {
-    // 320x180 (bukan 64x64 seperti sebelumnya) -- supaya teks demo "MONTELA"
-    // (lihat `newWithDemoText` di mobile/rust/src/lib.rs) cukup besar untuk
-    // benar-benar terbaca di layar, bukan cuma kotak 64px yang nyaris tidak
-    // kelihatan detailnya di HP.
-    val outputWidth = 320
-    val outputHeight = 180
+fun EditorScreen() {
+    val context = LocalContext.current
+    val viewModel: EditorViewModel = viewModel(factory = remember { EditorViewModelFactory(context.applicationContext) })
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    // Skeleton proof-of-concept ini SEBELUMNYA memanggil MontelaEngine (lewat
-    // binding uniffi, native .so di jniLibs/) langsung di dalam `remember {}`
-    // tanpa try/catch sama sekali -- kalau native library gagal di-load
-    // (mis. UnsatisfiedLinkError: ABI .so tidak cocok dengan device, APK
-    // debug lama yang belum sempat berisi jniLibs lengkap, atau exception
-    // lain dari sisi Rust/uniffi), exception itu propagate sampai ke
-    // Compose runtime dan bikin SELURUH app force-close instan saat dibuka,
-    // tanpa pesan apa pun ke pengguna. Sekarang dibungkus try/catch supaya
-    // kegagalan ini TAMPIL sebagai pesan error di layar, bukan crash total.
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    val bitmap = remember {
-        try {
-            // SEBELUMNYA pakai constructor `MontelaEngine(...)` biasa --
-            // timeline KOSONG, jadi frame hasil render_at SELALU transparan
-            // penuh (sama seperti test
-            // `render_at_without_clips_returns_blank_transparent_frame` di
-            // mobile/rust/src/lib.rs). Transparan penuh di atas Surface
-            // Compose yang juga putih terlihat PERSIS SAMA seperti binding
-            // gagal total -- dilaporkan Kudo 2026-12-20: app tidak crash,
-            // tidak ada pesan error, tapi layar kosong putih, bikin tidak
-            // yakin apakah binding-nya beneran jalan atau diam-diam gagal.
-            //
-            // `newWithDemoText` (constructor uniffi kedua, lihat
-            // mobile/rust/src/lib.rs) mengisi satu clip teks "MONTELA" yang
-            // memenuhi frame -- kalau binding+render BENAR-BENAR jalan,
-            // sekarang ada teks putih yang kelihatan jelas, bukan cuma
-            // "tidak error" yang ambigu.
-            val engine = MontelaEngine.newWithDemoText(
-                "Proof of Concept",
-                outputWidth.toUInt(),
-                outputHeight.toUInt(),
-                1_000_000L,
-            )
-            val rgba = engine.renderAt(0L)
-
-            val bmp = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgbaToArgbBytes(rgba, outputWidth, outputHeight)))
-            bmp
-        } catch (e: Throwable) {
-            // Tangkap SEMUA Throwable (bukan cuma Exception) -- kegagalan
-            // load native library via JNA muncul sebagai UnsatisfiedLinkError,
-            // yang merupakan subclass Error, bukan Exception, jadi tidak
-            // ketangkap `catch (e: Exception)`.
-            Log.e(TAG, "Gagal inisialisasi/render MontelaEngine", e)
-            errorMessage = e.message ?: e.javaClass.simpleName
-            null
+    LaunchedEffect(viewModel.statusMessage) {
+        viewModel.statusMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearStatus()
         }
     }
 
-    Column(modifier = Modifier.padding(16.dp)) {
-        Text("Montela — proof of concept engine Rust di Android")
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "Preview frame dari engine Rust",
-                modifier = Modifier
-                    // Bitmap 320x180 ditampilkan apa adanya jadi 320dp x
-                    // 180dp TANPA width/height eksplisit -- Compose Image
-                    // tidak otomatis membesarkan bitmap kecil ke lebar
-                    // layar, jadi perlu dipaksa supaya terlihat jelas
-                    // (bukan cuma kotak kecil di pojok kiri atas layar HP).
-                    .fillMaxWidth()
-                    // Background HITAM EKSPLISIT di belakang bitmap --
-                    // frame hasil render TRANSPARAN di luar area teks (lihat
-                    // dokumentasi `newWithDemoText` di
-                    // mobile/rust/src/lib.rs), dan TextLayer default warna
-                    // PUTIH (lihat `TextLayer::new`). Tanpa background
-                    // eksplisit ini, area transparan di sekitar teks
-                    // menunjukkan apa pun yang ada di baliknya (Surface
-                    // Compose, biasanya terang di light theme) -- teks putih
-                    // jadi susah/tidak kontras. Warna latar di sini BUKAN
-                    // bagian dari frame hasil render Rust sama sekali, cuma
-                    // backdrop visual di sisi Kotlin supaya transparansi
-                    // alpha channel-nya kelihatan jelas sebagai "berhasil
-                    // render", bukan "menyatu dengan background jadi
-                    // seolah-olah kosong" seperti screenshot yang dilaporkan
-                    // Kudo sebelumnya.
-                    .background(Color.Black),
+    val pickVideo = rememberMediaPickerLauncher("video/*") { viewModel.importMedia(it) }
+    val pickImage = rememberMediaPickerLauncher("image/*") { viewModel.importMedia(it) }
+    val pickAudio = rememberMediaPickerLauncher("audio/*") { viewModel.importMedia(it) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Montela") },
+                actions = {
+                    IconButton(onClick = { viewModel.exportProject() }, enabled = !viewModel.isBusy) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Export")
+                    }
+                },
             )
-        } else {
-            Text("Gagal memuat engine: ${errorMessage ?: "tidak diketahui"}")
-            Text("Lihat Logcat (tag \"$TAG\") untuk detail lengkap.")
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            PreviewView(
+                bitmap = viewModel.previewBitmap,
+                aspectRatio = 9f / 16f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (viewModel.exportProgress != null) {
+                LinearProgressIndicator(
+                    progress = { viewModel.exportProgress ?: 0f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(onClick = pickVideo, enabled = !viewModel.isBusy) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+                    Text("Video")
+                }
+                Button(onClick = pickImage, enabled = !viewModel.isBusy) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+                    Text("Gambar")
+                }
+                Button(onClick = pickAudio, enabled = !viewModel.isBusy) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+                    Text("Audio")
+                }
+                if (viewModel.isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.padding(start = 4.dp))
+                }
+            }
+
+            if (viewModel.importedMedia.isNotEmpty()) {
+                Text(
+                    "Media diimport (tap untuk tambah ke timeline):",
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(viewModel.importedMedia) { media ->
+                        AssistChip(
+                            onClick = { viewModel.addClipToTimeline(media) },
+                            label = { Text(media.displayName, maxLines = 1) },
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "Timeline (${formatUs(viewModel.playheadUs)} / ${formatUs(viewModel.durationUs)})",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                if (viewModel.selectedClipId != null) {
+                    IconButton(onClick = {
+                        val clipId = viewModel.selectedClipId
+                        if (clipId != null) {
+                            val track = viewModel.tracks.find { t -> t.clips.any { it.id == clipId } }
+                            if (track != null) viewModel.deleteClip(track.id, clipId)
+                        }
+                    }) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Hapus clip")
+                    }
+                }
+            }
+
+            TimelineView(
+                tracks = viewModel.tracks,
+                selectedClipId = viewModel.selectedClipId,
+                playheadUs = viewModel.playheadUs,
+                durationUs = viewModel.durationUs,
+                onSelectClip = viewModel::selectClip,
+                onMoveClip = viewModel::moveClip,
+                onTrimClip = viewModel::trimClip,
+                onSeek = viewModel::seekTo,
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+            )
         }
     }
 }
 
-/**
- * `MontelaEngine.renderAt` mengembalikan byte RGBA8 row-major straight alpha
- * (lihat dokumentasi `render_at` di mobile/rust/src/lib.rs). `Bitmap.Config.ARGB_8888`
- * Android butuh urutan byte ARGB per pixel (bukan RGBA) di buffer yang
- * di-copy lewat `copyPixelsFromBuffer` -- fungsi ini menukar urutan channel
- * tiap pixel, TIDAK mengubah nilai warna sama sekali.
- */
-private fun rgbaToArgbBytes(rgba: ByteArray, width: Int, height: Int): ByteArray {
-    val out = ByteArray(width * height * 4)
-    var i = 0
-    while (i < rgba.size) {
-        val r = rgba[i]
-        val g = rgba[i + 1]
-        val b = rgba[i + 2]
-        val a = rgba[i + 3]
-        out[i] = b
-        out[i + 1] = g
-        out[i + 2] = r
-        out[i + 3] = a
-        i += 4
-    }
-    return out
+/** Format microseconds jadi "mm:ss" sederhana untuk ditampilkan di toolbar timeline. */
+private fun formatUs(us: Long): String {
+    val totalSeconds = us / 1_000_000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "%d:%02d".format(minutes, seconds)
 }

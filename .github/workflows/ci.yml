@@ -556,37 +556,107 @@ jobs:
       # .deb punya `Depends:` cuma ke libwebkit2gtk & libgtk-3, SAMA SEKALI
       # tidak declare dependency FFmpeg, dan tidak bundle .so apa pun.
       #
-      # Fix: copy .so runtime FFmpeg (yang BARU diinstall step di atas lewat
-      # PPA ubuntuhandbook1/ffmpeg7) ke folder staging `ffmpeg-libs/` di
-      # sebelah tauri.conf.json -- dipakai config `bundle.linux.deb.files`
-      # (lihat tauri.conf.json) untuk ikut di-copy ke dalam paket .deb di
-      # /usr/lib/montela/. RPATH binary diarahkan ke folder itu lewat
-      # desktop/src-tauri/.cargo/config.toml ($ORIGIN/../lib/montela).
+      # FIX PERTAMA (2026-12-20, commit bdc3947-an) cuma bundle 6 .so FFmpeg
+      # langsung itu -- TERNYATA MASIH KURANG, ditemukan lewat verifikasi
+      # manual (download .deb hasil CI run, extract, `ldd` binary di layout
+      # install asli): libavfilter & libavcodec dari PPA ubuntuhandbook1/
+      # ffmpeg7 sendiri punya belasan dependency SHARED LIBRARY lain (codec
+      # x264/dav1d/vpx/fdk-aac/openh264/dll, libsrt, libsmbclient, dst) yang
+      # juga tidak ada di sistem default -- binary di-link BIND_NOW (lihat
+      # `readelf -d`), jadi SATU SAJA library transitif hilang bikin proses
+      # gagal exec/dlopen total, persis gejala awal (xvfb-run: "error while
+      # loading shared libraries: libsrt-gnutls.so.1.4: ... No such file").
+      #
+      # FIX: jangan nebak daftar paket -- `ldd` BINARY HASIL BUILD (bukan
+      # daftar paket FFmpeg yang di-install), lalu ikuti SEMUA baris yang
+      # nunjuk ke path nyata filesystem (artinya bukan vDSO/ld-linux) dan
+      # BUKAN di whitelist "library sistem dasar" yang sudah pasti ada di
+      # sistem manapun (libc/libgcc/libstdc++/libm/dll loader, dst, serta
+      # libwebkit2gtk & libgtk-3 yang MEMANG didaftarkan `Depends:` apt biasa
+      # -- lihat tauri.conf.json `bundle.linux.deb.depends` kalau nanti mau
+      # diset eksplisit) -- SEMUA sisanya (urutan besar: FFmpeg inti + codec
+      # dependency pihak ketiganya) di-copy ke staging. Ini otomatis benar
+      # untuk closure penuh, tidak hardcode nama paket satu-satu yang gampang
+      # ketinggalan kalau PPA upstream ganti dependency codec-nya nanti.
+      #
+      # URUTAN PENTING: step ini jalan SETELAH `cargo build --release` manual
+      # (bukan sebelum, seperti percobaan pertama) karena perlu binary
+      # sungguhan untuk di-`ldd`. `cargo tauri build` (step "Build Tauri app"
+      # di bawah) lalu PAKAI ULANG hasil build ini dari cache incremental
+      # Cargo (binary sama, flag sama) -- bukan build dobel dari nol.
       #
       # Dipilih approach BUNDLE (bukan declare apt dependency ke PPA
       # ubuntuhandbook1/ffmpeg7 di DEBIAN/control) -- user pilih self-contained
       # (sama seperti AppImage) karena dependency ke PPA pihak ketiga artinya
       # user harus `add-apt-repository` manual dulu sebelum `apt install` .deb
       # ini, jauh lebih ribet daripada double-click .deb yang langsung jalan.
-      #
-      # `dpkg -L <pkg>` dipakai (bukan nebak path) supaya tidak hardcode path
-      # arch-specific (mis. /usr/lib/x86_64-linux-gnu/) yang bisa beda kalau
-      # runner GitHub Actions ganti arsitektur dasar di masa depan. `-L` pada
-      # paket versioned (mis. libavcodec61) ikut list symlink unversioned DAN
-      # file .so.MAJOR asli-nya; filter cuma yang benar-benar file (`-f`,
-      # bukan dir) dan namanya match pola *.so* supaya tidak ikut headers/doc.
-      - name: Siapkan .so FFmpeg untuk dibundle ke .deb (Linux)
+      # TANPA --features tambahan: fitur "ffmpeg" sudah default ON lewat
+      # dependency declaration `montela-engine-core = { ..., features =
+      # ["ffmpeg"] }` di desktop/src-tauri/Cargo.toml -- `cargo build
+      # --release` polos di sini SENGAJA dibuat identik dengan apa yang
+      # `tauri-action` (step "Build Tauri app" di bawah) jalankan sendiri,
+      # supaya binary yang di-`ldd` di sini PERSIS binary yang akhirnya
+      # masuk .deb (bukan build dengan flag beda yang bisa beda closure .so).
+      - name: Build binary desktop (release) untuk hitung closure .so FFmpeg
+        if: matrix.platform == 'ubuntu-22.04'
+        working-directory: desktop/src-tauri
+        run: cargo build --release
+
+      - name: Siapkan .so FFmpeg (+ dependency transitifnya) untuk dibundle ke .deb (Linux)
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           mkdir -p desktop/src-tauri/ffmpeg-libs
-          for pkg in $(dpkg -l | awk '/^ii  lib(avformat|avcodec|avutil|swscale|avfilter|avdevice|swresample)[0-9]*:/ {print $2}'); do
-            echo "--- Paket runtime: $pkg ---"
-            dpkg -L "$pkg" | grep -E '\.so(\.[0-9]+)*$' | while read -r f; do
-              [ -f "$f" ] && cp -av "$f" desktop/src-tauri/ffmpeg-libs/
-            done
+          BIN=desktop/src-tauri/target/release/montela-desktop
+
+          # Whitelist library yang SELALU ada di sistem Linux manapun (bagian
+          # dari glibc/toolchain dasar atau sudah didaftarkan `Depends:` apt
+          # biasa di tauri.conf.json) -- jangan ikut dibundle (percuma, bikin
+          # paket lebih besar tanpa guna, dan versi system glibc lebih aman
+          # dipakai apa adanya daripada di-override bundle sendiri).
+          is_system_lib() {
+            case "$1" in
+              libc.so.*|libm.so.*|libdl.so.*|librt.so.*|libpthread.so.*|ld-linux*.so.*|\
+              libgcc_s.so.*|libstdc++.so.*|linux-vdso.so.*|\
+              libwebkit2gtk*.so.*|libjavascriptcoregtk*.so.*|libgtk-3.so.*|libglib*.so.*|\
+              libgobject*.so.*|libgio*.so.*|libcairo*.so.*|libpango*.so.*|libgdk*.so.*|\
+              libatk*.so.*|libsoup*.so.*|libX11.so.*|libgdk_pixbuf*.so.*)
+                return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+
+          # BFS atas graf dependency: mulai dari binary utama, tiap library
+          # yang di-bundle juga di-`ldd` lagi (dependency-nya-dependency),
+          # sampai tidak ada library baru yang ditemukan -- supaya closure
+          # BENAR-BENAR lengkap, bukan cuma 1 level dependency langsung.
+          declare -A seen
+          queue=("$BIN")
+          while [ "${#queue[@]}" -gt 0 ]; do
+            current="${queue[0]}"
+            queue=("${queue[@]:1}")
+            while read -r line; do
+              # Format baris `ldd`: "name => /resolved/path (0xADDR)" ATAU
+              # "name => not found" ATAU "/path/langsung (0xADDR)" (untuk
+              # ld-linux/vdso, tanpa "=>").
+              name=$(echo "$line" | awk '{print $1}')
+              path=$(echo "$line" | grep -oE '/[^ ]+\.so[0-9.]*' | head -1)
+              [ -z "$name" ] && continue
+              is_system_lib "$name" && continue
+              [ -n "${seen[$name]:-}" ] && continue
+              seen[$name]=1
+              if [ -z "$path" ] || [ ! -f "$path" ]; then
+                echo "!! PERINGATAN: $name tidak ketemu di sistem CI -- .deb KEMUNGKINAN tetap gagal jalan untuk library ini, cek PPA ubuntuhandbook1/ffmpeg7 apakah masih menyertakan dependency ini" >&2
+                continue
+              fi
+              cp -av "$path" desktop/src-tauri/ffmpeg-libs/
+              queue+=("$path")
+            done < <(ldd "$current" 2>/dev/null)
           done
-          echo "--- Isi ffmpeg-libs/ yang akan dibundle ---"
+
+          echo "--- Isi ffmpeg-libs/ yang akan dibundle (closure lengkap) ---"
           ls -la desktop/src-tauri/ffmpeg-libs/
+          echo "--- Validasi: ldd binary asli sudah 0 'not found' (selain yang di-skip whitelist) ---"
+          ldd "$BIN" | grep "not found" || echo "OK, tidak ada 'not found' tersisa"
 
       # Catatan: TIDAK perlu set PKG_CONFIG_PATH -- build.rs ffmpeg-sys-next di
       # MSVC pakai crate `vcpkg` langsung (try_vcpkg -> vcpkg::find_package),

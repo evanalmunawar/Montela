@@ -1,0 +1,402 @@
+package my.id.montela.app
+
+import android.content.ContentResolver
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import java.nio.ByteBuffer
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import uniffi.montela_mobile.ExportProgressListener
+import uniffi.montela_mobile.MontelaEngine
+
+private const val TAG = "MontelaEditor"
+
+/**
+ * State + logic editor inti: import media, susun clip di timeline, preview
+ * frame, export -- lapisan yang MENGGANTIKAN `EnginePreviewScreen` proof-of-
+ * concept sebelumnya (lihat riwayat commit `ae9b8db`/`d601048`), sekarang
+ * jadi editor sungguhan meski masih versi paling dasar (BELUM ada
+ * transform/keyframe/transisi/efek -- lihat catatan di [EditorModel.kt]).
+ *
+ * Mirror peran gabungan `Timeline.tsx` + `engineClient.ts` + `*Import.tsx`
+ * sisi web/desktop, tapi disederhanakan jadi satu ViewModel karena scope
+ * Fase ini cuma inti (import + timeline + preview), bukan port 1:1 fitur
+ * lengkap web yang py ribuan baris (lihat docs/mobile-architecture.md).
+ */
+class EditorViewModel(private val appContext: Context) : ViewModel() {
+
+    /** Ukuran output render -- tetap konstan untuk editor dasar ini, beda
+     * dari web yang bisa diubah per-project (lihat `ProjectFileControls.tsx`). */
+    private val outputWidth = 1080
+    private val outputHeight = 1920
+
+    /** Dibuat sekali di awal dengan timeline KOSONG (bukan `newWithDemoText`
+     * yang cuma dipakai layar proof-of-concept lama) -- editor sungguhan
+     * mulai dari project kosong, diisi lewat [importMedia]. */
+    private val engine = MontelaEngine("Montela Project", outputWidth.toUInt(), outputHeight.toUInt())
+
+    var tracks by mutableStateOf<List<UiTrack>>(emptyList())
+        private set
+    var importedMedia by mutableStateOf<List<ImportedMedia>>(emptyList())
+        private set
+    var selectedClipId by mutableStateOf<String?>(null)
+        private set
+    var playheadUs by mutableStateOf(0L)
+        private set
+    var previewBitmap by mutableStateOf<Bitmap?>(null)
+        private set
+    var statusMessage by mutableStateOf<String?>(null)
+        private set
+    var isBusy by mutableStateOf(false)
+        private set
+    var exportProgress by mutableStateOf<Float?>(null)
+        private set
+
+    /** Total durasi timeline saat ini (microseconds), dihitung dari engine
+     * (bukan dihitung ulang manual di Kotlin) -- satu sumber kebenaran sama
+     * seperti `duration()` dipanggil di `wasm_api`/Tauri command sisi
+     * web/desktop. */
+    var durationUs by mutableStateOf(0L)
+        private set
+
+    init {
+        renderAtPlayhead()
+    }
+
+    /**
+     * Import satu file (video/gambar/audio) dari [uri] yang dipilih lewat
+     * `ActivityResultContracts.GetContent` (lihat [MediaPickers]). Baca
+     * SELURUH bytes-nya (lewat [ContentResolver], Android tidak expose path
+     * filesystem langsung untuk URI content:// scoped storage), lalu
+     * daftarkan ke [MontelaEngine.registerSource] -- sama pola seperti
+     * `VideoImport.tsx` sisi web baca `File` jadi `ArrayBuffer` sebelum
+     * diteruskan ke WASM.
+     *
+     * Dijalankan di [Dispatchers.IO] (baca file + decode metadata bisa
+     * lambat untuk file besar) supaya tidak nge-block UI thread Compose.
+     */
+    fun importMedia(uri: Uri) {
+        viewModelScope.launch {
+            isBusy = true
+            statusMessage = null
+            try {
+                val media = withContext(Dispatchers.IO) { readAndRegisterMedia(uri) }
+                importedMedia = importedMedia + media
+                statusMessage = "Berhasil import: ${media.displayName}"
+            } catch (e: Exception) {
+                Log.e(TAG, "Gagal import media dari $uri", e)
+                statusMessage = "Gagal import: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    private fun readAndRegisterMedia(uri: Uri): ImportedMedia {
+        val resolver = appContext.contentResolver
+        val (displayName, mimeType) = queryNameAndMime(resolver, uri)
+        val extension = extensionFromNameOrMime(displayName, mimeType)
+        val kind = kindFromExtension(extension)
+
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("tidak bisa membuka stream untuk $uri")
+
+        val durationUs = if (kind == MediaKind.VIDEO || kind == MediaKind.AUDIO) {
+            probeDurationUs(uri)
+        } else {
+            5_000_000L // gambar statis: default 5 detik, konsisten dengan `ImageImport.tsx` web
+        }
+
+        val sourceId = "src-${UUID.randomUUID()}"
+        engine.registerSource(sourceId, extension, bytes)
+
+        return ImportedMedia(
+            sourceId = sourceId,
+            displayName = displayName,
+            extension = extension,
+            durationUs = durationUs,
+            kind = kind,
+        )
+    }
+
+    private fun queryNameAndMime(resolver: ContentResolver, uri: Uri): Pair<String, String?> {
+        var name = uri.lastPathSegment ?: "media"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) {
+                cursor.getString(idx)?.let { name = it }
+            }
+        }
+        return name to resolver.getType(uri)
+    }
+
+    private fun extensionFromNameOrMime(name: String, mimeType: String?): String {
+        val fromName = name.substringAfterLast('.', missingDelimiterValue = "")
+        if (fromName.isNotEmpty() && fromName.length <= 5) return fromName.lowercase()
+        // Fallback dari MIME type kalau nama file tidak punya ekstensi jelas
+        // (bisa terjadi untuk URI content:// tertentu, mis. dari Google Photos).
+        return when {
+            mimeType == null -> "mp4"
+            mimeType.contains("mp4") -> "mp4"
+            mimeType.contains("webm") -> "webm"
+            mimeType.contains("quicktime") -> "mov"
+            mimeType.contains("png") -> "png"
+            mimeType.contains("jpeg") || mimeType.contains("jpg") -> "jpg"
+            mimeType.contains("mpeg") || mimeType.contains("mp3") -> "mp3"
+            mimeType.contains("wav") -> "wav"
+            mimeType.contains("aac") -> "aac"
+            else -> "mp4"
+        }
+    }
+
+    private fun kindFromExtension(extension: String): MediaKind = when (extension.lowercase()) {
+        "mp4", "mov", "webm", "mkv", "avi" -> MediaKind.VIDEO
+        "png", "jpg", "jpeg", "webp", "bmp" -> MediaKind.IMAGE
+        "mp3", "wav", "aac", "m4a", "ogg", "flac" -> MediaKind.AUDIO
+        else -> MediaKind.VIDEO
+    }
+
+    /** Pakai [MediaMetadataRetriever] (API Android bawaan) untuk baca durasi
+     * asli video/audio -- TIDAK lewat engine Rust, karena source belum tentu
+     * ter-decode penuh di titik ini & engine tidak expose "durasi source
+     * mentah" secara terpisah dari durasi clip timeline (lihat `media/mod.rs`:
+     * `SourceRegistry` fokus ke decode frame-by-frame, bukan metadata query). */
+    private fun probeDurationUs(uri: Uri): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(appContext, uri)
+            val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5_000L
+            ms * 1_000L
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal probe durasi $uri, pakai default 5 detik", e)
+            5_000_000L
+        } finally {
+            retriever.release()
+        }
+    }
+
+    /**
+     * Tambahkan clip baru dari [media] ke track yang ada bernama sesuai
+     * jenisnya (dibuat otomatis kalau belum ada), diletakkan menempel di
+     * akhir clip terakhir pada track itu (append, bukan insert manual posisi
+     * -- UI geser/trim ada di [moveClip]/[trimClip] untuk penyesuaian lebih
+     * lanjut, sama alur seperti drag n drop di `Timeline.tsx` web).
+     */
+    fun addClipToTimeline(media: ImportedMedia) {
+        val trackKind = if (media.kind == MediaKind.AUDIO) MediaKind.AUDIO else MediaKind.VIDEO
+        val existing = tracks.find { it.kind == trackKind }
+        val track = existing ?: UiTrack(
+            id = "track-${UUID.randomUUID()}",
+            kind = trackKind,
+            name = if (trackKind == MediaKind.AUDIO) "Audio" else "Video",
+        )
+        val startAt = track.clips.maxOfOrNull { it.startAtUs + it.durationUs } ?: 0L
+        val clip = UiClip(
+            id = "clip-${UUID.randomUUID()}",
+            sourceId = media.sourceId,
+            startAtUs = startAt,
+            durationUs = media.durationUs,
+        )
+        val updatedTrack = track.copy(clips = track.clips + clip)
+        tracks = if (existing != null) {
+            tracks.map { if (it.id == track.id) updatedTrack else it }
+        } else {
+            tracks + updatedTrack
+        }
+        selectedClipId = clip.id
+        syncEngineAndRender()
+    }
+
+    fun selectClip(clipId: String?) {
+        selectedClipId = clipId
+    }
+
+    /** Geser posisi mulai sebuah clip di timeline-nya sendiri (drag horizontal). */
+    fun moveClip(trackId: String, clipId: String, newStartAtUs: Long) {
+        tracks = tracks.map { track ->
+            if (track.id != trackId) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(startAtUs = newStartAtUs.coerceAtLeast(0L)) else clip
+            })
+        }
+        syncEngineAndRender()
+    }
+
+    /** Ubah durasi tampil sebuah clip (trim dari ujung kanan -- drag handle). */
+    fun trimClip(trackId: String, clipId: String, newDurationUs: Long) {
+        if (newDurationUs <= 0) return
+        tracks = tracks.map { track ->
+            if (track.id != trackId) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(durationUs = newDurationUs) else clip
+            })
+        }
+        syncEngineAndRender()
+    }
+
+    fun deleteClip(trackId: String, clipId: String) {
+        tracks = tracks.map { track ->
+            if (track.id != trackId) track else track.copy(clips = track.clips.filterNot { it.id == clipId })
+        }
+        if (selectedClipId == clipId) selectedClipId = null
+        syncEngineAndRender()
+    }
+
+    fun seekTo(positionUs: Long) {
+        playheadUs = positionUs.coerceIn(0L, durationUs.coerceAtLeast(0L))
+        renderAtPlayhead()
+    }
+
+    /** Timpa timeline di [engine] dari state [tracks] saat ini (lewat JSON,
+     * lihat [toProjectJson]), lalu render ulang playhead -- dipanggil tiap
+     * kali timeline berubah (tambah/geser/hapus/trim clip), sama pola
+     * reaktif seperti `Timeline.tsx` yang selalu rebuild `ProjectData` dari
+     * state React-nya tiap render. */
+    private fun syncEngineAndRender() {
+        try {
+            engine.loadProjectJson(toProjectJson())
+            durationUs = engine.duration()
+            playheadUs = playheadUs.coerceIn(0L, durationUs.coerceAtLeast(0L))
+            renderAtPlayhead()
+        } catch (e: Exception) {
+            Log.e(TAG, "Gagal sinkronkan timeline ke engine", e)
+            statusMessage = "Gagal update timeline: ${e.message}"
+        }
+    }
+
+    private fun renderAtPlayhead() {
+        try {
+            val rgba = engine.renderAt(playheadUs)
+            val bmp = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgbaToArgbBytes(rgba, outputWidth, outputHeight)))
+            previewBitmap = bmp
+        } catch (e: Exception) {
+            Log.e(TAG, "Gagal render frame di posisi $playheadUs", e)
+        }
+    }
+
+    /**
+     * Bangun JSON `ProjectData` minimal (lihat dokumentasi [EditorModel.kt])
+     * dari [tracks] saat ini -- field yang TIDAK diisi (transform/speed/
+     * mask/dll) otomatis terisi default lewat `#[serde(default)]` di sisi
+     * Rust (`timeline.rs::Clip`), jadi aman dikirim tanpa field tersebut.
+     */
+    private fun toProjectJson(): String {
+        val root = JSONObject()
+        root.put("name", "Montela Project")
+        val tracksJson = JSONArray()
+        for (track in tracks) {
+            val trackJson = JSONObject()
+            trackJson.put("id", track.id)
+            trackJson.put("kind", trackKindJsonTag(track.kind))
+            trackJson.put("name", track.name)
+            val clipsJson = JSONArray()
+            for (clip in track.clips) {
+                val clipJson = JSONObject()
+                clipJson.put("id", clip.id)
+                clipJson.put("source_id", clip.sourceId)
+                clipJson.put("start_at", clip.startAtUs)
+                clipJson.put("duration", clip.durationUs)
+                clipJson.put("source_in", clip.sourceInUs)
+                clipsJson.put(clipJson)
+            }
+            trackJson.put("clips", clipsJson)
+            tracksJson.put(trackJson)
+        }
+        root.put("tracks", tracksJson)
+        return root.toString()
+    }
+
+    /** `TrackKind` Rust di-serialize serde default sebagai string tag polos
+     * ("Video"/"Audio"/"Text") -- lihat `timeline.rs::TrackKind` (enum unit
+     * tanpa `#[serde(rename_all = ...)]`), jadi harus persis match casing-nya. */
+    private fun trackKindJsonTag(kind: MediaKind): String = when (kind) {
+        MediaKind.VIDEO, MediaKind.IMAGE -> "Video"
+        MediaKind.AUDIO -> "Audio"
+    }
+
+    /**
+     * Export timeline saat ini jadi file MP4 di cache dir app (lihat
+     * dokumentasi `export` di mobile/rust/src/lib.rs: `output_path` murni
+     * path filesystem, menyalin ke `MediaStore`/galeri adalah langkah
+     * terpisah -- BELUM diimplementasikan di editor dasar ini, file hasil
+     * export baru ada di cache dir internal app, bisa dibagikan lewat
+     * share sheet sebagai langkah lanjutan nanti).
+     */
+    fun exportProject() {
+        if (tracks.none { it.clips.isNotEmpty() }) {
+            statusMessage = "Timeline masih kosong, tidak ada yang bisa di-export"
+            return
+        }
+        viewModelScope.launch {
+            isBusy = true
+            exportProgress = 0f
+            statusMessage = null
+            try {
+                val outputFile = withContext(Dispatchers.IO) {
+                    val file = java.io.File(appContext.cacheDir, "montela-export-${System.currentTimeMillis()}.mp4")
+                    // `ExportProgressListener.onProgress` di-generate uniffi TANPA
+                    // return value (bukan `Result<Unit, _>`) -- lihat signature asli
+                    // di montela_mobile.kt hasil `uniffi-bindgen generate`: exception
+                    // yang dilempar di sini akan di-propagate balik ke pemanggil Rust
+                    // lewat mekanisme foreign-trait uniffi, BUKAN lewat return value,
+                    // jadi method ini harus `Unit` polos, tidak boleh mengembalikan apa pun.
+                    val listener = object : ExportProgressListener {
+                        override fun onProgress(frame: ULong, totalFrames: ULong) {
+                            // Dipanggil dari thread Rust (background), update state Compose
+                            // via viewModelScope.launch supaya aman cross-thread.
+                            viewModelScope.launch {
+                                exportProgress = if (totalFrames > 0UL) frame.toFloat() / totalFrames.toFloat() else null
+                            }
+                        }
+                    }
+                    engine.export(file.absolutePath, outputWidth.toUInt(), outputHeight.toUInt(), 30u, listener)
+                    file
+                }
+                statusMessage = "Export selesai: ${outputFile.name}"
+            } catch (e: Exception) {
+                Log.e(TAG, "Export gagal", e)
+                statusMessage = "Export gagal: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                isBusy = false
+                exportProgress = null
+            }
+        }
+    }
+
+    fun clearStatus() {
+        statusMessage = null
+    }
+}
+
+/** Sama persis fungsi di `MainActivity.kt` sebelumnya (proof-of-concept) --
+ * dipindah ke sini karena dipakai [EditorViewModel], bukan Activity. */
+internal fun rgbaToArgbBytes(rgba: ByteArray, width: Int, height: Int): ByteArray {
+    val out = ByteArray(width * height * 4)
+    var i = 0
+    while (i < rgba.size) {
+        val r = rgba[i]
+        val g = rgba[i + 1]
+        val b = rgba[i + 2]
+        val a = rgba[i + 3]
+        out[i] = b
+        out[i + 1] = g
+        out[i + 2] = r
+        out[i + 3] = a
+        i += 4
+    }
+    return out
+}
