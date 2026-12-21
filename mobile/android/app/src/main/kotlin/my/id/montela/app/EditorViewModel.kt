@@ -72,8 +72,140 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     var durationUs by mutableStateOf(0L)
         private set
 
+    private val storage = ProjectStorage(appContext)
+
+    /** ID project yang sedang dibuka di folder `montela-projects/` -- null
+     * berarti project belum pernah disimpan (save pertama akan membuat ID
+     * baru, lihat [saveProject]). */
+    var currentProjectId by mutableStateOf<String?>(null)
+        private set
+    var currentProjectName by mutableStateOf("Montela Project")
+        private set
+    var savedProjects by mutableStateOf<List<SavedProjectInfo>>(emptyList())
+        private set
+
     init {
         renderAtPlayhead()
+        refreshSavedProjects()
+    }
+
+    fun refreshSavedProjects() {
+        savedProjects = storage.listProjects()
+    }
+
+    fun renameProject(newName: String) {
+        currentProjectName = newName
+    }
+
+    /**
+     * Simpan project saat ini ke penyimpanan lokal (lihat [ProjectStorage]).
+     * Source media yang BELUM pernah disimpan untuk project ini (mis. baru
+     * diimport sejak save terakhir) diambil ulang bytes-nya dari URI
+     * `content://` asli lewat [ContentResolver] -- makanya [importedMedia]
+     * menyimpan [ImportedMedia.sourceUri] (lihat [EditorModel.kt]), bukan
+     * cuma `sourceId`, supaya save bisa dipanggil kapan saja tanpa perlu
+     * menyimpan SEMUA bytes di memori sejak awal import.
+     */
+    fun saveProject() {
+        viewModelScope.launch {
+            isBusy = true
+            try {
+                // `engine.projectJson()` membawa field `name` apa adanya dari
+                // konstruksi `MontelaEngine` (lihat `lib.rs::Project::new`) --
+                // TIDAK otomatis ikut [renameProject], karena nama project di
+                // Rust tidak pernah di-set ulang setelah constructor (rename
+                // murni konsep sisi Kotlin/manifest). Override field `name`
+                // di JSON di sini supaya hasil save konsisten dengan nama
+                // yang terakhir dipakai pengguna.
+                val projectJson = withContext(Dispatchers.Default) {
+                    JSONObject(engine.projectJson()).apply { put("name", currentProjectName) }.toString()
+                }
+                val newId = withContext(Dispatchers.IO) {
+                    storage.saveProject(
+                        existingId = currentProjectId,
+                        projectName = currentProjectName,
+                        projectJson = projectJson,
+                        importedMedia = importedMedia,
+                        mediaBytesProvider = { media ->
+                            try {
+                                media.sourceUri?.let { uri ->
+                                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                }
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Gagal baca ulang bytes untuk ${media.displayName} saat save", e)
+                                null
+                            }
+                        },
+                    )
+                }
+                currentProjectId = newId
+                refreshSavedProjects()
+                statusMessage = "Project tersimpan: $currentProjectName"
+            } catch (e: Exception) {
+                Log.e(TAG, "Gagal simpan project", e)
+                statusMessage = "Gagal simpan: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    /**
+     * Buka project tersimpan [projectId]: register ulang semua source dari
+     * bytes yang disalin di folder `sources/` (lihat [ProjectStorage]), lalu
+     * load timeline JSON-nya ke [engine] dan bangun ulang state [tracks] UI
+     * dari JSON yang sama (lihat [parseTracksFromProjectJson] kenapa ini
+     * perlu dilakukan manual, bukan otomatis ikut [MontelaEngine.loadProjectJson]).
+     */
+    fun loadProject(projectId: String) {
+        viewModelScope.launch {
+            isBusy = true
+            statusMessage = null
+            try {
+                val loaded = withContext(Dispatchers.IO) { storage.loadProject(projectId) }
+                for (media in loaded.importedMedia) {
+                    loaded.sourceBytes[media.sourceId]?.let { bytes ->
+                        engine.registerSource(media.sourceId, media.extension, bytes)
+                    }
+                }
+                engine.loadProjectJson(loaded.projectJson)
+                tracks = parseTracksFromProjectJson(loaded.projectJson)
+                importedMedia = loaded.importedMedia
+                currentProjectId = projectId
+                currentProjectName = loaded.projectName
+                selectedClipId = null
+                durationUs = engine.duration()
+                playheadUs = 0L
+                renderAtPlayhead()
+                statusMessage = "Project dibuka: $currentProjectName"
+            } catch (e: Exception) {
+                Log.e(TAG, "Gagal buka project $projectId", e)
+                statusMessage = "Gagal buka project: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    /** Mulai project baru kosong -- engine saat ini ditimpa `loadProjectJson`
+     * dengan timeline kosong daripada membuat instance [MontelaEngine] baru,
+     * supaya tidak perlu mengelola siklus hidup dua objek uniffi sekaligus. */
+    fun newProject() {
+        engine.loadProjectJson("""{"name":"Montela Project","tracks":[]}""")
+        tracks = emptyList()
+        importedMedia = emptyList()
+        selectedClipId = null
+        currentProjectId = null
+        currentProjectName = "Montela Project"
+        durationUs = 0L
+        playheadUs = 0L
+        renderAtPlayhead()
+    }
+
+    fun deleteSavedProject(projectId: String) {
+        storage.deleteProject(projectId)
+        if (currentProjectId == projectId) currentProjectId = null
+        refreshSavedProjects()
     }
 
     /**
@@ -129,6 +261,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             extension = extension,
             durationUs = durationUs,
             kind = kind,
+            sourceUri = uri,
         )
     }
 

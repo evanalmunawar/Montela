@@ -1,5 +1,7 @@
 package my.id.montela.app
 
+import android.net.Uri
+
 /**
  * Model timeline sisi Kotlin untuk editor Android -- state yang dipegang
  * [EditorViewModel] dan dirender [TimelineView].
@@ -31,6 +33,15 @@ data class ImportedMedia(
     /** Durasi asli media (microseconds) -- dipakai sebagai durasi default clip baru. */
     val durationUs: Long,
     val kind: MediaKind,
+    /** URI `content://` asal file ini -- disimpan supaya [EditorViewModel.saveProject]
+     * bisa membaca ulang bytes-nya kapan saja (lihat dokumentasi [ProjectStorage]),
+     * tanpa perlu menahan seluruh isi file di memori sejak awal import. Null untuk
+     * media yang di-load KEMBALI dari project tersimpan (lihat [ProjectStorage.loadProject])
+     * -- bytes-nya sudah ada di folder `sources/` project, tidak ada URI
+     * `content://` asli lagi untuk dibaca ulang (save berikutnya memakai file
+     * yang sudah tersimpan itu, lihat `mediaBytesProvider` di [ProjectStorage.saveProject]
+     * yang hanya dipanggil untuk file yang belum ada). */
+    val sourceUri: Uri? = null,
 )
 
 enum class MediaKind { VIDEO, IMAGE, AUDIO }

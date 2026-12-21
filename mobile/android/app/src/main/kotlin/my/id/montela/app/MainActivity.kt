@@ -3,35 +3,49 @@ package my.id.montela.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -88,13 +102,94 @@ fun EditorScreen() {
     val pickImage = rememberMediaPickerLauncher("image/*") { viewModel.importMedia(it) }
     val pickAudio = rememberMediaPickerLauncher("audio/*") { viewModel.importMedia(it) }
 
+    var showMenu by remember { mutableStateOf(false) }
+    var showOpenDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+
+    if (showRenameDialog) {
+        var nameInput by remember { mutableStateOf(viewModel.currentProjectName) }
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("Nama project") },
+            text = {
+                OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.renameProject(nameInput.ifBlank { "Montela Project" })
+                    viewModel.saveProject()
+                    showRenameDialog = false
+                }) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("Batal") }
+            },
+        )
+    }
+
+    if (showOpenDialog) {
+        AlertDialog(
+            onDismissRequest = { showOpenDialog = false },
+            title = { Text("Buka project") },
+            text = {
+                if (viewModel.savedProjects.isEmpty()) {
+                    Text("Belum ada project tersimpan.")
+                } else {
+                    LazyColumn {
+                        items(viewModel.savedProjects) { info ->
+                            ListItem(
+                                headlineContent = { Text(info.name) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        viewModel.loadProject(info.id)
+                                        showOpenDialog = false
+                                    },
+                                trailingContent = {
+                                    IconButton(onClick = { viewModel.deleteSavedProject(info.id) }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Hapus")
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOpenDialog = false }) { Text("Tutup") }
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Montela") },
+                title = { Text(viewModel.currentProjectName) },
                 actions = {
+                    IconButton(onClick = { viewModel.saveProject() }, enabled = !viewModel.isBusy) {
+                        Icon(Icons.Filled.Save, contentDescription = "Simpan project")
+                    }
+                    IconButton(onClick = {
+                        viewModel.refreshSavedProjects()
+                        showOpenDialog = true
+                    }, enabled = !viewModel.isBusy) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = "Buka project")
+                    }
                     IconButton(onClick = { viewModel.exportProject() }, enabled = !viewModel.isBusy) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = "Export")
+                    }
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Menu lainnya")
+                    }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Project baru") },
+                            onClick = { viewModel.newProject(); showMenu = false },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Ganti nama") },
+                            onClick = { showRenameDialog = true; showMenu = false },
+                        )
                     }
                 },
             )
