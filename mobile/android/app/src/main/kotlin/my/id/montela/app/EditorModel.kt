@@ -53,7 +53,65 @@ data class UiClip(
     val startAtUs: Long,
     val durationUs: Long,
     val sourceInUs: Long = 0L,
+    /** Transisi di awal clip -- field JSON `transition_in` Rust (lihat
+     * `transition.rs::TransitionIn`), null berarti potongan langsung (cut)
+     * tanpa transisi, serde default di sisi Rust. */
+    val transitionIn: TransitionInKind? = null,
+    /** Transisi di akhir clip -- field JSON `transition_out` Rust. */
+    val transitionOut: TransitionOutKind? = null,
 )
+
+/** Mirror `transition.rs::TransitionIn` -- [durationUs] default 500ms kalau
+ * pengguna belum pernah menyesuaikan (nilai yang masuk akal untuk fade
+ * singkat, sama seperti kebanyakan preset transisi di software lain). */
+sealed class TransitionInKind(val durationUs: Long) {
+    class Crossfade(durationUs: Long = 500_000L) : TransitionInKind(durationUs)
+    class FadeFromBlack(durationUs: Long = 500_000L) : TransitionInKind(durationUs)
+}
+
+/** Mirror `transition.rs::TransitionOut`. */
+sealed class TransitionOutKind(val durationUs: Long) {
+    class FadeToBlack(durationUs: Long = 500_000L) : TransitionOutKind(durationUs)
+}
+
+/**
+ * Serde default Rust untuk enum struct-variant TANPA atribut `#[serde(tag=...)]`
+ * adalah "externally tagged": `{"<NamaVarian>": {<field variannya>}}` --
+ * dikonfirmasi lewat test sementara `cargo test` langsung terhadap
+ * `transition.rs` (`TransitionIn::Crossfade{duration:500000}` ->
+ * `{"Crossfade":{"duration":500000}}`), BUKAN diasumsikan dari membaca kode
+ * saja, karena format enum serde gampang salah tebak (adjacently-tagged vs
+ * externally vs internally tagged semua terlihat masuk akal tanpa diverifikasi).
+ */
+internal fun transitionInToJson(kind: TransitionInKind): org.json.JSONObject {
+    val variant = when (kind) {
+        is TransitionInKind.Crossfade -> "Crossfade"
+        is TransitionInKind.FadeFromBlack -> "FadeFromBlack"
+    }
+    val inner = org.json.JSONObject().put("duration", kind.durationUs)
+    return org.json.JSONObject().put(variant, inner)
+}
+
+internal fun transitionOutToJson(kind: TransitionOutKind): org.json.JSONObject {
+    val variant = when (kind) {
+        is TransitionOutKind.FadeToBlack -> "FadeToBlack"
+    }
+    val inner = org.json.JSONObject().put("duration", kind.durationUs)
+    return org.json.JSONObject().put(variant, inner)
+}
+
+internal fun transitionInFromJson(json: org.json.JSONObject?): TransitionInKind? {
+    if (json == null) return null
+    json.optJSONObject("Crossfade")?.let { return TransitionInKind.Crossfade(it.optLong("duration", 500_000L)) }
+    json.optJSONObject("FadeFromBlack")?.let { return TransitionInKind.FadeFromBlack(it.optLong("duration", 500_000L)) }
+    return null
+}
+
+internal fun transitionOutFromJson(json: org.json.JSONObject?): TransitionOutKind? {
+    if (json == null) return null
+    json.optJSONObject("FadeToBlack")?.let { return TransitionOutKind.FadeToBlack(it.optLong("duration", 500_000L)) }
+    return null
+}
 
 /** Satu track (jalur horizontal) di timeline. */
 data class UiTrack(

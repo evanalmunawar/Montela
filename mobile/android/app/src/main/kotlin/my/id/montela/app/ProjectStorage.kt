@@ -192,6 +192,8 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
                 startAtUs = c.getLong("start_at"),
                 durationUs = c.getLong("duration"),
                 sourceInUs = c.optLong("source_in", 0L),
+                transitionIn = transitionInFromJson(c.optJSONObject("transition_in")),
+                transitionOut = transitionOutFromJson(c.optJSONObject("transition_out")),
             )
         }
         tracks += UiTrack(

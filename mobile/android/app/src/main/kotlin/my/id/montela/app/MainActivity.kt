@@ -271,6 +271,19 @@ fun EditorScreen() {
                 }
             }
 
+            val selectedClipId = viewModel.selectedClipId
+            if (selectedClipId != null) {
+                val selectedTrack = viewModel.tracks.find { t -> t.clips.any { it.id == selectedClipId } }
+                val selectedClip = selectedTrack?.clips?.find { it.id == selectedClipId }
+                if (selectedTrack != null && selectedClip != null) {
+                    TransitionPanel(
+                        clip = selectedClip,
+                        onSetTransitionIn = { kind -> viewModel.setTransitionIn(selectedTrack.id, selectedClip.id, kind) },
+                        onSetTransitionOut = { kind -> viewModel.setTransitionOut(selectedTrack.id, selectedClip.id, kind) },
+                    )
+                }
+            }
+
             TimelineView(
                 tracks = viewModel.tracks,
                 selectedClipId = viewModel.selectedClipId,
@@ -284,6 +297,66 @@ fun EditorScreen() {
             )
         }
     }
+}
+
+/**
+ * Panel pilihan transisi untuk clip yang sedang terpilih -- muncul di bawah
+ * timeline (bukan dialog modal, supaya pengguna masih bisa lihat clip
+ * terkait sambil memilih). Tiga opsi transisi "masuk" (none/crossfade/
+ * fade-from-black, mirror `TransitionInKind`) dan dua "keluar" (none/
+ * fade-to-black, mirror `TransitionOutKind`) -- durasi transisi TIDAK bisa
+ * disesuaikan dari panel ini dulu (selalu default 500ms, lihat
+ * [EditorModel.kt]), penyesuaian durasi per-transisi adalah peningkatan
+ * lanjutan di atas fondasi ini.
+ */
+@Composable
+private fun TransitionPanel(
+    clip: UiClip,
+    onSetTransitionIn: (TransitionInKind?) -> Unit,
+    onSetTransitionOut: (TransitionOutKind?) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+        Text("Transisi masuk", style = MaterialTheme.typography.labelSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip(
+                onClick = { onSetTransitionIn(null) },
+                label = { Text("Tanpa transisi") },
+                colors = chipColorsFor(selected = clip.transitionIn == null),
+            )
+            AssistChip(
+                onClick = { onSetTransitionIn(TransitionInKind.Crossfade()) },
+                label = { Text("Crossfade") },
+                colors = chipColorsFor(selected = clip.transitionIn is TransitionInKind.Crossfade),
+            )
+            AssistChip(
+                onClick = { onSetTransitionIn(TransitionInKind.FadeFromBlack()) },
+                label = { Text("Fade dari hitam") },
+                colors = chipColorsFor(selected = clip.transitionIn is TransitionInKind.FadeFromBlack),
+            )
+        }
+        Text("Transisi keluar", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip(
+                onClick = { onSetTransitionOut(null) },
+                label = { Text("Tanpa transisi") },
+                colors = chipColorsFor(selected = clip.transitionOut == null),
+            )
+            AssistChip(
+                onClick = { onSetTransitionOut(TransitionOutKind.FadeToBlack()) },
+                label = { Text("Fade ke hitam") },
+                colors = chipColorsFor(selected = clip.transitionOut is TransitionOutKind.FadeToBlack),
+            )
+        }
+    }
+}
+
+@Composable
+private fun chipColorsFor(selected: Boolean) = if (selected) {
+    androidx.compose.material3.AssistChipDefaults.assistChipColors(
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+    )
+} else {
+    androidx.compose.material3.AssistChipDefaults.assistChipColors()
 }
 
 /** Format microseconds jadi "mm:ss" sederhana untuk ditampilkan di toolbar timeline. */

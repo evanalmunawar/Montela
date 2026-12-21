@@ -392,6 +392,28 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         syncEngineAndRender()
     }
 
+    /** Set/ganti transisi awal clip terpilih. [kind] null menghapusnya (potongan
+     * langsung, cut) -- panel UI transisi memanggil ini (lihat [MainActivity]). */
+    fun setTransitionIn(trackId: String, clipId: String, kind: TransitionInKind?) {
+        tracks = tracks.map { track ->
+            if (track.id != trackId) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(transitionIn = kind) else clip
+            })
+        }
+        syncEngineAndRender()
+    }
+
+    fun setTransitionOut(trackId: String, clipId: String, kind: TransitionOutKind?) {
+        tracks = tracks.map { track ->
+            if (track.id != trackId) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == clipId) clip.copy(transitionOut = kind) else clip
+            })
+        }
+        syncEngineAndRender()
+    }
+
     fun deleteClip(trackId: String, clipId: String) {
         tracks = tracks.map { track ->
             if (track.id != trackId) track else track.copy(clips = track.clips.filterNot { it.id == clipId })
@@ -456,6 +478,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 clipJson.put("start_at", clip.startAtUs)
                 clipJson.put("duration", clip.durationUs)
                 clipJson.put("source_in", clip.sourceInUs)
+                clip.transitionIn?.let { clipJson.put("transition_in", transitionInToJson(it)) }
+                clip.transitionOut?.let { clipJson.put("transition_out", transitionOutToJson(it)) }
                 clipsJson.put(clipJson)
             }
             trackJson.put("clips", clipsJson)
