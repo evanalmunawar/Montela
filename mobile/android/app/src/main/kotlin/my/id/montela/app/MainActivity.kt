@@ -197,10 +197,20 @@ fun EditorScreen() {
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            val selectedForTransform = viewModel.selectedClipId?.let { id ->
+                viewModel.tracks.find { t -> t.clips.any { it.id == id } }
+            }
             PreviewView(
                 bitmap = viewModel.previewBitmap,
                 aspectRatio = 9f / 16f,
+                outputWidth = viewModel.outputWidth,
                 modifier = Modifier.fillMaxWidth(),
+                onTransformPan = selectedForTransform?.let { track ->
+                    { dx, dy -> viewModel.moveClipTransform(track.id, viewModel.selectedClipId!!, dx, dy) }
+                },
+                onTransformZoom = selectedForTransform?.let { track ->
+                    { factor -> viewModel.scaleClipTransform(track.id, viewModel.selectedClipId!!, factor) }
+                },
             )
 
             if (viewModel.exportProgress != null) {
@@ -276,6 +286,20 @@ fun EditorScreen() {
                 val selectedTrack = viewModel.tracks.find { t -> t.clips.any { it.id == selectedClipId } }
                 val selectedClip = selectedTrack?.clips?.find { it.id == selectedClipId }
                 if (selectedTrack != null && selectedClip != null) {
+                    if (selectedClip.hasCustomTransform) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "Posisi digeser / diskalakan di preview",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            TextButton(onClick = { viewModel.resetClipTransform(selectedTrack.id, selectedClip.id) }) {
+                                Text("Reset posisi")
+                            }
+                        }
+                    }
                     TransitionPanel(
                         clip = selectedClip,
                         onSetTransitionIn = { kind -> viewModel.setTransitionIn(selectedTrack.id, selectedClip.id, kind) },

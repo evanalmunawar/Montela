@@ -59,7 +59,24 @@ data class UiClip(
     val transitionIn: TransitionInKind? = null,
     /** Transisi di akhir clip -- field JSON `transition_out` Rust. */
     val transitionOut: TransitionOutKind? = null,
-)
+    /**
+     * Transform visual dasar clip ini -- mirror SEBAGIAN `timeline.rs::Transform`
+     * (hanya `position_x`/`position_y`/`scale`, BUKAN opacity/rotation/anchor
+     * custom/keyframe animasi -- lihat dokumentasi [transformToJson]). Nilai
+     * default (0, 0, 1.0) identik dengan `Transform::identity()` Rust, jadi
+     * clip yang belum pernah di-transform aman dikirim TANPA field `transform`
+     * sama sekali (serde default di sisi Rust, lihat `Clip::transform`).
+     */
+    val transformPositionX: Double = 0.0,
+    val transformPositionY: Double = 0.0,
+    val transformScale: Double = 1.0,
+) {
+    /** True kalau transform masih identity (sama seperti `Transform::identity()`
+     * Rust) -- dipakai [EditorViewModel.toProjectJson] untuk memutuskan apakah
+     * field `transform` perlu ditulis sama sekali ke JSON. */
+    val hasCustomTransform: Boolean
+        get() = transformPositionX != 0.0 || transformPositionY != 0.0 || transformScale != 1.0
+}
 
 /** Mirror `transition.rs::TransitionIn` -- [durationUs] default 500ms kalau
  * pengguna belum pernah menyesuaikan (nilai yang masuk akal untuk fade
@@ -111,6 +128,62 @@ internal fun transitionOutFromJson(json: org.json.JSONObject?): TransitionOutKin
     if (json == null) return null
     json.optJSONObject("FadeToBlack")?.let { return TransitionOutKind.FadeToBlack(it.optLong("duration", 500_000L)) }
     return null
+}
+
+/**
+ * Bangun field JSON `transform` (lihat `timeline.rs::Transform`) dari nilai
+ * posisi/scale dasar [UiClip] -- opacity/rotation/anchor TIDAK diekspos UI
+ * mobile dasar ini, jadi dikirim sebagai `AnimatedValue` konstan dengan nilai
+ * identity (opacity 1.0, rotation 0.0, anchor 0.0) persis seperti
+ * `Transform::identity()` Rust, supaya field itu tidak hilang/berubah kalau
+ * project yang sama nanti dibuka di web/desktop (yang MUNGKIN sudah
+ * menambahkan rotation/opacity custom -- tapi ini editor mobile dasar belum
+ * membaca kembali nilai itu dari JSON saat load, lihat [parseTracksFromProjectJson],
+ * jadi SEMENTARA rotation/opacity/anchor custom dari platform lain akan
+ * TERTIMPA identity kalau clip itu di-drag/scale lagi di mobile -- batasan
+ * yang disengaja untuk scope "dasar", bukan bug).
+ *
+ * `AnimatedValue<T>` Rust (lihat `keyframe.rs`) selalu berbentuk
+ * `{"keyframes": [{"at": TimeUs, "value": T, "easing": "Linear"|...}]}` --
+ * satu keyframe konstan di `at: 0` setara "tidak dianimasikan", sama seperti
+ * `AnimatedValue::constant(value)` Rust.
+ */
+internal fun transformToJson(clip: UiClip): org.json.JSONObject {
+    fun constantAnimated(value: Double): org.json.JSONObject {
+        val keyframe = org.json.JSONObject()
+            .put("at", 0L)
+            .put("value", value)
+            .put("easing", "Linear")
+        return org.json.JSONObject().put("keyframes", org.json.JSONArray().put(keyframe))
+    }
+    return org.json.JSONObject()
+        .put("opacity", constantAnimated(1.0))
+        .put("position_x", constantAnimated(clip.transformPositionX))
+        .put("position_y", constantAnimated(clip.transformPositionY))
+        .put("scale", constantAnimated(clip.transformScale))
+        .put("rotation", constantAnimated(0.0))
+        .put("anchor_x", constantAnimated(0.0))
+        .put("anchor_y", constantAnimated(0.0))
+}
+
+/** Baca balik nilai konstan pertama sebuah `AnimatedValue` JSON -- cukup
+ * untuk editor dasar ini (yang hanya pernah MENULIS keyframe tunggal di
+ * `at: 0`, lihat [transformToJson]); kalau project datang dari platform lain
+ * dengan BENAR-BENAR dianimasikan (banyak keyframe), ini sengaja hanya
+ * mengambil keyframe PERTAMA (nilai di awal clip) -- preview mobile dasar
+ * belum memvisualisasikan animasi transform itu sendiri. */
+private fun firstKeyframeValue(animatedJson: org.json.JSONObject?, default: Double): Double {
+    val keyframes = animatedJson?.optJSONArray("keyframes") ?: return default
+    if (keyframes.length() == 0) return default
+    return keyframes.getJSONObject(0).optDouble("value", default)
+}
+
+internal fun transformFromJson(json: org.json.JSONObject?): Triple<Double, Double, Double> {
+    if (json == null) return Triple(0.0, 0.0, 1.0)
+    val px = firstKeyframeValue(json.optJSONObject("position_x"), 0.0)
+    val py = firstKeyframeValue(json.optJSONObject("position_y"), 0.0)
+    val scale = firstKeyframeValue(json.optJSONObject("scale"), 1.0)
+    return Triple(px, py, scale)
 }
 
 /** Satu track (jalur horizontal) di timeline. */

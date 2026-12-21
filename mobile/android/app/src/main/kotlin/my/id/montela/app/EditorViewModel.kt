@@ -40,7 +40,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 
     /** Ukuran output render -- tetap konstan untuk editor dasar ini, beda
      * dari web yang bisa diubah per-project (lihat `ProjectFileControls.tsx`). */
-    private val outputWidth = 1080
+    val outputWidth = 1080
     private val outputHeight = 1920
 
     /** Dibuat sekali di awal dengan timeline KOSONG (bukan `newWithDemoText`
@@ -414,6 +414,63 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         syncEngineAndRender()
     }
 
+    /**
+     * Geser posisi visual clip (drag di [PreviewView]) sebesar [deltaX]/[deltaY]
+     * pixel OUTPUT (sudah dikonversi dari pixel layar oleh pemanggil, lihat
+     * [PreviewView]'s `onDragTransform`) -- menambah ke posisi SAAT INI, bukan
+     * mengganti absolut, supaya drag terasa seperti menggeser gambar yang ada.
+     */
+    fun moveClipTransform(trackId: String, clipId: String, deltaX: Double, deltaY: Double) {
+        tracks = tracks.map { track ->
+            if (track.id != trackId) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == clipId) {
+                    clip.copy(
+                        transformPositionX = clip.transformPositionX + deltaX,
+                        transformPositionY = clip.transformPositionY + deltaY,
+                    )
+                } else {
+                    clip
+                }
+            })
+        }
+        syncEngineAndRender()
+    }
+
+    /** Ubah skala clip (pinch di [PreviewView]) dengan mengalikan skala SAAT
+     * INI dengan [scaleFactor] (bukan menimpa absolut -- sama alasan seperti
+     * [moveClipTransform]), dibatasi ke rentang wajar (10%-500%) supaya clip
+     * tidak bisa "hilang" (scale ~0) atau pecah ekstrem. */
+    fun scaleClipTransform(trackId: String, clipId: String, scaleFactor: Double) {
+        tracks = tracks.map { track ->
+            if (track.id != trackId) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == clipId) {
+                    val newScale = (clip.transformScale * scaleFactor).coerceIn(0.1, 5.0)
+                    clip.copy(transformScale = newScale)
+                } else {
+                    clip
+                }
+            })
+        }
+        syncEngineAndRender()
+    }
+
+    /** Kembalikan transform clip terpilih ke identity (posisi 0,0, skala 1.0). */
+    fun resetClipTransform(trackId: String, clipId: String) {
+        tracks = tracks.map { track ->
+            if (track.id != trackId) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == clipId) {
+                    clip.copy(transformPositionX = 0.0, transformPositionY = 0.0, transformScale = 1.0)
+                } else {
+                    clip
+                }
+            })
+        }
+        syncEngineAndRender()
+    }
+
     fun deleteClip(trackId: String, clipId: String) {
         tracks = tracks.map { track ->
             if (track.id != trackId) track else track.copy(clips = track.clips.filterNot { it.id == clipId })
@@ -480,6 +537,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 clipJson.put("source_in", clip.sourceInUs)
                 clip.transitionIn?.let { clipJson.put("transition_in", transitionInToJson(it)) }
                 clip.transitionOut?.let { clipJson.put("transition_out", transitionOutToJson(it)) }
+                if (clip.hasCustomTransform) clipJson.put("transform", transformToJson(clip))
                 clipsJson.put(clipJson)
             }
             trackJson.put("clips", clipsJson)
