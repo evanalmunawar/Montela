@@ -368,13 +368,25 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         syncEngineAndRender()
     }
 
-    /** Ubah durasi tampil sebuah clip (trim dari ujung kanan -- drag handle). */
-    fun trimClip(trackId: String, clipId: String, newDurationUs: Long) {
+    /**
+     * Ubah batas clip lewat drag handle trim di [TimelineView] -- BISA dari
+     * kiri (mengubah [newStartAtUs] & [newSourceInUs] bersamaan) atau kanan
+     * (hanya [newDurationUs] berubah, [newStartAtUs]/[newSourceInUs] sama
+     * dengan nilai lama) tergantung handle mana yang di-drag; logika mana
+     * yang berubah SUDAH dihitung di sisi [TimelineView] (lihat
+     * `TrackRow::onTrimLeft`/`onTrimRight`), fungsi ini cuma menerapkan hasil
+     * akhirnya ke state.
+     */
+    fun trimClip(trackId: String, clipId: String, newStartAtUs: Long, newDurationUs: Long, newSourceInUs: Long) {
         if (newDurationUs <= 0) return
         tracks = tracks.map { track ->
             if (track.id != trackId) return@map track
             track.copy(clips = track.clips.map { clip ->
-                if (clip.id == clipId) clip.copy(durationUs = newDurationUs) else clip
+                if (clip.id == clipId) {
+                    clip.copy(startAtUs = newStartAtUs, durationUs = newDurationUs, sourceInUs = newSourceInUs)
+                } else {
+                    clip
+                }
             })
         }
         syncEngineAndRender()
