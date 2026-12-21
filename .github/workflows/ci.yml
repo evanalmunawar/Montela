@@ -671,6 +671,28 @@ jobs:
             done < <(ldd "$current" 2>/dev/null)
           done
 
+          # RPATH $ORIGIN/../lib/montela yang di-set di binary utama (lihat
+          # desktop/src-tauri/.cargo/config.toml) HANYA berlaku untuk
+          # dependency LANGSUNG binary itu -- linker modern (GNU ld default)
+          # emit DT_RUNPATH (bukan DT_RPATH lama), dan DT_RUNPATH TIDAK
+          # diwariskan ke resolusi dependency-dependency-nya library lagi
+          # (beda dari DT_RPATH lama yang berlaku global ke seluruh proses).
+          # Ditemukan 2026-12-21 lewat verifikasi manual (download .deb hasil
+          # CI run sebelumnya, extract, ldd binary): libavfilter.so.10 (dkk)
+          # tampil "not found" PADAHAL filenya ADA persis di folder yang sama
+          # -- linker gagal cari dependency-DALAM-dependency (mis.
+          # libavfilter butuh libx264/libdav1d/dll) karena cuma binary utama
+          # yang py RUNPATH, file .so hasil bundle sendiri TIDAK py RUNPATH
+          # apa pun. Fix: set RPATH '$ORIGIN' (current dir-nya sendiri) di
+          # SETIAP file .so yang dibundle lewat `patchelf` (sudah terpasang
+          # step "Install Linux system dependencies" di atas, dipakai Tauri
+          # sendiri untuk AppImage) -- karena semua file ini flat di satu
+          # folder yang sama (/usr/lib/montela/ setelah install), '$ORIGIN'
+          # tiap file cukup untuk saling menemukan satu sama lain.
+          for lib in desktop/src-tauri/ffmpeg-libs/*; do
+            patchelf --set-rpath '$ORIGIN' "$lib"
+          done
+
           echo "--- Isi ffmpeg-libs/ yang akan dibundle (closure lengkap) ---"
           ls -la desktop/src-tauri/ffmpeg-libs/
           echo "--- Validasi: ldd binary asli sudah 0 'not found' (selain yang di-skip whitelist) ---"
