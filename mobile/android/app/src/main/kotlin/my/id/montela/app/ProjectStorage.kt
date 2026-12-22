@@ -83,7 +83,6 @@ class ProjectStorage(private val appContext: Context) {
         projectName: String,
         projectJson: String,
         importedMedia: List<ImportedMedia>,
-        mediaBytesProvider: (ImportedMedia) -> ByteArray?,
     ): String {
         val id = existingId ?: "proj-${System.currentTimeMillis()}"
         val srcDir = sourcesDir(id)
@@ -91,10 +90,8 @@ class ProjectStorage(private val appContext: Context) {
         val mediaArray = JSONArray()
         for (media in importedMedia) {
             val destFile = File(srcDir, "${media.sourceId}.${media.extension}")
-            if (!destFile.exists()) {
-                val bytes = mediaBytesProvider(media)
-                if (bytes != null) destFile.writeBytes(bytes)
-            }
+            val source = media.localPath?.let { File(it) }
+            if (!destFile.exists() && source?.exists() == true) source.copyTo(destFile)
             val mediaJson = JSONObject()
             mediaJson.put("sourceId", media.sourceId)
             mediaJson.put("displayName", media.displayName)
@@ -119,7 +116,6 @@ class ProjectStorage(private val appContext: Context) {
         val projectName: String,
         val projectJson: String,
         val importedMedia: List<ImportedMedia>,
-        val sourceBytes: Map<String, ByteArray>,
     )
 
     fun loadProject(id: String): LoadedProject {
@@ -128,30 +124,25 @@ class ProjectStorage(private val appContext: Context) {
         val srcDir = sourcesDir(id)
 
         val mediaList = mutableListOf<ImportedMedia>()
-        val bytesMap = mutableMapOf<String, ByteArray>()
         for (i in 0 until mediaArray.length()) {
             val m = mediaArray.getJSONObject(i)
             val sourceId = m.getString("sourceId")
             val extension = m.getString("extension")
-            val media = ImportedMedia(
+            val file = File(srcDir, "$sourceId.$extension")
+            mediaList += ImportedMedia(
                 sourceId = sourceId,
                 displayName = m.getString("displayName"),
                 extension = extension,
                 durationUs = m.getLong("durationUs"),
                 kind = MediaKind.valueOf(m.getString("kind")),
+                localPath = file.takeIf { it.exists() }?.absolutePath,
             )
-            mediaList += media
-            val file = File(srcDir, "$sourceId.$extension")
-            if (file.exists()) {
-                bytesMap[sourceId] = file.readBytes()
-            }
         }
 
         return LoadedProject(
             projectName = manifest.optString("projectName", "Montela Project"),
             projectJson = manifest.getString("projectJson"),
             importedMedia = mediaList,
-            sourceBytes = bytesMap,
         )
     }
 

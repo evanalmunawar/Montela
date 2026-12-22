@@ -93,7 +93,13 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     private var renderJob: Job? = null
     private var renderVersion = 0
 
+    private val mediaDir = java.io.File(appContext.filesDir, "montela-media")
+    private val audio = AudioPlayback()
+
     init {
+        // Media sesi lama yang tidak disimpan sudah tidak dirujuk siapa pun.
+        mediaDir.deleteRecursively()
+        mediaDir.mkdirs()
         renderAtPlayhead()
         refreshSavedProjects()
     }
@@ -135,16 +141,6 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                         projectName = currentProjectName,
                         projectJson = projectJson,
                         importedMedia = importedMedia,
-                        mediaBytesProvider = { media ->
-                            try {
-                                media.sourceUri?.let { uri ->
-                                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                }
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Gagal baca ulang bytes untuk ${media.displayName} saat save", e)
-                                null
-                            }
-                        },
                     )
                 }
                 currentProjectId = newId
@@ -172,10 +168,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             statusMessage = null
             try {
                 val loaded = withContext(Dispatchers.IO) { storage.loadProject(projectId) }
+                pause()
                 for (media in loaded.importedMedia) {
-                    loaded.sourceBytes[media.sourceId]?.let { bytes ->
-                        engine.registerSource(media.sourceId, media.extension, bytes)
-                    }
+                    media.localPath?.let { engine.registerSourcePath(media.sourceId, it) }
                 }
                 engine.loadProjectJson(loaded.projectJson)
                 tracks = parseTracksFromProjectJson(loaded.projectJson)
@@ -229,14 +224,17 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * Dijalankan di [Dispatchers.IO] (baca file + decode metadata bisa
      * lambat untuk file besar) supaya tidak nge-block UI thread Compose.
      */
+    /** Satu tap: salin media ke folder app, daftarkan ke engine, taruh di timeline. */
     fun importMedia(uri: Uri) {
+        if (isBusy) return
+        pause()
+        isBusy = true
+        statusMessage = null
         viewModelScope.launch {
-            isBusy = true
-            statusMessage = null
             try {
                 val media = withContext(Dispatchers.IO) { readAndRegisterMedia(uri) }
                 importedMedia = importedMedia + media
-                statusMessage = "Berhasil import: ${media.displayName}"
+                addClipToTimeline(media)
             } catch (e: Exception) {
                 Log.e(TAG, "Gagal import media dari $uri", e)
                 statusMessage = "Gagal import: ${e.message ?: e.javaClass.simpleName}"
@@ -251,18 +249,15 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         val (displayName, mimeType) = queryNameAndMime(resolver, uri)
         val extension = extensionFromNameOrMime(displayName, mimeType)
         val kind = kindFromExtension(extension)
-
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("tidak bisa membuka stream untuk $uri")
-
-        val durationUs = if (kind == MediaKind.VIDEO || kind == MediaKind.AUDIO) {
-            probeDurationUs(uri)
-        } else {
-            5_000_000L // gambar statis: default 5 detik, konsisten dengan `ImageImport.tsx` web
-        }
-
         val sourceId = "src-${UUID.randomUUID()}"
-        engine.registerSource(sourceId, extension, bytes)
+
+        val file = java.io.File(mediaDir, "$sourceId.$extension")
+        val input = resolver.openInputStream(uri)
+            ?: throw IllegalStateException("tidak bisa membuka stream untuk $uri")
+        input.use { source -> file.outputStream().use { source.copyTo(it) } }
+
+        val durationUs = if (kind == MediaKind.IMAGE) 5_000_000L else probeDurationUs(uri)
+        engine.registerSourcePath(sourceId, file.absolutePath)
 
         return ImportedMedia(
             sourceId = sourceId,
@@ -270,7 +265,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             extension = extension,
             durationUs = durationUs,
             kind = kind,
-            sourceUri = uri,
+            localPath = file.absolutePath,
         )
     }
 
@@ -358,8 +353,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         } else {
             tracks + updatedTrack
         }
-        selectedClipId = clip.id
+        selectedClipId = null
         syncEngineAndRender()
+        seekTo(startAt)
     }
 
     fun selectClip(clipId: String?) {
@@ -509,14 +505,21 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             while (playheadUs < durationUs) {
                 playheadUs = (startUs + (System.nanoTime() - startNanos) / 1_000L).coerceAtMost(durationUs)
                 renderAtPlayhead()
+                audio.sync(tracks, importedMedia, playheadUs)
                 delay(33L)
             }
+            audio.stop()
             isPlaying = false
         }
     }
 
+    override fun onCleared() {
+        audio.stop()
+    }
+
     fun pause() {
         playJob?.cancel()
+        audio.stop()
         isPlaying = false
     }
 
@@ -545,7 +548,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                     previewBitmap = withContext(Dispatchers.Default) {
                         val rgba = engine.renderAt(positionUs)
                         val bmp = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
-                        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgbaToArgbBytes(rgba, outputWidth, outputHeight)))
+                        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
                         bmp
                     }
                 } catch (e: CancellationException) {
@@ -563,11 +566,19 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * mask/dll) otomatis terisi default lewat `#[serde(default)]` di sisi
      * Rust (`timeline.rs::Clip`), jadi aman dikirim tanpa field tersebut.
      */
-    private fun toProjectJson(): String {
+    /** [withVideoAudio]: cerminkan track video sebagai track audio, supaya
+     * suara asli video ikut mixdown saat export (mixer hanya baca track Audio). */
+    private fun toProjectJson(withVideoAudio: Boolean = false): String {
         val root = JSONObject()
         root.put("name", "Montela Project")
         val tracksJson = JSONArray()
-        for (track in tracks) {
+        val mirrored = if (withVideoAudio) {
+            tracks.filter { it.kind != MediaKind.AUDIO }
+                .map { it.copy(id = it.id + "-suara", kind = MediaKind.AUDIO) }
+        } else {
+            emptyList()
+        }
+        for (track in tracks + mirrored) {
             val trackJson = JSONObject()
             trackJson.put("id", track.id)
             trackJson.put("kind", trackKindJsonTag(track.kind))
@@ -636,7 +647,12 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                             }
                         }
                     }
-                    engine.export(file.absolutePath, outputWidth.toUInt(), outputHeight.toUInt(), 30u, listener)
+                    engine.loadProjectJson(toProjectJson(withVideoAudio = true))
+                    try {
+                        engine.export(file.absolutePath, outputWidth.toUInt(), outputHeight.toUInt(), 30u, listener)
+                    } finally {
+                        engine.loadProjectJson(toProjectJson())
+                    }
                     saveVideoToGallery(appContext, file)
                 }
                 statusMessage = "Export selesai: $savedTo"
@@ -653,23 +669,4 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     fun clearStatus() {
         statusMessage = null
     }
-}
-
-/** Sama persis fungsi di `MainActivity.kt` sebelumnya (proof-of-concept) --
- * dipindah ke sini karena dipakai [EditorViewModel], bukan Activity. */
-internal fun rgbaToArgbBytes(rgba: ByteArray, width: Int, height: Int): ByteArray {
-    val out = ByteArray(width * height * 4)
-    var i = 0
-    while (i < rgba.size) {
-        val r = rgba[i]
-        val g = rgba[i + 1]
-        val b = rgba[i + 2]
-        val a = rgba[i + 3]
-        out[i] = b
-        out[i + 1] = g
-        out[i + 2] = r
-        out[i + 3] = a
-        i += 4
-    }
-    return out
 }

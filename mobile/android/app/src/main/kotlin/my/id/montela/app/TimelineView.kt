@@ -80,7 +80,6 @@ fun TimelineView(
     // Playhead diam di tengah; isi timeline yang bergeser. Geser = scrub, pinch = zoom.
     BoxWithConstraints(
         modifier = modifier
-            .height(RULER_HEIGHT + TRACK_HEIGHT * 2)
             .clipToBounds()
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->

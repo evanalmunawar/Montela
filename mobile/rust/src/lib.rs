@@ -193,6 +193,12 @@ impl MontelaEngine {
         self.inner.lock().unwrap().registry.register_bytes(&source_id, &extension, bytes);
     }
 
+    /// Daftarkan source lewat path file lokal. Wajib untuk video & audio:
+    /// decoder FFmpeg membaca dari path, tidak bisa dari bytes in-memory.
+    pub fn register_source_path(&self, source_id: String, path: String) {
+        self.inner.lock().unwrap().registry.register(source_id, path);
+    }
+
     /// Render satu frame pada posisi waktu `position_us` (microseconds sejak
     /// awal timeline), mengembalikan buffer RGBA8 mentah (4 byte per pixel,
     /// row-major, straight alpha) dengan panjang

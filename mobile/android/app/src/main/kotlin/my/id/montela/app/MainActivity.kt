@@ -1,5 +1,6 @@
 package my.id.montela.app
 
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.ui.Alignment
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -108,9 +109,8 @@ fun EditorScreen() {
         }
     }
 
-    val pickVideo = rememberMediaPickerLauncher("video/*") { viewModel.importMedia(it) }
-    val pickImage = rememberMediaPickerLauncher("image/*") { viewModel.importMedia(it) }
-    val pickAudio = rememberMediaPickerLauncher("audio/*") { viewModel.importMedia(it) }
+    val pickFile = rememberMediaPickerLauncher("*/*") { viewModel.importMedia(it) }
+    var showMedia by remember { mutableStateOf(false) }
 
     var showMenu by remember { mutableStateOf(false) }
     var showOpenDialog by remember { mutableStateOf(false) }
@@ -175,7 +175,7 @@ fun EditorScreen() {
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             // Preview mengisi sisa ruang, jadi timeline & toolbar selalu terlihat.
             Box(
-                modifier = Modifier.fillMaxWidth().weight(1f).padding(8.dp),
+                modifier = Modifier.fillMaxWidth().weight(0.42f).padding(8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 PreviewView(
@@ -201,6 +201,16 @@ fun EditorScreen() {
 
             TransportBar(viewModel)
 
+            Column(modifier = Modifier.fillMaxWidth().weight(0.58f)) {
+                if (showMedia) {
+                    MediaPanel(
+                        onPick = { showMedia = false; viewModel.importMedia(it) },
+                        onBrowseFiles = { showMedia = false; pickFile() },
+                        onClose = { showMedia = false },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             TimelineView(
                 tracks = viewModel.tracks,
                 selectedClipId = selectedClipId,
@@ -210,9 +220,18 @@ fun EditorScreen() {
                 onMoveClip = viewModel::moveClip,
                 onTrimClip = viewModel::trimClip,
                 onSeek = viewModel::seekTo,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
             )
 
+                        if (selectedClip == null) {
+                            FloatingActionButton(
+                                onClick = { viewModel.pause(); showMedia = true },
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "Tambah media")
+                            }
+                        }
+                    }
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     if (selectedTrack != null && selectedClip != null) {
@@ -238,26 +257,9 @@ fun EditorScreen() {
                                 viewModel.selectClip(null)
                             }
                         }
-                    } else {
-                        if (viewModel.importedMedia.isNotEmpty()) {
-                            LazyRow(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                items(viewModel.importedMedia) { media ->
-                                    AssistChip(
-                                        onClick = { viewModel.addClipToTimeline(media) },
-                                        label = { Text("+ " + media.displayName.take(18), maxLines = 1) },
-                                    )
-                                }
-                            }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            ToolButton(Icons.Filled.Movie, "Video", !viewModel.isBusy, pickVideo)
-                            ToolButton(Icons.Filled.Image, "Gambar", !viewModel.isBusy, pickImage)
-                            ToolButton(Icons.Filled.MusicNote, "Audio", !viewModel.isBusy, pickAudio)
-                        }
                     }
+                }
+            }
                 }
             }
         }
