@@ -546,8 +546,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 val positionUs = playheadUs
                 try {
                     previewBitmap = withContext(Dispatchers.Default) {
-                        val rgba = engine.renderAt(positionUs)
-                        val bmp = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+                        val rgba = engine.renderPreviewAt(positionUs)
+                        val bmp = Bitmap.createBitmap(outputWidth / 2, outputHeight / 2, Bitmap.Config.ARGB_8888)
                         bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
                         bmp
                     }

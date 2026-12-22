@@ -46,19 +46,108 @@ mod ffmpeg_decoder {
 
     pub struct FfmpegVideoDecoder {
         path: PathBuf,
+        /// File & decoder dibiarkan terbuka antar frame supaya playback
+        /// berurutan tidak perlu buka + seek ulang.
+        session: Option<Session>,
+    }
+
+    /// Lompat lebih jauh dari ini ke depan = seek, bukan decode satu-satu.
+    const MAX_FORWARD_US: TimeUs = 1_000_000;
+
+    struct Session {
+        input: ffmpeg::format::context::Input,
+        decoder: ffmpeg::decoder::Video,
+        stream_index: usize,
+        time_base: ffmpeg::Rational,
+        /// Frame terakhir dari decoder dan PTS-nya.
+        current: ffmpeg::frame::Video,
+        current_pts: Option<i64>,
+        previous_pts: Option<i64>,
+        eof_sent: bool,
+    }
+
+    // SAFETY: pointer FFmpeg di sini hanya dimiliki satu decoder dan hanya
+    // diakses lewat `&mut self`, jadi aman dipindah antar thread.
+    unsafe impl Send for Session {}
+
+    impl Session {
+        /// Decode frame berikutnya ke `current`. `false` = stream habis.
+        fn advance(&mut self) -> Result<bool, MediaError> {
+            let mut frame = ffmpeg::frame::Video::empty();
+            loop {
+                if self.decoder.receive_frame(&mut frame).is_ok() {
+                    self.previous_pts = self.current_pts;
+                    self.current_pts = Some(frame.pts().unwrap_or(0));
+                    self.current = frame;
+                    return Ok(true);
+                }
+                if self.eof_sent {
+                    return Ok(false);
+                }
+                let index = self.stream_index;
+                let packet = self.input.packets().find(|(s, _)| s.index() == index).map(|(_, p)| p);
+                match packet {
+                    Some(packet) => self
+                        .decoder
+                        .send_packet(&packet)
+                        .map_err(|e| MediaError::DecodeFailed(format!("Gagal kirim packet ke decoder: {e}")))?,
+                    None => {
+                        // Flush: keluarkan frame yang masih tertahan di decoder.
+                        let _ = self.decoder.send_eof();
+                        self.eof_sent = true;
+                    }
+                }
+            }
+        }
+
+        fn seek(&mut self, target_ts: i64) {
+            // Gagal seek (mis. posisi 0) tidak fatal: lanjut dari posisi baca.
+            let _ = self.input.seek(target_ts, ..target_ts);
+            self.decoder.flush();
+            self.current_pts = None;
+            self.previous_pts = None;
+            self.eof_sent = false;
+        }
     }
 
     impl FfmpegVideoDecoder {
         pub fn new(path: impl AsRef<Path>) -> Self {
             Self {
                 path: path.as_ref().to_path_buf(),
+                session: None,
             }
         }
 
-        /// Buka ulang input context dari path. Dipanggil di setiap operasi
-        /// (bukan disimpan sebagai state) — pola yang sama seperti
-        /// `ImageDecoder`/`VectorDecoder`, supaya `FfmpegVideoDecoder` tetap
-        /// ringan dan tidak memegang file handle/decoder state antar panggilan.
+        fn open_session(&self) -> Result<Session, MediaError> {
+            let input = self.open()?;
+            let stream = input
+                .streams()
+                .best(MediaType::Video)
+                .ok_or_else(|| MediaError::UnsupportedFormat("Tidak ada video stream".to_string()))?;
+            let stream_index = stream.index();
+            let time_base = stream.time_base();
+            let mut context = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+                .map_err(|e| MediaError::DecodeFailed(format!("Parameter codec tidak valid: {e}")))?;
+            // Decode multi-core.
+            context.set_threading(ffmpeg::codec::threading::Config::kind(
+                ffmpeg::codec::threading::Type::Frame,
+            ));
+            let decoder = context
+                .decoder()
+                .video()
+                .map_err(|e| MediaError::DecodeFailed(format!("Codec video tidak didukung: {e}")))?;
+            Ok(Session {
+                input,
+                decoder,
+                stream_index,
+                time_base,
+                current: ffmpeg::frame::Video::empty(),
+                current_pts: None,
+                previous_pts: None,
+                eof_sent: false,
+            })
+        }
+
         fn open(&self) -> Result<ffmpeg::format::context::Input, MediaError> {
             ffmpeg::format::input(&self.path)
                 .map_err(|e| MediaError::DecodeFailed(format!("Gagal membuka file video: {e}")))
@@ -128,167 +217,69 @@ mod ffmpeg_decoder {
             }
             ensure_ffmpeg_initialized()?;
 
-            let mut input = self.open()?;
-            let stream_index = input
-                .streams()
-                .best(MediaType::Video)
-                .ok_or_else(|| MediaError::UnsupportedFormat("Tidak ada video stream".to_string()))?
-                .index();
-            let time_base = input.stream(stream_index).unwrap().time_base();
+            if self.session.is_none() {
+                self.session = Some(self.open_session()?);
+            }
+            let session = self.session.as_mut().unwrap();
 
-            let decoder_ctx = {
-                let stream = input.stream(stream_index).unwrap();
-                ffmpeg::codec::context::Context::from_parameters(stream.parameters())
-                    .map_err(|e| MediaError::DecodeFailed(format!("Parameter codec tidak valid: {e}")))?
-            };
-            let mut video_decoder = decoder_ctx
-                .decoder()
-                .video()
-                .map_err(|e| MediaError::DecodeFailed(format!("Codec video tidak didukung: {e}")))?;
-
-            // Seek ke posisi target (dikonversi dari microseconds ke time_base
-            // stream). Seek FFmpeg hanya presisi sampai keyframe terdekat
-            // SEBELUM target, jadi kita masih perlu decode maju sampai
-            // menemukan frame dengan PTS >= target.
-            let target_ts = us_to_timebase(position, time_base);
-            // Abaikan error seek: kalau gagal (mis. posisi 0 di awal file),
-            // tetap lanjut decode dari posisi baca saat ini.
-            let _ = input.seek(target_ts, ..target_ts);
-
-            let mut scaler: Option<ScalingContext> = None;
-            let mut result: Option<Frame> = None;
-
-            'demux: for (stream, packet) in input.packets() {
-                if stream.index() != stream_index {
-                    continue;
+            // Yang diminta: frame pertama dengan PTS >= target.
+            let target_ts = us_to_timebase(position, session.time_base);
+            let max_forward = us_to_timebase(MAX_FORWARD_US, session.time_base);
+            let cached = matches!(
+                (session.previous_pts, session.current_pts),
+                (Some(previous), Some(current)) if previous < target_ts && current >= target_ts
+            );
+            if !cached {
+                let continue_forward = matches!(
+                    session.current_pts,
+                    Some(current) if current < target_ts && target_ts - current <= max_forward
+                );
+                if !continue_forward {
+                    session.seek(target_ts);
                 }
-                video_decoder
-                    .send_packet(&packet)
-                    .map_err(|e| MediaError::DecodeFailed(format!("Gagal kirim packet ke decoder: {e}")))?;
-
-                let mut decoded = ffmpeg::frame::Video::empty();
-                while video_decoder.receive_frame(&mut decoded).is_ok() {
-                    let pts = decoded.pts().unwrap_or(0);
-                    if pts < target_ts {
-                        // Frame ini masih sebelum target (wajar, karena seek
-                        // mendarat di keyframe sebelumnya) — lewati, cari yang
-                        // lebih dekat ke target.
-                        continue;
+                loop {
+                    if !session.advance()? {
+                        self.session = None;
+                        return Err(MediaError::DecodeFailed(format!(
+                            "Tidak ada frame ditemukan pada posisi {position}us"
+                        )));
                     }
-
-                    if scaler.is_none() {
-                        scaler = Some(
-                            ScalingContext::get(
-                                decoded.format(),
-                                decoded.width(),
-                                decoded.height(),
-                                Pixel::RGBA,
-                                decoded.width(),
-                                decoded.height(),
-                                ScalingFlags::BILINEAR,
-                            )
-                            .map_err(|e| MediaError::DecodeFailed(format!("Gagal setup scaler: {e}")))?,
-                        );
+                    if session.current_pts.unwrap_or(0) >= target_ts {
+                        break;
                     }
-
-                    let mut rgba_frame = ffmpeg::frame::Video::empty();
-                    scaler
-                        .as_mut()
-                        .unwrap()
-                        .run(&decoded, &mut rgba_frame)
-                        .map_err(|e| MediaError::DecodeFailed(format!("Gagal convert ke RGBA: {e}")))?;
-
-                    // AV_PIX_FMT_RGBA dari FFmpeg adalah straight alpha (RGB
-                    // tidak dikalikan alpha) — konsisten dengan kontrak
-                    // `Frame.rgba` di seluruh engine, jadi tidak perlu
-                    // konversi tambahan seperti pada `vector.rs`.
-                    //
-                    // `rgba_frame.data(0)` mengikuti stride (`stride(0)`),
-                    // yang bisa lebih lebar dari `width * 4` karena padding
-                    // alignment FFmpeg — harus disalin baris per baris, bukan
-                    // langsung `to_vec()` mentah-mentah.
-                    let width = decoded.width();
-                    let height = decoded.height();
-                    let stride = rgba_frame.stride(0);
-                    let src = rgba_frame.data(0);
-                    let row_bytes = width as usize * 4;
-                    let mut rgba = Vec::with_capacity(row_bytes * height as usize);
-                    for row in 0..height as usize {
-                        let start = row * stride;
-                        rgba.extend_from_slice(&src[start..start + row_bytes]);
-                    }
-
-                    result = Some(Frame {
-                        dimensions: Dimensions { width, height },
-                        rgba,
-                    });
-                    break 'demux;
                 }
             }
-
-            // PENTING: kalau belum ketemu setelah packet demuxer habis, masih
-            // ada kemungkinan beberapa frame terakhir tertahan di buffer
-            // internal decoder (lookahead/reordering, umum terjadi pada
-            // encoder seperti libx264) -- tanpa sinyal EOF eksplisit,
-            // frame-frame itu tidak pernah keluar lewat `receive_frame`.
-            // Ini terutama kena untuk posisi dekat AKHIR file (semua frame
-            // tersisa sudah masuk ke decoder lewat packet, tapi belum
-            // "dikeluarkan" semua) -- ditemukan lewat test export native
-            // yang me-render sampai mendekati durasi penuh clip (Fase 6).
-            if result.is_none() {
-                let _ = video_decoder.send_eof();
-                let mut decoded = ffmpeg::frame::Video::empty();
-                while video_decoder.receive_frame(&mut decoded).is_ok() {
-                    let pts = decoded.pts().unwrap_or(0);
-                    if pts < target_ts {
-                        continue;
-                    }
-
-                    if scaler.is_none() {
-                        scaler = Some(
-                            ScalingContext::get(
-                                decoded.format(),
-                                decoded.width(),
-                                decoded.height(),
-                                Pixel::RGBA,
-                                decoded.width(),
-                                decoded.height(),
-                                ScalingFlags::BILINEAR,
-                            )
-                            .map_err(|e| MediaError::DecodeFailed(format!("Gagal setup scaler: {e}")))?,
-                        );
-                    }
-
-                    let mut rgba_frame = ffmpeg::frame::Video::empty();
-                    scaler
-                        .as_mut()
-                        .unwrap()
-                        .run(&decoded, &mut rgba_frame)
-                        .map_err(|e| MediaError::DecodeFailed(format!("Gagal convert ke RGBA: {e}")))?;
-
-                    let width = decoded.width();
-                    let height = decoded.height();
-                    let stride = rgba_frame.stride(0);
-                    let src = rgba_frame.data(0);
-                    let row_bytes = width as usize * 4;
-                    let mut rgba = Vec::with_capacity(row_bytes * height as usize);
-                    for row in 0..height as usize {
-                        let start = row * stride;
-                        rgba.extend_from_slice(&src[start..start + row_bytes]);
-                    }
-
-                    result = Some(Frame {
-                        dimensions: Dimensions { width, height },
-                        rgba,
-                    });
-                    break;
-                }
-            }
-
-            result.ok_or_else(|| {
-                MediaError::DecodeFailed(format!("Tidak ada frame ditemukan pada posisi {position}us"))
-            })
+            to_rgba(&session.current)
         }
+    }
+
+    fn to_rgba(decoded: &ffmpeg::frame::Video) -> Result<Frame, MediaError> {
+        let (width, height) = (decoded.width(), decoded.height());
+        let mut scaler = ScalingContext::get(
+            decoded.format(),
+            width,
+            height,
+            Pixel::RGBA,
+            width,
+            height,
+            ScalingFlags::BILINEAR,
+        )
+        .map_err(|e| MediaError::DecodeFailed(format!("Gagal setup scaler: {e}")))?;
+        let mut rgba_frame = ffmpeg::frame::Video::empty();
+        scaler
+            .run(decoded, &mut rgba_frame)
+            .map_err(|e| MediaError::DecodeFailed(format!("Gagal convert ke RGBA: {e}")))?;
+
+        // Stride bisa lebih lebar dari `width * 4`: salin baris per baris.
+        let stride = rgba_frame.stride(0);
+        let src = rgba_frame.data(0);
+        let row_bytes = width as usize * 4;
+        let mut rgba = Vec::with_capacity(row_bytes * height as usize);
+        for row in 0..height as usize {
+            let start = row * stride;
+            rgba.extend_from_slice(&src[start..start + row_bytes]);
+        }
+        Ok(Frame { dimensions: Dimensions { width, height }, rgba })
     }
 
     /// Konversi microseconds (satuan TimeUs di seluruh engine) ke satuan
@@ -389,6 +380,22 @@ mod ffmpeg_decoder {
 
             let _ = std::fs::remove_file(&red_path);
             let _ = std::fs::remove_file(&blue_path);
+        }
+
+        #[test]
+        fn decode_at_reuses_session_forward_backward_and_repeat() {
+            let path = std::env::temp_dir().join("montela_test_decode_session.mp4");
+            generate_test_video(&path, "red", 3);
+
+            let mut decoder = FfmpegVideoDecoder::new(&path);
+            for pos in [0i64, 0, 100_000, 150_000, 2_500_000, 500_000, 2_900_000, 0] {
+                let frame = decoder.decode_at(pos);
+                assert!(frame.is_ok(), "decode_at({pos}) gagal: {frame:?}");
+            }
+            assert!(decoder.decode_at(9_000_000).is_err());
+            assert!(decoder.decode_at(100_000).is_ok());
+
+            let _ = std::fs::remove_file(&path);
         }
 
         #[test]

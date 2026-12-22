@@ -218,6 +218,18 @@ impl MontelaEngine {
         Ok(frame.rgba)
     }
 
+    /// Sama seperti `render_at`, tapi di setengah resolusi supaya preview
+    /// ringan. Ukuran buffer: (lebar / 2) x (tinggi / 2), dibulatkan.
+    pub fn render_preview_at(&self, position_us: i64) -> Result<Vec<u8>, MontelaError> {
+        let mut state = self.inner.lock().unwrap();
+        let compositor = Compositor::preview(state.output_size, 0.5);
+        let EngineState { project, registry, .. } = &mut *state;
+        let frame = compositor
+            .render_at(project, position_us, registry)
+            .map_err(|e| MontelaError::RenderFailed { detail: format!("{e:?}") })?;
+        Ok(frame.rgba)
+    }
+
     /// Lebar output render saat ini, dalam pixel.
     pub fn output_width(&self) -> u32 {
         self.inner.lock().unwrap().output_size.width

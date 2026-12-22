@@ -47,11 +47,23 @@ pub enum CompositeError {
 /// Compositor: merender satu posisi waktu timeline menjadi satu frame output.
 pub struct Compositor {
     pub output_size: Dimensions,
+    /// Skala render preview (1.0 = penuh). Posisi & skala clip ikut dikalikan
+    /// supaya komposisi preview identik dengan export.
+    preview_scale: f64,
+    /// Ukuran komposisi penuh; layer teks selalu dirender di ukuran ini.
+    full_size: Dimensions,
 }
 
 impl Compositor {
     pub fn new(output_size: Dimensions) -> Self {
-        Self { output_size }
+        Self { output_size, preview_scale: 1.0, full_size: output_size }
+    }
+
+    /// Compositor preview: kanvas `full_size * scale`.
+    pub fn preview(full_size: Dimensions, scale: f64) -> Self {
+        let shrink = |v: u32| ((v as f64 * scale).round() as u32).max(1);
+        let output_size = Dimensions { width: shrink(full_size.width), height: shrink(full_size.height) };
+        Self { output_size, preview_scale: scale, full_size }
     }
 
     /// Render frame output pada posisi waktu `position` di dalam `project`.
@@ -101,7 +113,7 @@ impl Compositor {
             };
 
             let relative_time = clip.relative_time(position);
-            let (mut transformed, resolved, anchor_offset) = render_clip_frame(clip, position, self.output_size, resolver)?;
+            let (mut transformed, resolved, anchor_offset) = render_clip_frame(clip, position, self.full_size, self.preview_scale, resolver)?;
 
             // Transisi MASUK: selama `duration` pertama clip ini, blend
             // dengan clip sebelumnya (Crossfade) atau fade dari hitam
@@ -122,7 +134,8 @@ impl Compositor {
                             let (prev_transformed, prev_resolved, prev_anchor_offset) = render_clip_frame(
                                 previous,
                                 previous.end_at().saturating_sub(1).max(previous.start_at),
-                                self.output_size,
+                                self.full_size,
+                                self.preview_scale,
                                 resolver,
                             )?;
                             let prev_faded = multiply_opacity(prev_transformed, 1.0 - progress);
@@ -176,6 +189,7 @@ fn render_clip_frame(
     clip: &Clip,
     position: TimeUs,
     output_size: Dimensions,
+    preview_scale: f64,
     resolver: &mut dyn SourceResolver,
 ) -> Result<(Frame, ResolvedTransform, AnchorOffset), CompositeError> {
     // Clip teks (`clip.text: Some(..)`) dirender langsung dari
@@ -230,7 +244,10 @@ fn render_clip_frame(
         masked
     };
 
-    let resolved = resolve_transform(&clip.transform, relative_time);
+    let mut resolved = resolve_transform(&clip.transform, relative_time);
+    resolved.position_x *= preview_scale;
+    resolved.position_y *= preview_scale;
+    resolved.scale *= preview_scale;
     let (transformed, anchor_offset) = apply_transform(&with_effects, &resolved);
     Ok((transformed, resolved, anchor_offset))
 }
@@ -1426,5 +1443,23 @@ mod tests {
         // posisi timeline 400 - start_at 100 + source_in 0 = 300
         let requested = resolver.decoders["vid"].requested_positions.borrow();
         assert_eq!(requested.as_slice(), &[300]);
+    }
+
+    #[test]
+    fn preview_scale_matches_full_render_layout() {
+        let size = Dimensions { width: 8, height: 8 };
+        let mut registry = crate::media::registry::SourceRegistry::new(size);
+        registry.register_raw_rgba("s", 4, 4, [255u8, 0, 0, 255].repeat(16));
+        let mut clip = Clip::new("c", "s", 0, 1_000_000).unwrap();
+        clip.transform.position_x = crate::keyframe::AnimatedValue::constant(4.0);
+        let mut track = crate::timeline::Track::new("t", crate::timeline::TrackKind::Video, "V");
+        track.add_clip(clip).unwrap();
+        let mut project = Project::new("p");
+        project.add_track(track);
+
+        let frame = Compositor::preview(size, 0.5).render_at(&project, 0, &mut registry).unwrap();
+        assert_eq!(frame.dimensions, Dimensions { width: 4, height: 4 });
+        let alpha = |x: usize, y: usize| frame.rgba[(y * 4 + x) * 4 + 3];
+        assert_eq!((alpha(1, 0), alpha(2, 0), alpha(3, 1), alpha(2, 2)), (0, 255, 255, 0));
     }
 }
