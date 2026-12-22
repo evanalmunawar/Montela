@@ -111,10 +111,9 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    // Ikon Add/Delete/PlayArrow dipakai toolbar editor (MainActivity.kt) --
-    // ada di artifact "core" (bukan "extended"), cukup untuk ikon umum yang
-    // dipakai di sini tanpa menambah ukuran APK signifikan.
-    implementation("androidx.compose.material:material-icons-core")
+    // "extended" dibutuhkan untuk ikon Save/FolderOpen/ZoomIn/ZoomOut yang
+    // tidak ada di "core". Menambah ukuran APK selama minify masih mati.
+    implementation("androidx.compose.material:material-icons-extended")
     // ViewModel + integrasi Compose (`viewModel()`) -- EditorViewModel
     // (state timeline/preview/export) dipegang lifecycle-aware lewat ini,
     // bukan `remember{}` biasa, supaya selamat dari configuration change
