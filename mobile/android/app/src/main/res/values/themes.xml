@@ -1,3 +1,7 @@
 <resources>
-    <style name="Theme.Montela" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Montela" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">#12131A</item>
+        <item name="android:navigationBarColor">#1B1D27</item>
+    </style>
 </resources>

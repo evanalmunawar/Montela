@@ -14,7 +14,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.nio.ByteBuffer
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -83,6 +86,12 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         private set
     var savedProjects by mutableStateOf<List<SavedProjectInfo>>(emptyList())
         private set
+
+    var isPlaying by mutableStateOf(false)
+        private set
+    private var playJob: Job? = null
+    private var renderJob: Job? = null
+    private var renderVersion = 0
 
     init {
         renderAtPlayhead()
@@ -480,16 +489,39 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun seekTo(positionUs: Long) {
+        pause()
         playheadUs = positionUs.coerceIn(0L, durationUs.coerceAtLeast(0L))
         renderAtPlayhead()
     }
 
-    /** Timpa timeline di [engine] dari state [tracks] saat ini (lewat JSON,
-     * lihat [toProjectJson]), lalu render ulang playhead -- dipanggil tiap
-     * kali timeline berubah (tambah/geser/hapus/trim clip), sama pola
-     * reaktif seperti `Timeline.tsx` yang selalu rebuild `ProjectData` dari
-     * state React-nya tiap render. */
+    fun togglePlay() {
+        if (isPlaying) pause() else play()
+    }
+
+    /** Preview visual saja (audio belum diputar). Frame dilewati kalau render lambat. */
+    private fun play() {
+        if (durationUs <= 0L || isBusy) return
+        if (playheadUs >= durationUs) playheadUs = 0L
+        isPlaying = true
+        val startUs = playheadUs
+        val startNanos = System.nanoTime()
+        playJob = viewModelScope.launch {
+            while (playheadUs < durationUs) {
+                playheadUs = (startUs + (System.nanoTime() - startNanos) / 1_000L).coerceAtMost(durationUs)
+                renderAtPlayhead()
+                delay(33L)
+            }
+            isPlaying = false
+        }
+    }
+
+    fun pause() {
+        playJob?.cancel()
+        isPlaying = false
+    }
+
     private fun syncEngineAndRender() {
+        pause()
         try {
             engine.loadProjectJson(toProjectJson())
             durationUs = engine.duration()
@@ -501,14 +533,27 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 
+    /** Render di background; permintaan beruntun (scrub/play) digabung. */
     private fun renderAtPlayhead() {
-        try {
-            val rgba = engine.renderAt(playheadUs)
-            val bmp = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgbaToArgbBytes(rgba, outputWidth, outputHeight)))
-            previewBitmap = bmp
-        } catch (e: Exception) {
-            Log.e(TAG, "Gagal render frame di posisi $playheadUs", e)
+        renderVersion++
+        if (renderJob?.isActive == true) return
+        renderJob = viewModelScope.launch {
+            do {
+                val version = renderVersion
+                val positionUs = playheadUs
+                try {
+                    previewBitmap = withContext(Dispatchers.Default) {
+                        val rgba = engine.renderAt(positionUs)
+                        val bmp = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+                        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgbaToArgbBytes(rgba, outputWidth, outputHeight)))
+                        bmp
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Gagal render frame di posisi $positionUs", e)
+                }
+            } while (version != renderVersion)
         }
     }
 
@@ -569,6 +614,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             return
         }
         viewModelScope.launch {
+            pause()
             isBusy = true
             exportProgress = 0f
             statusMessage = null

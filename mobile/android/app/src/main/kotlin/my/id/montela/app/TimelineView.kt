@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,16 +14,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.filled.ZoomOut
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,12 +46,8 @@ import kotlin.math.roundToLong
  * mirror fungsional `Timeline.tsx` web, tapi masih tanpa snapping/grouping/
  * multi-select (lihat `bulkSelect.ts`/`groupClips.ts` web, belum di-port).
  *
- * Zoom timeline (pinch 2 jari di area timeline, atau tombol +/- di toolbar
- * atas) MENGUBAH `pixelsPerSecond` -- sebelumnya skala ini tetap (60f) dan
- * clip pendek (mis. gambar 1 detik) nyaris tidak bisa di-trim presisi karena
- * lebarnya cuma puluhan pixel; sekarang bisa diperbesar sampai per-frame
- * lebih terlihat jelas untuk clip pendek, atau diperkecil untuk melihat
- * seluruh timeline panjang sekaligus.
+ * Playhead tetap di tengah; geser = scrub, pinch = zoom. Hanya clip terpilih
+ * yang bisa digeser/trim.
  */
 private val TRACK_HEIGHT = 56.dp
 private val TRIM_HANDLE_WIDTH = 20.dp
@@ -71,139 +68,68 @@ fun TimelineView(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scrollState = rememberScrollState()
-    val density = androidx.compose.ui.platform.LocalDensity.current
+    val density = LocalDensity.current
     var pixelsPerSecond by remember { mutableFloatStateOf(DEFAULT_PIXELS_PER_SECOND) }
+    val playhead by rememberUpdatedState(playheadUs)
+    val seek by rememberUpdatedState(onSeek)
 
-    val pixelsPerUs = pixelsPerSecond / 1_000_000f
-    fun usToDp(us: Long): Dp = with(density) { (us * pixelsPerUs).toDp() }
-    fun dpPxToUs(px: Float): Long = (px / pixelsPerUs).roundToLong()
+    fun usToPx(us: Long): Float = us * pixelsPerSecond / 1_000_000f
+    fun usToDp(us: Long): Dp = with(density) { usToPx(us).toDp() }
+    fun pxToUs(px: Float): Long = (px * 1_000_000f / pixelsPerSecond).roundToLong()
 
-    // Lebar total timeline minimal 10 detik (pada zoom saat ini) supaya
-    // tetap ada ruang drag walau timeline masih kosong/pendek.
-    val totalWidth = usToDp(maxOf(durationUs + 3_000_000L, 10_000_000L))
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            IconButton(onClick = {
-                pixelsPerSecond = (pixelsPerSecond / 1.5f).coerceAtLeast(MIN_PIXELS_PER_SECOND)
-            }) {
-                Icon(Icons.Filled.ZoomOut, contentDescription = "Perkecil timeline")
+    // Playhead diam di tengah; isi timeline yang bergeser. Geser = scrub, pinch = zoom.
+    BoxWithConstraints(
+        modifier = modifier
+            .height(RULER_HEIGHT + TRACK_HEIGHT * 2)
+            .clipToBounds()
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    pixelsPerSecond = (pixelsPerSecond * zoom)
+                        .coerceIn(MIN_PIXELS_PER_SECOND, MAX_PIXELS_PER_SECOND)
+                    if (pan.x != 0f) seek(playhead - pxToUs(pan.x))
+                }
             }
-            IconButton(onClick = {
-                pixelsPerSecond = (pixelsPerSecond * 1.5f).coerceAtMost(MAX_PIXELS_PER_SECOND)
-            }) {
-                Icon(Icons.Filled.ZoomIn, contentDescription = "Perbesar timeline")
+            .pointerInput(Unit) { detectTapGestures { onSelectClip(null) } },
+    ) {
+        val center = constraints.maxWidth / 2
+        fun screenX(us: Long): Int = center + usToPx(us - playheadUs).roundToInt()
+
+        // Penggaris: hanya label yang terlihat di layar.
+        val stepSeconds = if (pixelsPerSecond >= 40f) 1L else 5L
+        val halfSpanUs = pxToUs(center.toFloat())
+        var s = ((playheadUs - halfSpanUs).coerceAtLeast(0L) / 1_000_000L / stepSeconds) * stepSeconds
+        while (s * 1_000_000L <= playheadUs + halfSpanUs) {
+            val x = screenX(s * 1_000_000L)
+            Text(
+                text = "%d:%02d".format(s / 60, s % 60),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.offset { IntOffset(x, 0) },
+            )
+            s += stepSeconds
+        }
+
+        Column(modifier = Modifier.padding(top = RULER_HEIGHT)) {
+            if (tracks.isEmpty()) {
+                Text(
+                    "Tambahkan media dari toolbar di bawah",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            for (track in tracks) {
+                TrackRow(track, selectedClipId, ::screenX, ::usToDp, ::pxToUs, onSelectClip, onMoveClip, onTrimClip)
             }
         }
 
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(scrollState)
-                .pointerInput(Unit) {
-                    // Pinch 2 jari untuk zoom -- `detectTransformGestures` juga
-                    // melaporkan pan/rotate, tapi di sini cuma `zoom` yang dipakai
-                    // (pan horizontal sudah ditangani `horizontalScroll` di atas).
-                    detectTransformGestures { _, _, zoom, _ ->
-                        if (zoom != 1f) {
-                            pixelsPerSecond = (pixelsPerSecond * zoom)
-                                .coerceIn(MIN_PIXELS_PER_SECOND, MAX_PIXELS_PER_SECOND)
-                        }
-                    }
-                },
-        ) {
-            Box(modifier = Modifier.width(totalWidth)) {
-                Column {
-                    TimeRuler(durationUs = durationUs, usToDp = ::usToDp, dpPxToUs = ::dpPxToUs, onSeek = onSeek)
-
-                    Column(
-                        modifier = Modifier
-                            .pointerInput(durationUs, pixelsPerSecond) {
-                                detectTapGestures { offset ->
-                                    onSeek(dpPxToUs(offset.x))
-                                }
-                            },
-                    ) {
-                        if (tracks.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(TRACK_HEIGHT)
-                                    .padding(4.dp)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("Import media untuk mulai menyusun timeline", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        for (track in tracks) {
-                            TrackRow(
-                                track = track,
-                                selectedClipId = selectedClipId,
-                                usToDp = ::usToDp,
-                                dpPxToUs = ::dpPxToUs,
-                                onSelectClip = onSelectClip,
-                                onMoveClip = onMoveClip,
-                                onTrimClip = onTrimClip,
-                            )
-                        }
-                    }
-                }
-
-                // Playhead: garis vertikal di atas semua track (termasuk ruler),
-                // posisinya mengikuti playheadUs.
-                Box(
-                    modifier = Modifier
-                        .offset(x = usToDp(playheadUs))
-                        .width(2.dp)
-                        .height(RULER_HEIGHT + TRACK_HEIGHT * maxOf(tracks.size, 1))
-                        .background(MaterialTheme.colorScheme.error),
-                )
-            }
-        }
-    }
-}
-
-/** Penggaris waktu di atas track -- tanda tiap detik (atau tiap 5 detik kalau
- * zoom cukup kecil supaya label tidak bertumpuk), tap untuk seek langsung
- * seperti area timeline di bawahnya. */
-@Composable
-private fun TimeRuler(
-    durationUs: Long,
-    usToDp: (Long) -> Dp,
-    dpPxToUs: (Float) -> Long,
-    onSeek: (Long) -> Unit,
-) {
-    val totalSeconds = (maxOf(durationUs, 10_000_000L) / 1_000_000L).toInt() + 1
-    // Interval label: 1 detik kalau ada ruang, else 5 detik -- dicek dari
-    // lebar 1 detik dalam dp saat ini (lihat usToDp(1_000_000)).
-    val oneSecondDp = usToDp(1_000_000L)
-    val stepSeconds = if (oneSecondDp.value >= 28f) 1 else 5
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(RULER_HEIGHT)
-            .pointerInput(durationUs, oneSecondDp) {
-                detectTapGestures { offset -> onSeek(dpPxToUs(offset.x)) }
-            },
-    ) {
-        var s = 0
-        while (s <= totalSeconds) {
-            val minutes = s / 60
-            val secs = s % 60
-            Text(
-                text = "%d:%02d".format(minutes, secs),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.offset(x = usToDp(s * 1_000_000L)),
-            )
-            s += stepSeconds
-        }
+                .align(Alignment.TopCenter)
+                .width(2.dp)
+                .fillMaxHeight()
+                .background(Color.White),
+        )
     }
 }
 
@@ -211,6 +137,7 @@ private fun TimeRuler(
 private fun TrackRow(
     track: UiTrack,
     selectedClipId: String?,
+    screenX: (Long) -> Int,
     usToDp: (Long) -> Dp,
     dpPxToUs: (Float) -> Long,
     onSelectClip: (String?) -> Unit,
@@ -229,6 +156,7 @@ private fun TrackRow(
                 track = track,
                 clip = clip,
                 isSelected = clip.id == selectedClipId,
+                x = screenX(clip.startAtUs),
                 usToDp = usToDp,
                 dpPxToUs = dpPxToUs,
                 onSelect = { onSelectClip(clip.id) },
@@ -259,6 +187,7 @@ private fun ClipBlock(
     track: UiTrack,
     clip: UiClip,
     isSelected: Boolean,
+    x: Int,
     usToDp: (Long) -> Dp,
     dpPxToUs: (Float) -> Long,
     onSelect: () -> Unit,
@@ -266,6 +195,13 @@ private fun ClipBlock(
     onTrimRight: (deltaUs: Long) -> Unit,
     onTrimLeft: (deltaUs: Long) -> Unit,
 ) {
+    // pointerInput tidak di-restart tiap recomposition: baca nilai terbaru.
+    val move by rememberUpdatedState(onMove)
+    val trimLeft by rememberUpdatedState(onTrimLeft)
+    val trimRight by rememberUpdatedState(onTrimRight)
+    val toUs by rememberUpdatedState(dpPxToUs)
+    val select by rememberUpdatedState(onSelect)
+
     val clipColor = when (track.kind) {
         MediaKind.AUDIO -> Color(0xFF4A7C59)
         MediaKind.IMAGE -> Color(0xFF5B6FA8)
@@ -280,33 +216,40 @@ private fun ClipBlock(
 
     Box(
         modifier = Modifier
-            .offset(x = usToDp(clip.startAtUs))
+            .offset { IntOffset(x, 0) }
+            .wrapContentWidth(Alignment.Start, unbounded = true)
             .width(clipWidthDp)
             .height(TRACK_HEIGHT - 8.dp)
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
             .background(clipColor)
             .border(2.dp, borderColor, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
             .pointerInput(clip.id) {
-                detectTapGestures(onTap = { onSelect() })
+                detectTapGestures(onTap = { select() })
             }
-            .pointerInput(clip.id) {
-                detectDragGestures(
-                    onDragStart = { onSelect() },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        onMove(dpPxToUs(dragAmount.x))
-                    },
-                )
-            },
+            // Hanya clip terpilih yang bisa digeser; selain itu drag = scrub timeline.
+            .then(
+                if (isSelected) {
+                    Modifier.pointerInput(clip.id) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            move(toUs(dragAmount.x))
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
-            text = clip.id.removePrefix("clip-").take(6),
+            text = if (track.kind == MediaKind.AUDIO) "Audio" else "Klip",
             modifier = Modifier.padding(start = TRIM_HANDLE_WIDTH + 2.dp),
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
             maxLines = 1,
         )
+
+        if (!isSelected) return@Box
 
         // Handle trim kiri -- drag mengubah `source_in` + posisi mulai
         // bersamaan (lihat [onTrimLeft]), bukan cuma durasi seperti kanan.
@@ -319,7 +262,7 @@ private fun ClipBlock(
                 .pointerInput(clip.id) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
-                        onTrimLeft(dpPxToUs(dragAmount.x))
+                        trimLeft(toUs(dragAmount.x))
                     }
                 },
         )
@@ -334,7 +277,7 @@ private fun ClipBlock(
                 .pointerInput(clip.id) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
-                        onTrimRight(dpPxToUs(dragAmount.x))
+                        trimRight(toUs(dragAmount.x))
                     }
                 },
         )

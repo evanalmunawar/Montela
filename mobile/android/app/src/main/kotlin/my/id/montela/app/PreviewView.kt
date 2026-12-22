@@ -6,11 +6,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,9 +46,12 @@ fun PreviewView(
 ) {
     var displayedWidthPx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(1) }
 
+    // Gesture hidup lebih lama dari satu composition: selalu panggil callback terbaru.
+    val pan_ by rememberUpdatedState(onTransformPan)
+    val zoom_ by rememberUpdatedState(onTransformZoom)
+
     Box(
         modifier = modifier
-            .fillMaxWidth()
             .aspectRatio(aspectRatio)
             .background(Color.Black)
             .onSizeChanged { size -> displayedWidthPx = size.width.coerceAtLeast(1) }
@@ -65,13 +69,13 @@ fun PreviewView(
                             // bisa berubah kalau layar diputar/di-resize).
                             val outputPerScreenPixel = outputWidth.toFloat() / displayedWidthPx.toFloat()
                             if (pan.x != 0f || pan.y != 0f) {
-                                onTransformPan?.invoke(
+                                pan_?.invoke(
                                     (pan.x * outputPerScreenPixel).toDouble(),
                                     (pan.y * outputPerScreenPixel).toDouble(),
                                 )
                             }
                             if (zoom != 1f) {
-                                onTransformZoom?.invoke(zoom.toDouble())
+                                zoom_?.invoke(zoom.toDouble())
                             }
                         }
                     }
@@ -83,7 +87,7 @@ fun PreviewView(
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = "Preview timeline",
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             Text("Memuat preview...", color = Color.White, style = MaterialTheme.typography.bodySmall)
