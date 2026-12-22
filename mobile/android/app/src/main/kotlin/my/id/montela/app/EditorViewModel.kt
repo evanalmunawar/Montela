@@ -619,7 +619,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             exportProgress = 0f
             statusMessage = null
             try {
-                val outputFile = withContext(Dispatchers.IO) {
+                val savedTo = withContext(Dispatchers.IO) {
                     val file = java.io.File(appContext.cacheDir, "montela-export-${System.currentTimeMillis()}.mp4")
                     // `ExportProgressListener.onProgress` di-generate uniffi TANPA
                     // return value (bukan `Result<Unit, _>`) -- lihat signature asli
@@ -637,9 +637,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                         }
                     }
                     engine.export(file.absolutePath, outputWidth.toUInt(), outputHeight.toUInt(), 30u, listener)
-                    file
+                    saveVideoToGallery(appContext, file)
                 }
-                statusMessage = "Export selesai: ${outputFile.name}"
+                statusMessage = "Export selesai: $savedTo"
             } catch (e: Exception) {
                 Log.e(TAG, "Export gagal", e)
                 statusMessage = "Export gagal: ${e.message ?: e.javaClass.simpleName}"
