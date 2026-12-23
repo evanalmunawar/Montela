@@ -13,6 +13,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +84,7 @@ fun TimelineView(
     onMoveClip: (trackId: String, clipId: String, newStartAtUs: Long, snapUs: Long) -> Unit,
     onTrimClip: (trackId: String, clipId: String, left: Boolean, edgeUs: Long, snapUs: Long) -> Unit,
     onMoveRows: (clipId: String, rows: Int) -> Unit,
+    onMoveTrack: (trackId: String, rows: Int) -> Unit,
     onGestureEnd: () -> Unit,
     snapGuideUs: Long?,
     onSeek: (Long) -> Unit,
@@ -169,9 +176,18 @@ fun TimelineView(
             }
             for (track in displayTracks(tracks)) {
                 key(track.id) {
-                    TrackRow(track, selectedClipId, ::screenX, ::usToDp, ::pxToUs, onSelectClip, onMoveClip, onTrimClip, onMoveRows, onGestureEnd)
+                    // Tombol ≡ hanya berguna kalau ada baris lain yang bisa ditukar.
+                    val audio = track.kind == MediaKind.AUDIO
+                    val movable = tracks.count { (it.kind == MediaKind.AUDIO) == audio } > 1
+                    TrackRow(
+                        track, selectedClipId, ::screenX, ::usToDp, ::pxToUs, onSelectClip, onMoveClip, onTrimClip,
+                        onMoveRows, onGestureEnd,
+                        onMoveTrack = if (movable) { rows -> onMoveTrack(track.id, rows) } else null,
+                    )
                 }
             }
+            // Ruang supaya baris terbawah bisa digulir ke atas tombol tambah.
+            Spacer(Modifier.height(80.dp))
         }
 
         // Garis bantu magnet.
@@ -208,7 +224,11 @@ private fun TrackRow(
     onTrimClip: (trackId: String, clipId: String, left: Boolean, edgeUs: Long, snapUs: Long) -> Unit,
     onMoveRows: (clipId: String, rows: Int) -> Unit,
     onGestureEnd: () -> Unit,
+    onMoveTrack: ((rows: Int) -> Unit)?,
 ) {
+    val rowHeightPx = with(LocalDensity.current) { TRACK_HEIGHT.toPx() }
+    val moveTrack by rememberUpdatedState(onMoveTrack)
+    var rowLift by remember { mutableFloatStateOf(0f) }
     val snapPx = with(LocalDensity.current) { SNAP_DISTANCE.toPx() }
 
     // Baris yang klipnya sedang diseret digambar paling depan.
@@ -216,7 +236,8 @@ private fun TrackRow(
 
     Box(
         modifier = Modifier
-            .zIndex(if (dragging) 1f else 0f)
+            .offset { IntOffset(0, rowLift.roundToInt()) }
+            .zIndex(if (dragging || rowLift != 0f) 1f else 0f)
             .fillMaxWidth()
             .height(TRACK_HEIGHT)
             .padding(vertical = 4.dp)
@@ -237,6 +258,30 @@ private fun TrackRow(
                 onMoveRows = { rows -> onMoveRows(clip.id, rows) },
                 onGestureEnd = onGestureEnd,
             )
+        }
+        if (onMoveTrack != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .zIndex(2f)
+                    .width(36.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                    .pointerInput(Unit) {
+                        fun finish(commit: Boolean) {
+                            val rows = (rowLift / rowHeightPx).roundToInt()
+                            rowLift = 0f
+                            if (commit && rows != 0) moveTrack?.invoke(rows)
+                        }
+                        detectDragGestures(onDragEnd = { finish(true) }, onDragCancel = { finish(false) }) { change, drag ->
+                            change.consume()
+                            rowLift += drag.y
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Menu, contentDescription = "Naik/turunkan baris", modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -265,6 +310,7 @@ private fun ClipBlock(
     val endNow by rememberUpdatedState(clip.startAtUs + clip.durationUs)
     val rowHeightPx = with(LocalDensity.current) { TRACK_HEIGHT.toPx() }
     var lift by remember { mutableFloatStateOf(0f) }
+    val haptic = LocalHapticFeedback.current
     val toUs by rememberUpdatedState(dpPxToUs)
     val select by rememberUpdatedState(onSelect)
     val startNow by rememberUpdatedState(clip.startAtUs)
@@ -277,15 +323,21 @@ private fun ClipBlock(
     }
     val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
     val clipWidthDp = usToDp(clip.durationUs)
-    // Handle trim disusutkan (bukan disembunyikan) untuk clip yang lebih
-    // sempit dari 2x lebar handle, supaya keduanya tidak saling tumpang
-    // tindih dan tetap bisa disentuh pada clip pendek di zoom rendah.
-    val handleWidth = if (clipWidthDp < TRIM_HANDLE_WIDTH * 2) clipWidthDp / 2 else TRIM_HANDLE_WIDTH
+    // Gagang trim berada di LUAR klip, supaya bagian dalam aman untuk menggeser.
+    val handle = if (isSelected) TRIM_HANDLE_WIDTH else 0.dp
+    val handlePx = with(LocalDensity.current) { handle.roundToPx() }
 
     Box(
         modifier = Modifier
-            .offset { IntOffset(x, lift.roundToInt()) }
+            .zIndex(if (isSelected) 1f else 0f)
+            .offset { IntOffset(x - handlePx, lift.roundToInt()) }
             .wrapContentWidth(Alignment.Start, unbounded = true)
+            .width(clipWidthDp + handle * 2)
+            .height(TRACK_HEIGHT - 8.dp),
+    ) {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = handle)
             .width(clipWidthDp)
             .height(TRACK_HEIGHT - 8.dp)
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
@@ -294,10 +346,8 @@ private fun ClipBlock(
             .pointerInput(clip.id) {
                 detectTapGestures(onTap = { select() })
             }
-            // Hanya clip terpilih yang bisa digeser; selain itu drag = scrub timeline.
-            .then(
-                if (isSelected) {
-                    Modifier.pointerInput(clip.id) {
+            // Tahan lalu geser untuk memindah klip; geser biasa tetap scrub timeline.
+            .pointerInput(clip.id) {
                         // Posisi yang diminta jari diakumulasi terpisah, supaya
                         // klip bisa dilepas lagi dari magnet.
                         var target = 0L
@@ -308,8 +358,12 @@ private fun ClipBlock(
                             gestureEnd()
                             if (commit && rows != 0) moveRows(rows)
                         }
-                        detectDragGestures(
-                            onDragStart = { target = startNow; dragging(true) },
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                target = startNow
+                                dragging(true)
+                            },
                             onDragEnd = { finish(true) },
                             onDragCancel = { finish(false) },
                         ) { change, dragAmount ->
@@ -319,20 +373,18 @@ private fun ClipBlock(
                             lift += dragAmount.y
                             move(target)
                         }
-                    }
-                } else {
-                    Modifier
-                },
-            ),
+            },
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
             text = clip.text?.content ?: if (track.kind == MediaKind.AUDIO) "Audio" else "Klip",
-            modifier = Modifier.padding(start = TRIM_HANDLE_WIDTH + 2.dp),
+            modifier = Modifier.padding(start = 8.dp),
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
             maxLines = 1,
         )
+
+    }
 
         if (!isSelected) return@Box
 
@@ -341,9 +393,9 @@ private fun ClipBlock(
             Box(
                 modifier = Modifier
                     .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
-                    .width(handleWidth)
+                    .width(handle)
                     .height(TRACK_HEIGHT - 8.dp)
-                    .background(Color.White.copy(alpha = 0.35f))
+                    .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
                     .pointerInput(clip.id) {
                         var edge = 0L
                         detectDragGestures(

@@ -93,3 +93,16 @@ fun snapDelta(points: List<Long>, edges: List<Long>, snapUs: Long): Pair<Long, L
     edges.flatMap { edge -> points.map { (edge - it) to edge } }
         .filter { kotlin.math.abs(it.first) <= snapUs }
         .minByOrNull { kotlin.math.abs(it.first) }
+
+/** Pindahkan satu baris [rows] posisi ke bawah (negatif = ke atas), tetap di kelompoknya. */
+fun moveTrack(tracks: List<UiTrack>, trackId: String, rows: Int): List<UiTrack> {
+    val track = tracks.find { it.id == trackId } ?: return tracks
+    val audio = track.kind == MediaKind.AUDIO
+    val group = displayTracks(tracks).filter { (it.kind == MediaKind.AUDIO) == audio }.toMutableList()
+    val from = group.indexOfFirst { it.id == trackId }
+    val to = (from + rows).coerceIn(0, group.lastIndex)
+    if (to == from) return tracks
+    group.add(to, group.removeAt(from))
+    val others = tracks.filter { (it.kind == MediaKind.AUDIO) != audio }
+    return if (audio) others + group else group.reversed() + others
+}

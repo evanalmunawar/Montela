@@ -655,6 +655,15 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         if (updated != clip) replaceClip(trackId, updated)
     }
 
+    /** Naik/turunkan satu baris utuh lewat tombol ≡. */
+    fun moveTrackRows(trackId: String, rows: Int) {
+        if (isRecording) return
+        val updated = moveTrack(tracks, trackId, rows)
+        if (updated == tracks) return
+        tracks = updated
+        syncEngineAndRender()
+    }
+
     /** Pindah baris (lapisan); lihat [moveToRow]. */
     fun moveClipRows(clipId: String, rows: Int) {
         val updated = moveToRow(tracks, clipId, rows, "track-${UUID.randomUUID()}")

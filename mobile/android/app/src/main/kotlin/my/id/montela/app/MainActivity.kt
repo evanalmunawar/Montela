@@ -328,6 +328,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                 onMoveClip = viewModel::moveClip,
                 onTrimClip = viewModel::trimClip,
                 onMoveRows = viewModel::moveClipRows,
+                onMoveTrack = viewModel::moveTrackRows,
                 onGestureEnd = viewModel::endClipGesture,
                 snapGuideUs = viewModel.snapGuideUs,
                 onSeek = viewModel::seekTo,
