@@ -239,6 +239,11 @@ mod ffmpeg_decoder {
                 }
                 loop {
                     if !session.advance()? {
+                        // Lewat frame terakhir (durasi container/audio sering
+                        // lebih panjang dari video): tahan frame terakhir.
+                        if session.current_pts.is_some() {
+                            break;
+                        }
                         self.session = None;
                         return Err(MediaError::DecodeFailed(format!(
                             "Tidak ada frame ditemukan pada posisi {position}us"
@@ -392,8 +397,34 @@ mod ffmpeg_decoder {
                 let frame = decoder.decode_at(pos);
                 assert!(frame.is_ok(), "decode_at({pos}) gagal: {frame:?}");
             }
-            assert!(decoder.decode_at(9_000_000).is_err());
             assert!(decoder.decode_at(100_000).is_ok());
+
+            let _ = std::fs::remove_file(&path);
+        }
+
+        /// Regresi: export gagal di ujung klip saat audio lebih panjang dari video.
+        #[test]
+        fn decode_at_holds_last_frame_past_end_of_video() {
+            let path = std::env::temp_dir().join("montela_test_audio_longer.mp4");
+            let status = Command::new("ffmpeg")
+                .args([
+                    "-y",
+                    "-f", "lavfi", "-i", "color=c=red:s=16x16:d=2:r=10",
+                    "-f", "lavfi", "-i", "sine=d=3",
+                    "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac",
+                    path.to_str().unwrap(),
+                ])
+                .output()
+                .expect("binary ffmpeg harus ada di sistem");
+            assert!(status.status.success());
+
+            let mut decoder = FfmpegVideoDecoder::new(&path);
+            // Berurutan seperti export, lalu lompat langsung ke luar durasi.
+            for pos in [1_900_000i64, 2_500_000, 2_900_000, 500_000, 9_000_000] {
+                let frame = decoder.decode_at(pos);
+                assert!(frame.is_ok(), "decode_at({pos}) gagal: {frame:?}");
+                assert!(frame.unwrap().rgba[0] > 180);
+            }
 
             let _ = std::fs::remove_file(&path);
         }
