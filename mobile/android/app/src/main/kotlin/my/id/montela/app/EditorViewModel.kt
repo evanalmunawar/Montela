@@ -657,11 +657,18 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         )
     }
 
-    /** Buang bagian sebelum playhead. */
-    fun cutLeft() = cut { clip, offset -> listOf(rightPart(clip, offset)) }
+    /** Buang bagian sebelum playhead; sisanya dan klip sesudahnya merapat. */
+    fun cutLeft() {
+        val start = tracks.flatMap { it.clips }.find { it.id == selectedClipId }?.startAtUs ?: return
+        if (cut(ripple = true) { clip, offset -> listOf(rightPart(clip, offset).copy(startAtUs = clip.startAtUs)) }) {
+            seekTo(start)
+        }
+    }
 
-    /** Buang bagian sesudah playhead. */
-    fun cutRight() = cut { clip, offset -> listOf(clip.copy(durationUs = offset)) }
+    /** Buang bagian sesudah playhead; klip sesudahnya merapat. */
+    fun cutRight() {
+        cut(ripple = true) { clip, offset -> listOf(clip.copy(durationUs = offset)) }
+    }
 
     private fun rightPart(clip: UiClip, offset: Long) = clip.copy(
         startAtUs = clip.startAtUs + offset,
@@ -669,19 +676,29 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         sourceInUs = clip.sourceInUs + offset,
     )
 
-    private fun cut(parts: (UiClip, Long) -> List<UiClip>) {
-        if (isBusy) return
+    /** [ripple]: geser klip sesudahnya di track yang sama supaya celah tertutup. */
+    private fun cut(ripple: Boolean = false, parts: (UiClip, Long) -> List<UiClip>): Boolean {
+        if (isBusy) return false
         pause()
-        val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return
+        val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return false
         val clip = track.clips.first { it.id == selectedClipId }
-        if (!canCut(clip)) return
+        if (!canCut(clip)) return false
         val result = parts(clip, playheadUs - clip.startAtUs)
         lastEditMs = 0L
         tracks = tracks.map { t ->
-            if (t.id != track.id) t else t.copy(clips = t.clips.flatMap { if (it.id == clip.id) result else listOf(it) })
+            if (t.id != track.id) return@map t
+            val removed = if (ripple) clip.durationUs - result.sumOf { it.durationUs } else 0L
+            t.copy(clips = t.clips.flatMap {
+                when {
+                    it.id == clip.id -> result
+                    it.startAtUs > clip.startAtUs -> listOf(it.copy(startAtUs = it.startAtUs - removed))
+                    else -> listOf(it)
+                }
+            })
         }
         selectedClipId = result.last().id
         syncEngineAndRender()
+        return true
     }
 
     private fun syncEngineAndRender() {
