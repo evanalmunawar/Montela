@@ -184,6 +184,9 @@ fun EditorScreen(viewModel: EditorViewModel) {
     val selectedTrack = viewModel.tracks.find { t -> t.clips.any { it.id == selectedClipId } }
     val selectedClip = selectedTrack?.clips?.find { it.id == selectedClipId }
 
+    // Pindah klip = kembali ke kotak alat.
+    LaunchedEffect(selectedClipId) { panel = null }
+
     if (showAddText) {
         TextInputDialog("Tambah teks", "", onDismiss = { showAddText = false }) {
             showAddText = false
@@ -211,6 +214,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
         when {
             viewModel.isRecording -> viewModel.stopVoiceOver()
             showMedia -> showMedia = false
+            panel != null && selectedClip != null -> panel = null
             else -> viewModel.goHome()
         }
     }
@@ -338,102 +342,31 @@ fun EditorScreen(viewModel: EditorViewModel) {
             )
 
                         if (selectedClip == null && !viewModel.isRecording) {
-                            SmallFloatingActionButton(
-                                onClick = {
+                            AddMenu(
+                                onMedia = { viewModel.pause(); showMedia = true },
+                                onText = { viewModel.pause(); showAddText = true },
+                                onRecord = {
                                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                         viewModel.startVoiceOver()
                                     } else {
                                         askMic.launch(Manifest.permission.RECORD_AUDIO)
                                     }
                                 },
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 140.dp, bottom = 24.dp),
-                            ) {
-                                Icon(Icons.Filled.Mic, contentDescription = "Rekam voice over")
-                            }
-                            SmallFloatingActionButton(
-                                onClick = { viewModel.pause(); showAddText = true },
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 88.dp, bottom = 24.dp),
-                            ) {
-                                Icon(Icons.Filled.TextFields, contentDescription = "Tambah teks")
-                            }
-                            FloatingActionButton(
-                                onClick = { viewModel.pause(); showMedia = true },
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = "Tambah media")
-                            }
-                        }
-                    }
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    if (selectedTrack != null && selectedClip != null) {
-                        if (panel == "volume") {
-                            VolumePanel(selectedClip, viewModel::updateSelected)
-                        }
-                        val sourceKind = viewModel.importedMedia.find { it.sourceId == selectedClip.sourceId }?.kind
-                        val timed = sourceKind == MediaKind.VIDEO || sourceKind == MediaKind.AUDIO
-                        val framed = sourceKind == MediaKind.VIDEO || sourceKind == MediaKind.IMAGE
-                        if (panel == "kecepatan" && timed) {
-                            SpeedPanel(selectedClip, viewModel::setSpeed)
-                        }
-                        if (panel == "bingkai" && framed && selectedTrack.kind == MediaKind.VIDEO) {
-                            FramePanel(selectedClip.framing, viewModel::setFraming)
-                        }
-                        if (panel == "efek" && selectedTrack.kind == MediaKind.VIDEO) {
-                            EffectsPanel(selectedClip.effects) { effects ->
-                                viewModel.updateSelected { it.copy(effects = effects) }
-                            }
-                        }
-                        if (panel == "transisi") {
-                            TransitionPanel(
-                                clip = selectedClip,
-                                onSetTransitionIn = { viewModel.setTransitionIn(selectedTrack.id, selectedClip.id, it) },
-                                onSetTransitionOut = { viewModel.setTransitionOut(selectedTrack.id, selectedClip.id, it) },
                             )
                         }
-                        selectedClip.text?.let { text -> TextStylePanel(text, onPickFont = { showFonts = true }, onChange = viewModel::updateText) }
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                            if (selectedClip.text != null) {
-                                ToolButton(Icons.Filled.Edit, "Ubah teks") { showEditText = true }
-                            }
-                            val canCut = viewModel.canCut(selectedClip)
-                            ToolButton(Icons.Filled.FirstPage, "Potong kiri", canCut) { viewModel.cutLeft() }
-                            ToolButton(Icons.Filled.ContentCut, "Belah", canCut) { viewModel.splitAtPlayhead() }
-                            ToolButton(Icons.Filled.LastPage, "Potong kanan", canCut) { viewModel.cutRight() }
-                            if (timed) {
-                                ToolButton(Icons.Filled.Speed, "Kecepatan") { panel = if (panel == "kecepatan") null else "kecepatan" }
-                            }
-                            if (framed && selectedTrack.kind == MediaKind.VIDEO) {
-                                ToolButton(Icons.Filled.Crop, "Potong & putar") { panel = if (panel == "bingkai") null else "bingkai" }
-                            }
-                            if (timed) {
-                                ToolButton(Icons.Filled.VolumeUp, "Volume") { panel = if (panel == "volume") null else "volume" }
-                            }
-                            if (selectedTrack.kind == MediaKind.VIDEO && sourceKind == MediaKind.VIDEO) {
-                                ToolButton(Icons.Filled.MusicNote, "Pisah suara", selectedClip.volume > 0f) {
-                                    viewModel.detachAudio(selectedClip.id)
-                                }
-                            }
-                            if (selectedTrack.kind == MediaKind.VIDEO) {
-                                ToolButton(Icons.Filled.AutoFixHigh, "Efek") { panel = if (panel == "efek") null else "efek" }
-                            }
-                            if (selectedTrack.kind != MediaKind.AUDIO) {
-                                ToolButton(Icons.Filled.Animation, "Transisi") { panel = if (panel == "transisi") null else "transisi" }
-                                ToolButton(Icons.Filled.RestartAlt, "Reset posisi", selectedClip.hasCustomTransform) {
-                                    viewModel.resetClipTransform(selectedTrack.id, selectedClip.id)
-                                }
-                            }
-                            ToolButton(Icons.Filled.Delete, "Hapus") {
-                                viewModel.deleteClip(selectedTrack.id, selectedClip.id)
-                            }
-                            ToolButton(Icons.Filled.Check, "Selesai") {
-                                panel = null
-                                viewModel.selectClip(null)
-                            }
+                    }
+                    if (selectedTrack != null && selectedClip != null) {
+                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            ToolDock(
+                                viewModel, selectedTrack, selectedClip,
+                                panel = panel,
+                                onPanel = { panel = it },
+                                onEditText = { showEditText = true },
+                                onPickFont = { showFonts = true },
+                            )
                         }
                     }
-                }
-            }
                 }
             }
         }

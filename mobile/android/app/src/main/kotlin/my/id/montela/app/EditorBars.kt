@@ -30,8 +30,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.automirrored.filled.KeyboardTab
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -60,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -83,8 +83,14 @@ fun TransportBar(viewModel: EditorViewModel) {
             }
         }
         Row {
-            IconButton(onClick = { viewModel.seekTo(0L) }) {
-                Icon(Icons.Filled.SkipPrevious, contentDescription = "Ke awal")
+            // Ada klip terpilih: tempelkan klipnya ke playhead. Tidak ada: lompat antar potongan.
+            val selected = viewModel.selectedClipId != null
+            IconButton(onClick = { if (selected) viewModel.alignToPlayhead(atStart = true) else viewModel.jumpCut(forward = false) }) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardTab,
+                    contentDescription = if (selected) "Awal klip ke playhead" else "Potongan sebelumnya",
+                    modifier = Modifier.rotate(180f),
+                )
             }
             IconButton(onClick = { viewModel.togglePlay() }) {
                 Icon(
@@ -92,26 +98,17 @@ fun TransportBar(viewModel: EditorViewModel) {
                     contentDescription = if (viewModel.isPlaying) "Jeda" else "Putar",
                 )
             }
-            IconButton(onClick = { viewModel.seekTo(viewModel.durationUs) }) {
-                Icon(Icons.Filled.SkipNext, contentDescription = "Ke akhir")
+            IconButton(onClick = { if (selected) viewModel.alignToPlayhead(atStart = false) else viewModel.jumpCut(forward = true) }) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardTab,
+                    contentDescription = if (selected) "Akhir klip ke playhead" else "Potongan berikutnya",
+                )
             }
         }
         Text(
             formatUs(viewModel.playheadUs) + "\n" + formatUs(viewModel.durationUs),
             style = MaterialTheme.typography.labelSmall,
         )
-    }
-}
-
-@Composable
-fun ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    val tint = if (enabled) MaterialTheme.colorScheme.onSurface else Color.Gray
-    Column(
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick).padding(horizontal = 18.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, contentDescription = null, tint = tint)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
     }
 }
 

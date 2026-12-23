@@ -962,6 +962,44 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         renderAtPlayhead()
     }
 
+    /** Lompat ke tepi klip terdekat sebelum/sesudah playhead. */
+    fun jumpCut(forward: Boolean) {
+        val edges = tracks.flatMap { it.clips }.flatMap { listOf(it.startAtUs, it.startAtUs + it.durationUs) }
+        seekTo(
+            if (forward) edges.filter { it > playheadUs }.minOrNull() ?: durationUs
+            else edges.filter { it < playheadUs }.maxOrNull() ?: 0L,
+        )
+    }
+
+    /**
+     * Geser klip terpilih sampai awalnya ([atStart]) atau akhirnya pas di playhead.
+     * Kalau di situ sudah ada klip lain, klip pindah ke baris baru di atasnya.
+     */
+    fun alignToPlayhead(atStart: Boolean) {
+        if (isBusy || isRecording) return
+        pause()
+        val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return
+        val clip = track.clips.first { it.id == selectedClipId }
+        val start = if (atStart) playheadUs else playheadUs - clip.durationUs
+        if (start < 0L) {
+            statusMessage = "Klipnya lebih panjang dari jarak ke awal timeline"
+            return
+        }
+        if (start == clip.startAtUs) return
+        val moved = clip.copy(startAtUs = start)
+        val others = track.clips.filter { it.id != clip.id }
+        val free = others.none { start < it.startAtUs + it.durationUs && it.startAtUs < start + clip.durationUs }
+        lastEditMs = 0L
+        tracks = tracks.flatMap { t ->
+            when {
+                t.id != track.id -> listOf(t)
+                free -> listOf(t.copy(clips = others + moved))
+                else -> listOf(t.copy(clips = others), UiTrack("track-${UUID.randomUUID()}", t.kind, t.name, listOf(moved)))
+            }
+        }
+        syncEngineAndRender()
+    }
+
     fun togglePlay() {
         if (isRecording) return
         if (isPlaying) pause() else play()

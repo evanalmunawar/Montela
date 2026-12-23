@@ -7,6 +7,8 @@ import androidx.compose.ui.graphics.Color
 
 val Teal = Color(0xFF2DD4BF)
 val Purple = Color(0xFF8B5CF6)
+/** Merah playhead, dipakai juga untuk aksi potong. */
+val Accent = Color(0xFFFF3B30)
 
 private val MontelaColors = darkColorScheme(
     primary = Teal,
