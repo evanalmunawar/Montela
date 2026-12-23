@@ -1,6 +1,10 @@
 package my.id.montela.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -78,15 +83,45 @@ fun TimelineView(
     fun usToDp(us: Long): Dp = with(density) { usToPx(us).toDp() }
     fun pxToUs(px: Float): Long = (px * 1_000_000f / pixelsPerSecond).roundToLong()
 
+    val haptic = LocalHapticFeedback.current
+    val tracksNow by rememberUpdatedState(tracks)
+    val durationNow by rememberUpdatedState(durationUs)
+    val scrub = remember { Scrub() }
+
+    // Magnet playhead: nempel ke awal/akhir klip. Posisi jari (raw) disimpan
+    // terpisah supaya bisa lepas lagi kalau digeser terus.
+    fun scrubBy(deltaPx: Float, snapPx: Float) {
+        if (scrub.shown < 0L) {
+            scrub.raw = playhead
+            scrub.shown = playhead
+        }
+        scrub.raw = (scrub.raw - pxToUs(deltaPx)).coerceIn(0L, durationNow.coerceAtLeast(0L))
+        val edge = tracksNow.asSequence()
+            .flatMap { it.clips.asSequence() }
+            .flatMap { sequenceOf(it.startAtUs, it.startAtUs + it.durationUs) }
+            .minByOrNull { abs(it - scrub.raw) }
+            ?.takeIf { abs(it - scrub.raw) <= pxToUs(snapPx) }
+        val target = edge ?: scrub.raw
+        if (edge != null && edge != scrub.shown) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        scrub.shown = target
+        seek(target)
+    }
+
     // Playhead diam di tengah; isi timeline yang bergeser. Geser = scrub, pinch = zoom.
     BoxWithConstraints(
         modifier = modifier
             .clipToBounds()
             .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    scrub.shown = -1L
+                }
+            }
+            .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     pixelsPerSecond = (pixelsPerSecond * zoom)
                         .coerceIn(MIN_PIXELS_PER_SECOND, MAX_PIXELS_PER_SECOND)
-                    if (pan.x != 0f) seek(playhead - pxToUs(pan.x))
+                    if (pan.x != 0f) scrubBy(pan.x, SNAP_DISTANCE.toPx())
                 }
             }
             .pointerInput(Unit) { detectTapGestures { onSelectClip(null) } },
@@ -126,11 +161,17 @@ fun TimelineView(
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .width(2.dp)
+                .width(1.5.dp)
                 .fillMaxHeight()
-                .background(Color.White),
+                .background(Color(0xFFFF3B30)),
         )
     }
+}
+
+private class Scrub {
+    var raw = 0L
+    /** Posisi terakhir yang dikirim; -1 = gestur baru. */
+    var shown = -1L
 }
 
 @Composable
