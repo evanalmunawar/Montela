@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -88,5 +89,77 @@ fun EffectsPanel(effects: UiEffects, onChange: (UiEffects) -> Unit) {
         LabeledSlider("Blur", effects.blur, 0f..40f, effects.blur.roundToInt().toString()) {
             onChange(effects.copy(blur = it))
         }
+    }
+}
+
+private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 3f, 4f)
+
+@Composable
+fun SpeedPanel(clip: UiClip, onSpeed: (Float) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(seconds(clip.durationUs), style = MaterialTheme.typography.labelSmall)
+        for (speed in SPEEDS) {
+            FilterChip(
+                selected = clip.speed == speed,
+                onClick = { onSpeed(speed) },
+                label = { Text(speed.toString().removeSuffix(".0") + "x") },
+            )
+        }
+    }
+}
+
+@Composable
+fun FramePanel(framing: UiFraming, onChange: (UiFraming) -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AssistChip(
+                // Tepi potongan ikut berputar bersama gambarnya.
+                onClick = {
+                    onChange(
+                        framing.copy(
+                            // Sumbu balik ikut berputar (engine: putar dulu, baru balik).
+                            turns = (framing.turns + 1) % 4,
+                            flipHorizontal = framing.flipVertical,
+                            flipVertical = framing.flipHorizontal,
+                            left = framing.bottom,
+                            top = framing.left,
+                            right = framing.top,
+                            bottom = framing.right,
+                        ),
+                    )
+                },
+                label = { Text("Putar 90°") },
+            )
+            FilterChip(
+                selected = framing.flipHorizontal,
+                onClick = {
+                    onChange(framing.copy(flipHorizontal = !framing.flipHorizontal, left = framing.right, right = framing.left))
+                },
+                label = { Text("Balik kiri-kanan") },
+            )
+            FilterChip(
+                selected = framing.flipVertical,
+                onClick = {
+                    onChange(framing.copy(flipVertical = !framing.flipVertical, top = framing.bottom, bottom = framing.top))
+                },
+                label = { Text("Balik atas-bawah") },
+            )
+            AssistChip(onClick = { onChange(UiFraming()) }, label = { Text("Reset") })
+        }
+        val crop = 0f..0.45f
+        LabeledSlider("Potong kiri", framing.left, crop, percent(framing.left)) { onChange(framing.copy(left = it)) }
+        LabeledSlider("Potong kanan", framing.right, crop, percent(framing.right)) { onChange(framing.copy(right = it)) }
+        LabeledSlider("Potong atas", framing.top, crop, percent(framing.top)) { onChange(framing.copy(top = it)) }
+        LabeledSlider("Potong bawah", framing.bottom, crop, percent(framing.bottom)) { onChange(framing.copy(bottom = it)) }
     }
 }

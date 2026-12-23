@@ -16,6 +16,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.nio.ByteBuffer
 import java.util.UUID
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -454,10 +455,11 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         if (media == null || media.width <= 0 || media.height <= 0) {
             return clip.copy(transformPositionX = 0.0, transformPositionY = 0.0, transformScale = 1.0)
         }
-        val scale = minOf(outputWidth.toDouble() / media.width, outputHeight.toDouble() / media.height)
+        val (width, height) = clip.framing.sizeOf(media.width, media.height)
+        val scale = minOf(outputWidth / width, outputHeight / height)
         return clip.copy(
-            transformPositionX = (outputWidth - media.width * scale) / 2,
-            transformPositionY = (outputHeight - media.height * scale) / 2,
+            transformPositionX = (outputWidth - width * scale) / 2,
+            transformPositionY = (outputHeight - height * scale) / 2,
             transformScale = scale,
         )
     }
@@ -587,6 +589,38 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         if (updated != clip) replaceClip(track.id, updated)
     }
 
+    /**
+     * Ganti kecepatan klip terpilih. Bagian file yang dipakai tetap, jadi panjang
+     * klip berubah; klip sebaris yang menempel ikut bergeser dan tidak tertimpa.
+     */
+    fun setSpeed(speed: Float) {
+        if (isBusy) return
+        val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return
+        val clip = track.clips.first { it.id == selectedClipId }
+        if (speed == clip.speed) return
+        pause()
+        val duration = (clip.durationUs * (clip.speed.toDouble() / speed)).roundToLong().coerceAtLeast(MIN_CLIP_US)
+        val updated = clip.copy(speed = speed, durationUs = duration)
+        lastEditMs = 0L
+        val clips = pushOverlaps(replaceAndClose(track.clips, clip, listOf(updated)))
+        tracks = tracks.map { if (it.id == track.id) it.copy(clips = clips) else it }
+        syncEngineAndRender()
+    }
+
+    /** Putar/balik/potong klip terpilih; ukurannya dipaskan lagi ke kanvas. */
+    fun setFraming(framing: UiFraming) {
+        updateSelected { clip ->
+            val updated = clip.copy(framing = framing)
+            val old = clip.framing
+            // Balik saja tidak mengubah bentuk, posisi user dibiarkan.
+            val sameShape = framing.turns == old.turns &&
+                framing.left + framing.right == old.left + old.right &&
+                framing.top + framing.bottom == old.top + old.bottom
+            if (sameShape) updated
+            else fitToCanvas(updated, importedMedia.find { it.sourceId == clip.sourceId })
+        }
+    }
+
     /** Ubah isi/gaya klip teks terpilih. */
     fun updateText(change: (UiText) -> UiText) {
         val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return
@@ -638,12 +672,12 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             val previousEnd = others.filter { it.startAtUs < clip.startAtUs }.maxOfOrNull { it.startAtUs + it.durationUs } ?: 0L
             // Video/audio tidak bisa mundur melewati awal file aslinya.
             val endless = clip.text != null || importedMedia.find { it.sourceId == clip.sourceId }?.kind == MediaKind.IMAGE
-            val minStart = if (endless) previousEnd else maxOf(previousEnd, clip.startAtUs - clip.sourceInUs)
+            val minStart = if (endless) previousEnd else maxOf(previousEnd, clip.startAtUs - (clip.sourceInUs / clip.speed.toDouble()).toLong())
             val start = wanted.coerceIn(minStart, maxOf(minStart, end - MIN_CLIP_US))
             clip.copy(
                 startAtUs = start,
                 durationUs = end - start,
-                sourceInUs = (clip.sourceInUs + start - clip.startAtUs).coerceAtLeast(0L),
+                sourceInUs = (clip.sourceInUs + clip.toSourceUs(start - clip.startAtUs)).coerceAtLeast(0L),
             )
         } else {
             val maxEnd = others.filter { it.startAtUs > clip.startAtUs }.minOfOrNull { it.startAtUs } ?: Long.MAX_VALUE
@@ -691,6 +725,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             volume = clip.volume,
             fadeInUs = clip.fadeInUs,
             fadeOutUs = clip.fadeOutUs,
+            speed = clip.speed,
         )
         tracks = tracks.map { t ->
             if (t.id != track.id) t
@@ -1032,7 +1067,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     private fun rightPart(clip: UiClip, offset: Long) = clip.copy(
         startAtUs = clip.startAtUs + offset,
         durationUs = clip.durationUs - offset,
-        sourceInUs = clip.sourceInUs + offset,
+        sourceInUs = clip.sourceInUs + clip.toSourceUs(offset),
     )
 
     /** [ripple]: klip yang menempel di belakang ikut maju menutup celah. */
@@ -1136,6 +1171,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 if (clip.hasCustomTransform) clipJson.put("transform", transformToJson(clip))
                 clip.text?.let { clipJson.put("text", textToJson(it)) }
                 if (clip.effects != UiEffects()) clipJson.put("effects", effectsToJson(clip.effects))
+                if (clip.speed != 1f) clipJson.put("speed", speedToJson(clip.speed))
+                if (clip.framing != UiFraming()) clipJson.put("framing", framingToJson(clip.framing))
                 if (clip.hasCustomVolume) {
                     clipJson.put("volume", volumeToJson(clip))
                     clipJson.put("ui_volume", clip.volume.toDouble())

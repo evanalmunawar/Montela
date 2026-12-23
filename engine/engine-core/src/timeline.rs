@@ -312,6 +312,25 @@ pub struct Clip {
     /// tidak ada efek diterapkan sama sekali.
     #[serde(default)]
     pub effects: Option<crate::effects::Effects>,
+    /// Putar 90°, balik, dan potong tepi frame source (video/gambar).
+    #[serde(default)]
+    pub framing: Option<Framing>,
+}
+
+/// Perapian frame source. Urutan: putar, balik, lalu potong, jadi tepi
+/// potongan selalu mengacu ke gambar yang dilihat user.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Framing {
+    /// Putaran searah jarum jam dalam kelipatan 90°.
+    pub quarter_turns: u8,
+    pub flip_horizontal: bool,
+    pub flip_vertical: bool,
+    /// Bagian yang dibuang dari tiap tepi, fraksi 0.0..1.0 dari sisi frame.
+    pub crop_left: f64,
+    pub crop_top: f64,
+    pub crop_right: f64,
+    pub crop_bottom: f64,
 }
 
 /// Nilai default untuk field `speed`: kecepatan normal (1.0x) konstan.
@@ -348,6 +367,7 @@ impl Clip {
             transition_in: None,
             transition_out: None,
             effects: None,
+            framing: None,
         })
     }
 

@@ -253,6 +253,8 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
                 fadeInUs = c.optLong("ui_fade_in", 0L),
                 fadeOutUs = c.optLong("ui_fade_out", 0L),
                 effects = effectsFromJson(c.optJSONObject("effects")),
+                speed = speedFromJson(c.optJSONObject("speed")),
+                framing = framingFromJson(c.optJSONObject("framing")),
             ).let { parsedClip ->
                 val (px, py, scale) = transformFromJson(c.optJSONObject("transform"))
                 parsedClip.copy(transformPositionX = px, transformPositionY = py, transformScale = scale)

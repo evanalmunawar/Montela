@@ -22,7 +22,7 @@ use crate::effects::{apply_effects, resolve_effects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::text::render_text_layer;
-use crate::timeline::{Clip, Project, TimeUs, Transform};
+use crate::timeline::{Framing, Clip, Project, TimeUs, Transform};
 use crate::transition::{transition_progress, TransitionIn};
 
 /// Menyediakan akses ke `FrameDecoder` berdasarkan `source_id` sebuah clip.
@@ -276,6 +276,11 @@ fn render_clip_frame(
         masked
     };
 
+    let with_effects = match &clip.framing {
+        Some(framing) => apply_framing(with_effects, framing),
+        None => with_effects,
+    };
+
     let mut resolved = resolve_transform(&clip.transform, relative_time);
     resolved.position_x *= preview_scale;
     resolved.position_y *= preview_scale;
@@ -284,6 +289,45 @@ fn render_clip_frame(
     resolved.scale /= decoded_scale;
     let (transformed, anchor_offset) = apply_transform(&with_effects, &resolved);
     Ok((transformed, resolved, anchor_offset))
+}
+
+/// Putar kelipatan 90°, balik, lalu potong tepi.
+fn apply_framing(frame: Frame, framing: &Framing) -> Frame {
+    if *framing == Framing::default() {
+        return frame;
+    }
+    let (width, height) = (frame.dimensions.width as usize, frame.dimensions.height as usize);
+    let turns = framing.quarter_turns % 4;
+    let (rot_w, rot_h) = if turns % 2 == 1 { (height, width) } else { (width, height) };
+    let cut = |side: usize, fraction: f64| (side as f64 * fraction.clamp(0.0, 1.0)).round() as usize;
+    let left = cut(rot_w, framing.crop_left).min(rot_w.saturating_sub(1));
+    let top = cut(rot_h, framing.crop_top).min(rot_h.saturating_sub(1));
+    let new_w = rot_w.saturating_sub(left + cut(rot_w, framing.crop_right)).max(1);
+    let new_h = rot_h.saturating_sub(top + cut(rot_h, framing.crop_bottom)).max(1);
+
+    let mut rgba = vec![0u8; new_w * new_h * 4];
+    for y in 0..new_h {
+        for x in 0..new_w {
+            let mut rx = left + x;
+            let mut ry = top + y;
+            if framing.flip_horizontal {
+                rx = rot_w - 1 - rx;
+            }
+            if framing.flip_vertical {
+                ry = rot_h - 1 - ry;
+            }
+            let (sx, sy) = match turns {
+                1 => (ry, height - 1 - rx),
+                2 => (width - 1 - rx, height - 1 - ry),
+                3 => (width - 1 - ry, rx),
+                _ => (rx, ry),
+            };
+            let src = (sy * width + sx) * 4;
+            let dst = (y * new_w + x) * 4;
+            rgba[dst..dst + 4].copy_from_slice(&frame.rgba[src..src + 4]);
+        }
+    }
+    Frame { dimensions: Dimensions { width: new_w as u32, height: new_h as u32 }, rgba }
 }
 
 /// Cari clip SEBELUMNYA di track yang sama relatif terhadap `clip` --
@@ -1477,6 +1521,24 @@ mod tests {
         // posisi timeline 400 - start_at 100 + source_in 0 = 300
         let requested = resolver.decoders["vid"].requested_positions.borrow();
         assert_eq!(requested.as_slice(), &[300]);
+    }
+
+    #[test]
+    fn framing_rotates_flips_and_crops() {
+        // 2x1: merah | biru.
+        let frame = || Frame {
+            dimensions: Dimensions { width: 2, height: 1 },
+            rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
+        };
+        let red = [255, 0, 0, 255];
+        let turned = apply_framing(frame(), &Framing { quarter_turns: 1, ..Default::default() });
+        assert_eq!((turned.dimensions.width, turned.dimensions.height), (1, 2));
+        assert_eq!(&turned.rgba[0..4], &red);
+        let flipped = apply_framing(frame(), &Framing { flip_horizontal: true, ..Default::default() });
+        assert_eq!(&flipped.rgba[4..8], &red);
+        let cropped = apply_framing(frame(), &Framing { crop_left: 0.5, ..Default::default() });
+        assert_eq!(cropped.dimensions.width, 1);
+        assert_eq!(&cropped.rgba[0..4], &[0, 0, 255, 255]);
     }
 
     #[test]

@@ -26,6 +26,17 @@ fun replaceAndClose(clips: List<UiClip>, old: UiClip, replacement: List<UiClip>)
     }
 }
 
+/** Geser ke belakang klip yang tertimpa klip sebelumnya (mis. sesudah diperlambat). */
+fun pushOverlaps(clips: List<UiClip>): List<UiClip> {
+    var free = 0L
+    val moved = clips.sortedBy { it.startAtUs }.associate { clip ->
+        val start = maxOf(clip.startAtUs, free)
+        free = start + clip.durationUs
+        clip.id to start
+    }
+    return clips.map { it.copy(startAtUs = moved.getValue(it.id)) }
+}
+
 /**
  * Posisi mulai terdekat dengan [desired] yang tidak menimpa [others], lalu
  * ditempelkan ke tepi klip (atau titik 0) kalau jaraknya dalam [snapUs].

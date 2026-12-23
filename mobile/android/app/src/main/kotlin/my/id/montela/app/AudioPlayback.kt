@@ -1,6 +1,7 @@
 package my.id.montela.app
 
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.util.Log
 import kotlin.math.abs
 
@@ -51,7 +52,7 @@ class AudioPlayback {
             voice.player?.setVolume(gain, gain)
             if (!voice.playing) {
                 voice.playing = true
-                if (voice.ready) voice.player?.start()
+                if (voice.ready) voice.player?.let { start(it, voice.clip) }
             }
         }
         for (clip in upcoming) {
@@ -63,7 +64,8 @@ class AudioPlayback {
     private fun continues(before: UiClip, after: UiClip) =
         before.sourceId == after.sourceId &&
             abs(before.startAtUs + before.durationUs - after.startAtUs) <= JOIN_TOLERANCE_US &&
-            abs(before.sourceInUs + before.durationUs - after.sourceInUs) <= JOIN_TOLERANCE_US
+            before.speed == after.speed &&
+            abs(before.sourceInUs + before.toSourceUs(before.durationUs) - after.sourceInUs) <= JOIN_TOLERANCE_US
 
     /** Buka file dan seek tanpa menahan UI; mulai sendiri kalau sudah waktunya. */
     private fun prepare(clip: UiClip, media: List<ImportedMedia>, offsetUs: Long): Voice {
@@ -75,11 +77,11 @@ class AudioPlayback {
         try {
             player.setDataSource(path)
             player.setOnPreparedListener {
-                it.seekTo((clip.sourceInUs + offsetUs) / 1_000L, MediaPlayer.SEEK_CLOSEST)
+                it.seekTo((clip.sourceInUs + clip.toSourceUs(offsetUs)) / 1_000L, MediaPlayer.SEEK_CLOSEST)
             }
             player.setOnSeekCompleteListener {
                 voice.ready = true
-                if (voice.playing) it.start()
+                if (voice.playing) start(it, voice.clip)
             }
             player.setOnErrorListener { _, what, extra ->
                 Log.w("Montela", "Gagal memutar audio $path ($what, $extra)")
@@ -93,6 +95,18 @@ class AudioPlayback {
             voice.player = null
         }
         return voice
+    }
+
+    private fun start(player: MediaPlayer, clip: UiClip) {
+        // Mengisi playbackParams bisa langsung memulai player, jadi hanya saat mau main.
+        if (clip.speed != 1f) {
+            try {
+                player.playbackParams = PlaybackParams().setSpeed(clip.speed).setPitch(1f)
+            } catch (e: Exception) {
+                Log.w("Montela", "Kecepatan ${clip.speed}x tidak didukung perangkat", e)
+            }
+        }
+        player.start()
     }
 
     fun stop() {

@@ -1,6 +1,8 @@
 package my.id.montela.app
 
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.FirstPage
 import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material3.FloatingActionButton
@@ -368,6 +370,15 @@ fun EditorScreen(viewModel: EditorViewModel) {
                         if (panel == "volume") {
                             VolumePanel(selectedClip, viewModel::updateSelected)
                         }
+                        val sourceKind = viewModel.importedMedia.find { it.sourceId == selectedClip.sourceId }?.kind
+                        val timed = sourceKind == MediaKind.VIDEO || sourceKind == MediaKind.AUDIO
+                        val framed = sourceKind == MediaKind.VIDEO || sourceKind == MediaKind.IMAGE
+                        if (panel == "kecepatan" && timed) {
+                            SpeedPanel(selectedClip, viewModel::setSpeed)
+                        }
+                        if (panel == "bingkai" && framed && selectedTrack.kind == MediaKind.VIDEO) {
+                            FramePanel(selectedClip.framing, viewModel::setFraming)
+                        }
                         if (panel == "efek" && selectedTrack.kind == MediaKind.VIDEO) {
                             EffectsPanel(selectedClip.effects) { effects ->
                                 viewModel.updateSelected { it.copy(effects = effects) }
@@ -389,11 +400,16 @@ fun EditorScreen(viewModel: EditorViewModel) {
                             ToolButton(Icons.Filled.FirstPage, "Potong kiri", canCut) { viewModel.cutLeft() }
                             ToolButton(Icons.Filled.ContentCut, "Belah", canCut) { viewModel.splitAtPlayhead() }
                             ToolButton(Icons.Filled.LastPage, "Potong kanan", canCut) { viewModel.cutRight() }
-                            val mediaKind = viewModel.importedMedia.find { it.sourceId == selectedClip.sourceId }?.kind
-                            if (mediaKind == MediaKind.VIDEO || mediaKind == MediaKind.AUDIO) {
+                            if (timed) {
+                                ToolButton(Icons.Filled.Speed, "Kecepatan") { panel = if (panel == "kecepatan") null else "kecepatan" }
+                            }
+                            if (framed && selectedTrack.kind == MediaKind.VIDEO) {
+                                ToolButton(Icons.Filled.Crop, "Potong & putar") { panel = if (panel == "bingkai") null else "bingkai" }
+                            }
+                            if (timed) {
                                 ToolButton(Icons.Filled.VolumeUp, "Volume") { panel = if (panel == "volume") null else "volume" }
                             }
-                            if (selectedTrack.kind == MediaKind.VIDEO && mediaKind == MediaKind.VIDEO) {
+                            if (selectedTrack.kind == MediaKind.VIDEO && sourceKind == MediaKind.VIDEO) {
                                 ToolButton(Icons.Filled.MusicNote, "Pisah suara", selectedClip.volume > 0f) {
                                     viewModel.detachAudio(selectedClip.id)
                                 }

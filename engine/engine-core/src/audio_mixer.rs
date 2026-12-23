@@ -159,14 +159,8 @@ fn get_or_decode<'a>(
 /// pada posisi `clip.start_at` sepanjang `clip.duration`, dimulai dari
 /// offset `clip.source_in` di dalam source yang sudah di-decode.
 ///
-/// TIDAK memperhitungkan `clip.speed` (speed ramping audio) -- beda dari
-/// compositor visual yang sudah mendukungnya penuh lewat
-/// `Clip::source_position_at`. Speed ramping audio (mengubah pitch/durasi
-/// playback, bukan cuma posisi) adalah operasi DSP yang jauh lebih rumit
-/// dari sekadar reposisi waktu (perlu resampling kurva non-linear, bukan
-/// cuma lookup posisi) -- di luar scope MVP mixdown ini. Clip audio dengan
-/// speed != 1.0 tetap di-mixing dengan asumsi speed normal (source_in jadi
-/// acuan linear), dicatat sebagai keterbatasan yang diketahui.
+/// Kalau `clip.speed` bukan 1.0x, source di-time-stretch dulu ([`stretch`]):
+/// temponya berubah, nadanya tetap.
 fn mix_clip_into_output(
     output: &mut [f32],
     clip: &Clip,
@@ -178,6 +172,16 @@ fn mix_clip_into_output(
     let clip_duration_samples = time_us_to_sample_index(clip.duration);
     let source_in_samples = time_us_to_sample_index(clip.source_in);
     let source_total_samples = source.samples.len() / channels;
+    let stretched = clip
+        .speed
+        .keyframes()
+        .iter()
+        .any(|k| (k.value - 1.0).abs() > 1e-6)
+        .then(|| stretch(clip, source, clip_duration_samples));
+    let (samples, source_in_samples, source_total_samples) = match &stretched {
+        Some(samples) => (samples, 0, clip_duration_samples),
+        None => (&source.samples, source_in_samples, source_total_samples),
+    };
 
     for i in 0..clip_duration_samples {
         let out_sample_idx = start_sample + i;
@@ -209,9 +213,76 @@ fn mix_clip_into_output(
             // bertumpuk) -- sama seperti `OfflineAudioContext` web yang juga
             // tidak clamp otomatis; encoder audio hilir (Opus/AAC) yang
             // akan menangani clamping saat konversi ke integer PCM.
-            output[out_idx] += source.samples[src_idx] * gain;
+            output[out_idx] += samples[src_idx] * gain;
         }
     }
+}
+
+/// Panjang jendela time-stretch (~43 ms), setengahnya, dan jarak pencarian.
+const WINDOW: usize = 2048;
+const HOP: usize = WINDOW / 2;
+const SEARCH: i64 = 512;
+
+/// Time-stretch WSOLA: potongan pendek source disambung bertumpuk, dibaca
+/// secepat `clip.speed`. Tiap potongan digeser sedikit ke posisi yang paling
+/// nyambung dengan potongan sebelumnya, supaya nadanya tetap dan tidak bergetar.
+fn stretch(clip: &Clip, source: &DecodedSource, frames: usize) -> Vec<f32> {
+    let channels = MIXDOWN_CHANNELS as usize;
+    let total = (source.samples.len() / channels) as i64;
+    let mono = |i: i64| {
+        if i < 0 || i >= total {
+            0.0
+        } else {
+            let at = i as usize * channels;
+            source.samples[at..at + channels].iter().sum::<f32>()
+        }
+    };
+    let mut out = vec![0.0f32; frames * channels];
+    let mut ideal = time_us_to_sample_index(clip.source_in) as f64;
+    let mut previous: Option<i64> = None;
+
+    for out_start in (0..frames).step_by(HOP) {
+        let mut start = ideal.round() as i64;
+        if let Some(previous) = previous {
+            let natural = previous + HOP as i64;
+            let score = |candidate: i64| {
+                let (mut dot, mut energy) = (0.0f32, 1e-9f32);
+                for k in (0..HOP as i64).step_by(4) {
+                    let sample = mono(candidate + k);
+                    dot += sample * mono(natural + k);
+                    energy += sample * sample;
+                }
+                dot / energy.sqrt()
+            };
+            let (center, mut best) = (start, score(start));
+            for delta in (-SEARCH..=SEARCH).step_by(4) {
+                let value = score(center + delta);
+                if value > best {
+                    best = value;
+                    start = center + delta;
+                }
+            }
+        }
+        for k in 0..WINDOW.min(frames - out_start) {
+            let at = start + k as i64;
+            if at >= total {
+                break;
+            }
+            // Potongan pertama tidak di-fade-in: tidak ada yang ditumpuk di awal.
+            let weight = if previous.is_none() && k < HOP {
+                1.0
+            } else {
+                0.5 - 0.5 * (std::f32::consts::TAU * k as f32 / WINDOW as f32).cos()
+            };
+            for ch in 0..channels {
+                out[(out_start + k) * channels + ch] += source.samples[at as usize * channels + ch] * weight;
+            }
+        }
+        previous = Some(start);
+        let time = sample_index_to_time_us(out_start as i64);
+        ideal += clip.speed.value_at(time).unwrap_or(1.0) * HOP as f64;
+    }
+    out
 }
 
 fn duration_us_to_sample_count(duration_us: TimeUs) -> usize {
@@ -478,5 +549,29 @@ mod tests {
             decoders: std::collections::HashMap::new(),
         };
         assert!(mixdown(&project, 1_000_000, &mut resolver).is_none());
+    }
+
+    #[test]
+    fn stretch_changes_tempo_and_keeps_pitch() {
+        let rate = MIXDOWN_SAMPLE_RATE as f32;
+        let channels = MIXDOWN_CHANNELS as usize;
+        // 1 detik sinus 440 Hz.
+        let samples = (0..MIXDOWN_SAMPLE_RATE as usize)
+            .flat_map(|i| {
+                let v = (std::f32::consts::TAU * 440.0 * i as f32 / rate).sin();
+                std::iter::repeat_n(v, channels)
+            })
+            .collect();
+        let source = DecodedSource { samples };
+        for speed in [0.5, 2.0] {
+            let mut clip = Clip::new("c", "s", 0, 500_000).unwrap();
+            clip.speed = crate::keyframe::AnimatedValue::constant(speed);
+            let out = stretch(&clip, &source, MIXDOWN_SAMPLE_RATE as usize / 2);
+            let left: Vec<f32> = out.iter().step_by(channels).copied().collect();
+            let crossings = left.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+            // Tetap ~440 Hz selama 0,5 detik, dan tidak ada lubang suara.
+            assert!((200..=240).contains(&crossings), "speed {speed}: {crossings}");
+            assert!(left.chunks(2000).all(|c| c.iter().any(|v| v.abs() > 0.7)));
+        }
     }
 }

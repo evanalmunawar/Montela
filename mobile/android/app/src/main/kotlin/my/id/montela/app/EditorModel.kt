@@ -126,6 +126,53 @@ internal fun textFromJson(json: org.json.JSONObject?): UiText? {
     )
 }
 
+/** Putar, balik, potong tepi -- field JSON `framing` Rust (`timeline.rs::Framing`). */
+data class UiFraming(
+    /** Putaran searah jarum jam dalam kelipatan 90°. */
+    val turns: Int = 0,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    /** Fraksi yang dibuang dari tiap tepi gambar yang terlihat. */
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 0f,
+    val bottom: Float = 0f,
+) {
+    /** Ukuran frame [width] x [height] sesudah diputar dan dipotong. */
+    fun sizeOf(width: Int, height: Int): Pair<Double, Double> {
+        val (w, h) = if (turns % 2 != 0) height to width else width to height
+        return w * (1.0 - left - right) to h * (1.0 - top - bottom)
+    }
+}
+
+internal fun framingToJson(f: UiFraming): org.json.JSONObject = org.json.JSONObject()
+    .put("quarter_turns", f.turns)
+    .put("flip_horizontal", f.flipHorizontal)
+    .put("flip_vertical", f.flipVertical)
+    .put("crop_left", f.left.toDouble())
+    .put("crop_top", f.top.toDouble())
+    .put("crop_right", f.right.toDouble())
+    .put("crop_bottom", f.bottom.toDouble())
+
+internal fun framingFromJson(json: org.json.JSONObject?): UiFraming {
+    if (json == null) return UiFraming()
+    fun crop(key: String) = json.optDouble(key, 0.0).toFloat()
+    return UiFraming(
+        turns = json.optInt("quarter_turns"),
+        flipHorizontal = json.optBoolean("flip_horizontal"),
+        flipVertical = json.optBoolean("flip_vertical"),
+        left = crop("crop_left"),
+        top = crop("crop_top"),
+        right = crop("crop_right"),
+        bottom = crop("crop_bottom"),
+    )
+}
+
+internal fun speedToJson(speed: Float): org.json.JSONObject = constantValue(speed.toDouble())
+
+internal fun speedFromJson(json: org.json.JSONObject?): Float =
+    json?.optJSONArray("keyframes")?.optJSONObject(0)?.optDouble("value", 1.0)?.toFloat() ?: 1f
+
 /** Satu clip di timeline UI -- posisi & panjangnya di track, bukan state media. */
 data class UiClip(
     val id: String,
@@ -157,7 +204,13 @@ data class UiClip(
     val fadeInUs: Long = 0L,
     val fadeOutUs: Long = 0L,
     val effects: UiEffects = UiEffects(),
+    /** Kecepatan putar 0.25..4; [durationUs] sudah panjang di timeline. */
+    val speed: Float = 1f,
+    val framing: UiFraming = UiFraming(),
 ) {
+    /** Panjang bagian file asli yang terpakai oleh [timelineUs] di timeline. */
+    fun toSourceUs(timelineUs: Long): Long = (timelineUs * speed.toDouble()).toLong()
+
     val hasCustomVolume: Boolean
         get() = volume != 1f || fadeInUs > 0L || fadeOutUs > 0L
 
