@@ -6,6 +6,8 @@ import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.ui.Alignment
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -21,10 +23,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MontelaTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    EditorScreen()
+                    MontelaApp()
                 }
             }
         }
@@ -98,11 +98,16 @@ private class EditorViewModelFactory(private val appContext: android.content.Con
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen() {
+fun MontelaApp() {
     val context = LocalContext.current
     val viewModel: EditorViewModel = viewModel(factory = remember { EditorViewModelFactory(context.applicationContext) })
+    if (viewModel.showHome) HomeScreen(viewModel) else EditorScreen(viewModel)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorScreen(viewModel: EditorViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel.statusMessage) {
@@ -116,15 +121,12 @@ fun EditorScreen() {
     var showMedia by remember { mutableStateOf(false) }
 
     var showMenu by remember { mutableStateOf(false) }
-    var showOpenDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
 
     ProjectDialogs(
         viewModel = viewModel,
         showRename = showRenameDialog,
-        showOpen = showOpenDialog,
         onDismissRename = { showRenameDialog = false },
-        onDismissOpen = { showOpenDialog = false },
     )
 
     var showTransition by remember { mutableStateOf(false) }
@@ -132,9 +134,16 @@ fun EditorScreen() {
     val selectedTrack = viewModel.tracks.find { t -> t.clips.any { it.id == selectedClipId } }
     val selectedClip = selectedTrack?.clips?.find { it.id == selectedClipId }
 
+    BackHandler { if (showMedia) showMedia = false else viewModel.goHome() }
+
     Scaffold(
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = { viewModel.goHome() }, enabled = !viewModel.isBusy) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Beranda")
+                    }
+                },
                 title = {
                     Text(
                         viewModel.currentProjectName,
@@ -144,15 +153,6 @@ fun EditorScreen() {
                     )
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.saveProject() }, enabled = !viewModel.isBusy) {
-                        Icon(Icons.Filled.Save, contentDescription = "Simpan project")
-                    }
-                    IconButton(onClick = {
-                        viewModel.refreshSavedProjects()
-                        showOpenDialog = true
-                    }, enabled = !viewModel.isBusy) {
-                        Icon(Icons.Filled.FolderOpen, contentDescription = "Buka project")
-                    }
                     Button(onClick = { viewModel.exportProject() }, enabled = !viewModel.isBusy) {
                         Text("Export")
                     }
@@ -161,9 +161,9 @@ fun EditorScreen() {
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text("Project baru") },
+                            text = { Text("Simpan") },
                             enabled = !viewModel.isBusy,
-                            onClick = { viewModel.newProject(); showMenu = false },
+                            onClick = { viewModel.saveProject(); showMenu = false },
                         )
                         DropdownMenuItem(
                             text = { Text("Ganti nama") },
@@ -183,7 +183,7 @@ fun EditorScreen() {
             ) {
                 PreviewView(
                     bitmap = viewModel.previewBitmap,
-                    aspectRatio = 9f / 16f,
+                    aspectRatio = viewModel.outputWidth.toFloat() / viewModel.outputHeight,
                     outputWidth = viewModel.outputWidth,
                     onTransformPan = selectedTrack?.let { track ->
                         { dx, dy -> viewModel.moveClipTransform(track.id, selectedClipId!!, dx, dy) }

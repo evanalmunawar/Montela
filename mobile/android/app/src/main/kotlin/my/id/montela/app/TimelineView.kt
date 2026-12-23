@@ -55,7 +55,7 @@ import kotlin.math.roundToLong
  * yang bisa digeser/trim.
  */
 private val SNAP_DISTANCE = 8.dp
-private val TRACK_HEIGHT = 56.dp
+private val TRACK_HEIGHT = 48.dp
 private val TRIM_HANDLE_WIDTH = 20.dp
 private val RULER_HEIGHT = 24.dp
 private const val MIN_PIXELS_PER_SECOND = 10f

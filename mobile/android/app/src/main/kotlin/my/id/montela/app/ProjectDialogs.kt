@@ -55,9 +55,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 fun ProjectDialogs(
     viewModel: EditorViewModel,
     showRename: Boolean,
-    showOpen: Boolean,
     onDismissRename: () -> Unit,
-    onDismissOpen: () -> Unit,
 ) {
     if (showRename) {
         var nameInput by remember { mutableStateOf(viewModel.currentProjectName) }
@@ -76,40 +74,6 @@ fun ProjectDialogs(
             },
             dismissButton = {
                 TextButton(onClick = { onDismissRename() }) { Text("Batal") }
-            },
-        )
-    }
-
-    if (showOpen) {
-        AlertDialog(
-            onDismissRequest = { onDismissOpen() },
-            title = { Text("Buka project") },
-            text = {
-                if (viewModel.savedProjects.isEmpty()) {
-                    Text("Belum ada project tersimpan.")
-                } else {
-                    LazyColumn {
-                        items(viewModel.savedProjects) { info ->
-                            ListItem(
-                                headlineContent = { Text(info.name) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.loadProject(info.id)
-                                        onDismissOpen()
-                                    },
-                                trailingContent = {
-                                    IconButton(onClick = { viewModel.deleteSavedProject(info.id) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Hapus")
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { onDismissOpen() }) { Text("Tutup") }
             },
         )
     }

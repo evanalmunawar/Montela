@@ -1,6 +1,10 @@
 package my.id.montela.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,6 +41,9 @@ data class SavedProjectInfo(
     val id: String,
     val name: String,
     val updatedAtMs: Long,
+    val width: Int,
+    val height: Int,
+    val thumbnailPath: String?,
 )
 
 class ProjectStorage(private val appContext: Context) {
@@ -60,6 +67,9 @@ class ProjectStorage(private val appContext: Context) {
                     id = dir.name,
                     name = json.optString("projectName", dir.name),
                     updatedAtMs = manifest.lastModified(),
+                    width = json.optInt("outputWidth", 1080),
+                    height = json.optInt("outputHeight", 1920),
+                    thumbnailPath = dir.listFiles()?.firstOrNull { it.name.startsWith("thumb-") }?.absolutePath,
                 )
             } catch (e: Exception) {
                 null
@@ -83,6 +93,9 @@ class ProjectStorage(private val appContext: Context) {
         projectName: String,
         projectJson: String,
         importedMedia: List<ImportedMedia>,
+        width: Int,
+        height: Int,
+        coverSourceId: String?,
     ): String {
         val id = existingId ?: "proj-${System.currentTimeMillis()}"
         val srcDir = sourcesDir(id)
@@ -103,7 +116,11 @@ class ProjectStorage(private val appContext: Context) {
             mediaArray.put(mediaJson)
         }
 
+        writeThumbnail(projectDir(id), importedMedia.find { it.sourceId == coverSourceId })
+
         val manifest = JSONObject()
+        manifest.put("outputWidth", width)
+        manifest.put("outputHeight", height)
         manifest.put("projectName", projectName)
         manifest.put("projectJson", projectJson)
         manifest.put("importedMedia", mediaArray)
@@ -121,7 +138,39 @@ class ProjectStorage(private val appContext: Context) {
         val projectName: String,
         val projectJson: String,
         val importedMedia: List<ImportedMedia>,
+        val width: Int,
+        val height: Int,
     )
+
+    /** Gambar sampul dari klip visual pertama; dibuat ulang hanya kalau sumbernya ganti. */
+    private fun writeThumbnail(dir: File, media: ImportedMedia?) {
+        val name = media?.let { "thumb-${it.sourceId}.jpg" }
+        dir.listFiles()?.filter { it.name.startsWith("thumb-") && it.name != name }?.forEach { it.delete() }
+        val path = media?.localPath ?: return
+        val target = File(dir, name!!)
+        if (target.exists()) return
+        try {
+            val full: Bitmap = (if (media.kind == MediaKind.IMAGE) {
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = (minOf(media.width, media.height) / 360).coerceAtLeast(1)
+                }
+                BitmapFactory.decodeFile(path, options)
+            } else {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(path)
+                    retriever.getFrameAtTime(0L)
+                } finally {
+                    retriever.release()
+                }
+            }) ?: return
+            val scale = minOf(1f, 360f / minOf(full.width, full.height))
+            val small = Bitmap.createScaledBitmap(full, (full.width * scale).toInt(), (full.height * scale).toInt(), true)
+            target.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        } catch (e: Exception) {
+            Log.w("MontelaStorage", "Gagal membuat sampul $path", e)
+        }
+    }
 
     fun loadProject(id: String): LoadedProject {
         val manifest = JSONObject(manifestFile(id).readText())
@@ -150,6 +199,8 @@ class ProjectStorage(private val appContext: Context) {
             projectName = manifest.optString("projectName", "Montela Project"),
             projectJson = manifest.getString("projectJson"),
             importedMedia = mediaList,
+            width = manifest.optInt("outputWidth", 1080),
+            height = manifest.optInt("outputHeight", 1920),
         )
     }
 

@@ -43,15 +43,20 @@ private const val TAG = "MontelaEditor"
  */
 class EditorViewModel(private val appContext: Context) : ViewModel() {
 
-    /** Ukuran output render -- tetap konstan untuk editor dasar ini, beda
-     * dari web yang bisa diubah per-project (lihat `ProjectFileControls.tsx`). */
-    val outputWidth = 1080
-    private val outputHeight = 1920
+    /** Ukuran video per project, dipilih saat project dibuat. */
+    var outputWidth by mutableStateOf(1080)
+        private set
+    var outputHeight by mutableStateOf(1920)
+        private set
 
-    /** Dibuat sekali di awal dengan timeline KOSONG (bukan `newWithDemoText`
-     * yang cuma dipakai layar proof-of-concept lama) -- editor sungguhan
-     * mulai dari project kosong, diisi lewat [importMedia]. */
-    private val engine = MontelaEngine("Montela Project", outputWidth.toUInt(), outputHeight.toUInt())
+    private var engine = newEngine(1080, 1920)
+
+    private fun newEngine(width: Int, height: Int) =
+        MontelaEngine("Montela Project", width.toUInt(), height.toUInt())
+
+    /** Beranda (daftar project) sedang tampil, bukan editor. */
+    var showHome by mutableStateOf(true)
+        private set
 
     var tracks by mutableStateOf<List<UiTrack>>(emptyList())
         private set
@@ -98,7 +103,6 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     private val mediaDir = java.io.File(appContext.filesDir, "montela-media")
     private val audio = AudioPlayback()
 
-    private val prefs = appContext.getSharedPreferences("montela", Context.MODE_PRIVATE)
     private val saveMutex = Mutex()
     private var autosaveJob: Job? = null
 
@@ -116,11 +120,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         // Media sesi lama yang tidak disimpan sudah tidak dirujuk siapa pun.
         mediaDir.deleteRecursively()
         mediaDir.mkdirs()
-        renderAtPlayhead()
         refreshSavedProjects()
-        // Lanjutkan project terakhir.
-        val last = prefs.getString("lastProject", null)
-        if (savedProjects.any { it.id == last }) loadProject(last!!)
     }
 
     fun refreshSavedProjects() {
@@ -167,13 +167,16 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     private suspend fun persist(force: Boolean = false): Boolean {
         if (!force && currentProjectId == null && tracks.all { it.clips.isEmpty() }) return false
         val id = currentProjectId ?: "proj-${System.currentTimeMillis()}".also { currentProjectId = it }
-        prefs.edit().putString("lastProject", id).apply()
         val name = currentProjectName
         val projectJson = JSONObject(toProjectJson()).apply { put("name", name) }.toString()
         val media = importedMedia
+        val width = outputWidth
+        val height = outputHeight
+        val cover = tracks.filter { it.kind != MediaKind.AUDIO }
+            .flatMap { it.clips }.minByOrNull { it.startAtUs }?.sourceId
         return try {
             saveMutex.withLock {
-                withContext(Dispatchers.IO) { storage.saveProject(id, name, projectJson, media) }
+                withContext(Dispatchers.IO) { storage.saveProject(id, name, projectJson, media, width, height, cover) }
             }
             refreshSavedProjects()
             true
@@ -194,6 +197,11 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * perlu dilakukan manual, bukan otomatis ikut [MontelaEngine.loadProjectJson]).
      */
     fun loadProject(projectId: String) {
+        if (isBusy) return
+        if (projectId == currentProjectId) {
+            showHome = false
+            return
+        }
         flushAutosave()
         viewModelScope.launch {
             isBusy = true
@@ -201,21 +209,25 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             try {
                 val loaded = withContext(Dispatchers.IO) { storage.loadProject(projectId) }
                 pause()
+                val next = newEngine(loaded.width, loaded.height)
                 for (media in loaded.importedMedia) {
-                    media.localPath?.let { engine.registerSourcePath(media.sourceId, it) }
+                    media.localPath?.let { next.registerSourcePath(media.sourceId, it) }
                 }
-                engine.loadProjectJson(loaded.projectJson)
+                next.loadProjectJson(loaded.projectJson)
+                engine = next
+                outputWidth = loaded.width
+                outputHeight = loaded.height
+                previewBitmap = null
                 tracks = parseTracksFromProjectJson(loaded.projectJson)
                 importedMedia = loaded.importedMedia
                 currentProjectId = projectId
                 currentProjectName = loaded.projectName
-                prefs.edit().putString("lastProject", projectId).apply()
                 resetHistory()
                 selectedClipId = null
                 durationUs = engine.duration()
                 playheadUs = 0L
                 renderAtPlayhead()
-                statusMessage = "Project dibuka: $currentProjectName"
+                showHome = false
             } catch (e: Exception) {
                 Log.e(TAG, "Gagal buka project $projectId", e)
                 statusMessage = "Gagal buka project: ${e.message ?: e.javaClass.simpleName}"
@@ -225,29 +237,45 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 
-    /** Mulai project baru kosong -- engine saat ini ditimpa `loadProjectJson`
-     * dengan timeline kosong daripada membuat instance [MontelaEngine] baru,
-     * supaya tidak perlu mengelola siklus hidup dua objek uniffi sekaligus. */
-    fun newProject() {
-        flushAutosave()
+    /** Kembali ke beranda; perubahan yang belum tersimpan ditulis dulu. */
+    fun goHome() {
+        if (isBusy) return
         pause()
-        engine.loadProjectJson("""{"name":"Montela Project","tracks":[]}""")
+        flushAutosave()
+        refreshSavedProjects()
+        showHome = true
+    }
+
+    fun newProject(name: String, width: Int, height: Int) {
+        if (isBusy) return
+        flushAutosave()
+        resetProject(name.ifBlank { "Montela Project" }, width, height)
+        showHome = false
+        renderAtPlayhead()
+        // Langsung tersimpan supaya muncul di beranda.
+        viewModelScope.launch { persist(force = true) }
+    }
+
+    private fun resetProject(name: String, width: Int, height: Int) {
+        pause()
+        engine = newEngine(width, height)
+        outputWidth = width
+        outputHeight = height
+        previewBitmap = null
         tracks = emptyList()
         importedMedia = emptyList()
         selectedClipId = null
         currentProjectId = null
-        currentProjectName = "Montela Project"
+        currentProjectName = name
         durationUs = 0L
         playheadUs = 0L
         resetHistory()
-        prefs.edit().remove("lastProject").apply()
-        renderAtPlayhead()
     }
 
     fun deleteSavedProject(projectId: String) {
         if (currentProjectId == projectId) {
             autosaveJob?.cancel()
-            newProject()
+            resetProject("Montela Project", 1080, 1920)
         }
         storage.deleteProject(projectId)
         refreshSavedProjects()
@@ -718,12 +746,18 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 val version = renderVersion
                 val positionUs = playheadUs
                 try {
-                    previewBitmap = withContext(Dispatchers.Default) {
-                        val rgba = engine.renderPreviewAt(positionUs)
-                        val bmp = Bitmap.createBitmap(outputWidth / 2, outputHeight / 2, Bitmap.Config.ARGB_8888)
+                    val current = engine
+                    // Engine membulatkan setengah ukuran ke atas.
+                    val width = (outputWidth + 1) / 2
+                    val height = (outputHeight + 1) / 2
+                    val frame = withContext(Dispatchers.Default) {
+                        val rgba = current.renderPreviewAt(positionUs)
+                        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
                         bmp
                     }
+                    // Project sudah diganti selagi render: buang hasilnya.
+                    if (current === engine) previewBitmap = frame
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
