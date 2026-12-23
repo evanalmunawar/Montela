@@ -258,6 +258,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 
         val durationUs = if (kind == MediaKind.IMAGE) 5_000_000L else probeDurationUs(uri)
         engine.registerSourcePath(sourceId, file.absolutePath)
+        val (width, height) = probeSize(file.absolutePath, kind)
 
         return ImportedMedia(
             sourceId = sourceId,
@@ -266,6 +267,44 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             durationUs = durationUs,
             kind = kind,
             localPath = file.absolutePath,
+            width = width,
+            height = height,
+        )
+    }
+
+    private fun probeSize(path: String, kind: MediaKind): Pair<Int, Int> = when (kind) {
+        MediaKind.IMAGE -> {
+            val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(path, options)
+            options.outWidth to options.outHeight
+        }
+        MediaKind.VIDEO -> {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(path)
+                val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                w to h
+            } catch (e: Exception) {
+                Log.w(TAG, "Gagal probe ukuran $path", e)
+                0 to 0
+            } finally {
+                retriever.release()
+            }
+        }
+        MediaKind.AUDIO -> 0 to 0
+    }
+
+    /** Skala supaya media pas di kanvas, lalu taruh di tengah. */
+    private fun fitToCanvas(clip: UiClip, media: ImportedMedia?): UiClip {
+        if (media == null || media.width <= 0 || media.height <= 0) {
+            return clip.copy(transformPositionX = 0.0, transformPositionY = 0.0, transformScale = 1.0)
+        }
+        val scale = minOf(outputWidth.toDouble() / media.width, outputHeight.toDouble() / media.height)
+        return clip.copy(
+            transformPositionX = (outputWidth - media.width * scale) / 2,
+            transformPositionY = (outputHeight - media.height * scale) / 2,
+            transformScale = scale,
         )
     }
 
@@ -341,12 +380,12 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             name = if (trackKind == MediaKind.AUDIO) "Audio" else "Video",
         )
         val startAt = track.clips.maxOfOrNull { it.startAtUs + it.durationUs } ?: 0L
-        val clip = UiClip(
+        val clip = fitToCanvas(UiClip(
             id = "clip-${UUID.randomUUID()}",
             sourceId = media.sourceId,
             startAtUs = startAt,
             durationUs = media.durationUs,
-        )
+        ), media)
         val updatedTrack = track.copy(clips = track.clips + clip)
         tracks = if (existing != null) {
             tracks.map { if (it.id == track.id) updatedTrack else it }
@@ -451,7 +490,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             if (track.id != trackId) return@map track
             track.copy(clips = track.clips.map { clip ->
                 if (clip.id == clipId) {
-                    val newScale = (clip.transformScale * scaleFactor).coerceIn(0.1, 5.0)
+                    val newScale = (clip.transformScale * scaleFactor).coerceIn(0.05, 8.0)
                     clip.copy(transformScale = newScale)
                 } else {
                     clip
@@ -467,7 +506,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             if (track.id != trackId) return@map track
             track.copy(clips = track.clips.map { clip ->
                 if (clip.id == clipId) {
-                    clip.copy(transformPositionX = 0.0, transformPositionY = 0.0, transformScale = 1.0)
+                    fitToCanvas(clip, importedMedia.find { it.sourceId == clip.sourceId })
                 } else {
                     clip
                 }

@@ -34,6 +34,9 @@ data class ImportedMedia(
     val kind: MediaKind,
     /** Salinan lokal file; dibaca FFmpeg di engine dan MediaPlayer. */
     val localPath: String? = null,
+    /** Ukuran frame mentah (tanpa rotasi), sama dengan yang di-decode engine. */
+    val width: Int = 0,
+    val height: Int = 0,
 )
 
 enum class MediaKind { VIDEO, IMAGE, AUDIO }

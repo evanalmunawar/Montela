@@ -98,6 +98,8 @@ class ProjectStorage(private val appContext: Context) {
             mediaJson.put("extension", media.extension)
             mediaJson.put("durationUs", media.durationUs)
             mediaJson.put("kind", media.kind.name)
+            mediaJson.put("width", media.width)
+            mediaJson.put("height", media.height)
             mediaArray.put(mediaJson)
         }
 
@@ -136,6 +138,8 @@ class ProjectStorage(private val appContext: Context) {
                 durationUs = m.getLong("durationUs"),
                 kind = MediaKind.valueOf(m.getString("kind")),
                 localPath = file.takeIf { it.exists() }?.absolutePath,
+                width = m.optInt("width"),
+                height = m.optInt("height"),
             )
         }
 
