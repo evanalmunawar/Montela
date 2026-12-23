@@ -200,6 +200,15 @@ fn render_clip_frame(
     // mengikuti `output_size` compositor (bukan ukuran source
     // intrinsik seperti video/gambar), supaya posisi/alignment-nya
     // konsisten dengan kanvas output.
+    // Preview: video boleh langsung dikecilkan saat decode. Tidak dipakai
+    // kalau ada mask/efek, karena keduanya dihitung dalam pixel source.
+    let wanted_scale = if preview_scale < 1.0 && clip.mask.is_none() && clip.effects.is_none() {
+        resolve_transform(&clip.transform, clip.relative_time(position)).scale * preview_scale
+    } else {
+        1.0
+    };
+    let mut decoded_scale = 1.0;
+
     let frame = if let Some(text_layer) = &clip.text {
         render_text_layer(text_layer, output_size).map_err(CompositeError::Decode)?
     } else {
@@ -215,7 +224,11 @@ fn render_clip_frame(
         // (speed konstan 1.0x), ini setara dengan kalkulasi linear biasa
         // (posisi timeline - start_at + source_in).
         let source_position = clip.source_position_at(position);
-        decoder.decode_at(source_position).map_err(CompositeError::Decode)?
+        let (frame, applied) = decoder
+            .decode_at_scaled(source_position, wanted_scale)
+            .map_err(CompositeError::Decode)?;
+        decoded_scale = applied;
+        frame
     };
 
     // Evaluasi keyframe transform pada waktu relatif terhadap clip
@@ -248,6 +261,8 @@ fn render_clip_frame(
     resolved.position_x *= preview_scale;
     resolved.position_y *= preview_scale;
     resolved.scale *= preview_scale;
+    // Bagian yang sudah dikecilkan decoder tidak dikecilkan lagi.
+    resolved.scale /= decoded_scale;
     let (transformed, anchor_offset) = apply_transform(&with_effects, &resolved);
     Ok((transformed, resolved, anchor_offset))
 }

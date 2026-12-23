@@ -69,4 +69,11 @@ pub trait FrameDecoder {
     /// Decode satu frame pada posisi waktu tertentu (relatif ke awal source,
     /// bukan posisi di timeline project).
     fn decode_at(&mut self, position: TimeUs) -> Result<Frame, MediaError>;
+
+    /// Seperti `decode_at`, tapi decoder boleh langsung mengecilkan frame
+    /// sebesar `factor` (< 1.0) kalau itu lebih murah. Mengembalikan faktor
+    /// yang benar-benar diterapkan; default: frame asli (1.0).
+    fn decode_at_scaled(&mut self, position: TimeUs, _factor: f64) -> Result<(Frame, f64), MediaError> {
+        Ok((self.decode_at(position)?, 1.0))
+    }
 }

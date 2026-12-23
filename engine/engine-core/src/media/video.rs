@@ -64,6 +64,8 @@ mod ffmpeg_decoder {
         current_pts: Option<i64>,
         previous_pts: Option<i64>,
         eof_sent: bool,
+        /// Konverter ke RGBA, dipakai ulang selama format & ukuran sama.
+        scaler: Option<(Pixel, Dimensions, Dimensions, ScalingContext)>,
     }
 
     // SAFETY: pointer FFmpeg di sini hanya dimiliki satu decoder dan hanya
@@ -110,6 +112,49 @@ mod ffmpeg_decoder {
         }
     }
 
+    impl Session {
+        /// Konversi frame terakhir ke RGBA, sekaligus dikecilkan `factor`.
+        fn current_rgba(&mut self, factor: f64) -> Result<Frame, MediaError> {
+            let decoded = &self.current;
+            let format = decoded.format();
+            let source = Dimensions { width: decoded.width(), height: decoded.height() };
+            let shrink = |v: u32| ((v as f64 * factor).round() as u32).max(1);
+            let (width, height) = (shrink(source.width), shrink(source.height));
+            let target = Dimensions { width, height };
+
+            let reusable = matches!(&self.scaler, Some((f, s, t, _)) if *f == format && *s == source && *t == target);
+            if !reusable {
+                let context = ScalingContext::get(
+                    format,
+                    source.width,
+                    source.height,
+                    Pixel::RGBA,
+                    width,
+                    height,
+                    ScalingFlags::BILINEAR,
+                )
+                .map_err(|e| MediaError::DecodeFailed(format!("Gagal setup scaler: {e}")))?;
+                self.scaler = Some((format, source, target, context));
+            }
+            let scaler = &mut self.scaler.as_mut().unwrap().3;
+            let mut rgba_frame = ffmpeg::frame::Video::empty();
+            scaler
+                .run(decoded, &mut rgba_frame)
+                .map_err(|e| MediaError::DecodeFailed(format!("Gagal convert ke RGBA: {e}")))?;
+
+            // Stride bisa lebih lebar dari `width * 4`: salin baris per baris.
+            let stride = rgba_frame.stride(0);
+            let src = rgba_frame.data(0);
+            let row_bytes = width as usize * 4;
+            let mut rgba = Vec::with_capacity(row_bytes * height as usize);
+            for row in 0..height as usize {
+                let start = row * stride;
+                rgba.extend_from_slice(&src[start..start + row_bytes]);
+            }
+            Ok(Frame { dimensions: target, rgba })
+        }
+    }
+
     impl FfmpegVideoDecoder {
         pub fn new(path: impl AsRef<Path>) -> Self {
             Self {
@@ -145,6 +190,7 @@ mod ffmpeg_decoder {
                 current_pts: None,
                 previous_pts: None,
                 eof_sent: false,
+                scaler: None,
             })
         }
 
@@ -212,6 +258,11 @@ mod ffmpeg_decoder {
         }
 
         fn decode_at(&mut self, position: TimeUs) -> Result<Frame, MediaError> {
+            Ok(self.decode_at_scaled(position, 1.0)?.0)
+        }
+
+        fn decode_at_scaled(&mut self, position: TimeUs, factor: f64) -> Result<(Frame, f64), MediaError> {
+            let factor = if factor > 0.0 && factor < 1.0 { factor } else { 1.0 };
             if !self.path.exists() {
                 return Err(MediaError::NotFound(self.path.display().to_string()));
             }
@@ -254,37 +305,8 @@ mod ffmpeg_decoder {
                     }
                 }
             }
-            to_rgba(&session.current)
+            Ok((session.current_rgba(factor)?, factor))
         }
-    }
-
-    fn to_rgba(decoded: &ffmpeg::frame::Video) -> Result<Frame, MediaError> {
-        let (width, height) = (decoded.width(), decoded.height());
-        let mut scaler = ScalingContext::get(
-            decoded.format(),
-            width,
-            height,
-            Pixel::RGBA,
-            width,
-            height,
-            ScalingFlags::BILINEAR,
-        )
-        .map_err(|e| MediaError::DecodeFailed(format!("Gagal setup scaler: {e}")))?;
-        let mut rgba_frame = ffmpeg::frame::Video::empty();
-        scaler
-            .run(decoded, &mut rgba_frame)
-            .map_err(|e| MediaError::DecodeFailed(format!("Gagal convert ke RGBA: {e}")))?;
-
-        // Stride bisa lebih lebar dari `width * 4`: salin baris per baris.
-        let stride = rgba_frame.stride(0);
-        let src = rgba_frame.data(0);
-        let row_bytes = width as usize * 4;
-        let mut rgba = Vec::with_capacity(row_bytes * height as usize);
-        for row in 0..height as usize {
-            let start = row * stride;
-            rgba.extend_from_slice(&src[start..start + row_bytes]);
-        }
-        Ok(Frame { dimensions: Dimensions { width, height }, rgba })
     }
 
     /// Konversi microseconds (satuan TimeUs di seluruh engine) ke satuan
@@ -403,6 +425,22 @@ mod ffmpeg_decoder {
         }
 
         /// Regresi: export gagal di ujung klip saat audio lebih panjang dari video.
+        #[test]
+        fn decode_at_scaled_shrinks_frame_and_keeps_color() {
+            let path = std::env::temp_dir().join("montela_test_ffmpeg_decode_scaled.mp4");
+            generate_test_video(&path, "red", 1);
+            let mut decoder = FfmpegVideoDecoder::new(&path);
+            let full = decoder.decode_at(0).unwrap();
+            let (small, factor) = decoder.decode_at_scaled(0, 0.5).unwrap();
+            assert_eq!(factor, 0.5);
+            assert_eq!(small.dimensions.width, full.dimensions.width / 2);
+            assert_eq!(small.dimensions.height, full.dimensions.height / 2);
+            for channel in 0..4 {
+                assert!(small.rgba[channel].abs_diff(full.rgba[channel]) <= 3);
+            }
+            assert_eq!(decoder.decode_at(0).unwrap().dimensions, full.dimensions);
+        }
+
         #[test]
         fn decode_at_holds_last_frame_past_end_of_video() {
             let path = std::env::temp_dir().join("montela_test_audio_longer.mp4");
