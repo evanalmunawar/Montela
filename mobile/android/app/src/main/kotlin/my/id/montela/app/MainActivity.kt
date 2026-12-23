@@ -6,6 +6,9 @@ import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.ui.Alignment
 import android.os.Bundle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.height
@@ -145,9 +148,25 @@ fun EditorScreen(viewModel: EditorViewModel) {
     var areaHeight by remember { mutableIntStateOf(1) }
 
     var showTransition by remember { mutableStateOf(false) }
+    var showAddText by remember { mutableStateOf(false) }
+    var showEditText by remember { mutableStateOf(false) }
     val selectedClipId = viewModel.selectedClipId
     val selectedTrack = viewModel.tracks.find { t -> t.clips.any { it.id == selectedClipId } }
     val selectedClip = selectedTrack?.clips?.find { it.id == selectedClipId }
+
+    if (showAddText) {
+        TextInputDialog("Tambah teks", "", onDismiss = { showAddText = false }) {
+            showAddText = false
+            viewModel.addText(it)
+        }
+    }
+    val editing = selectedClip?.text
+    if (showEditText && editing != null) {
+        TextInputDialog("Ubah teks", editing.content, onDismiss = { showEditText = false }) { content ->
+            showEditText = false
+            viewModel.updateText { it.copy(content = content) }
+        }
+    }
 
     BackHandler { if (showMedia) showMedia = false else viewModel.goHome() }
 
@@ -263,6 +282,12 @@ fun EditorScreen(viewModel: EditorViewModel) {
             )
 
                         if (selectedClip == null) {
+                            SmallFloatingActionButton(
+                                onClick = { viewModel.pause(); showAddText = true },
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 84.dp),
+                            ) {
+                                Icon(Icons.Filled.TextFields, contentDescription = "Tambah teks")
+                            }
                             FloatingActionButton(
                                 onClick = { viewModel.pause(); showMedia = true },
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
@@ -281,7 +306,11 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                 onSetTransitionOut = { viewModel.setTransitionOut(selectedTrack.id, selectedClip.id, it) },
                             )
                         }
+                        selectedClip.text?.let { text -> TextStylePanel(text, viewModel::updateText) }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            if (selectedClip.text != null) {
+                                ToolButton(Icons.Filled.Edit, "Ubah teks") { showEditText = true }
+                            }
                             val canCut = viewModel.canCut(selectedClip)
                             ToolButton(Icons.Filled.FirstPage, "Potong kiri", canCut) { viewModel.cutLeft() }
                             ToolButton(Icons.Filled.ContentCut, "Belah", canCut) { viewModel.splitAtPlayhead() }

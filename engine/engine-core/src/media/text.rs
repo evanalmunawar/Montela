@@ -39,11 +39,16 @@ static FONT_INTER_VARIABLE: &[u8] = include_bytes!("../../assets/fonts/Inter-Var
 pub fn render_text_layer(layer: &TextLayer, target_size: Dimensions) -> Result<Frame, MediaError> {
     let svg = build_svg(layer, target_size);
 
-    let mut fontdb = fontdb::Database::new();
-    fontdb.load_font_data(FONT_INTER_VARIABLE.to_vec());
+    // Font dimuat sekali saja, bukan tiap frame.
+    static FONTS: std::sync::OnceLock<std::sync::Arc<fontdb::Database>> = std::sync::OnceLock::new();
+    let fonts = FONTS.get_or_init(|| {
+        let mut fontdb = fontdb::Database::new();
+        fontdb.load_font_data(FONT_INTER_VARIABLE.to_vec());
+        std::sync::Arc::new(fontdb)
+    });
 
     let options = Options {
-        fontdb: std::sync::Arc::new(fontdb),
+        fontdb: fonts.clone(),
         ..Options::default()
     };
 

@@ -172,7 +172,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         val media = importedMedia
         val width = outputWidth
         val height = outputHeight
-        val cover = tracks.filter { it.kind != MediaKind.AUDIO }
+        val cover = tracks.filter { it.kind == MediaKind.VIDEO }
             .flatMap { it.clips }.minByOrNull { it.startAtUs }?.sourceId
         return try {
             saveMutex.withLock {
@@ -361,7 +361,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 retriever.release()
             }
         }
-        MediaKind.AUDIO -> 0 to 0
+        MediaKind.AUDIO, MediaKind.TEXT -> 0 to 0
     }
 
     /** Skala supaya media pas di kanvas, lalu taruh di tengah. */
@@ -466,6 +466,39 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         seekTo(startAt)
     }
 
+    /** Tambah klip teks 3 detik di playhead, pada track teks yang masih kosong di situ. */
+    fun addText(content: String) {
+        if (isBusy || content.isBlank()) return
+        pause()
+        val start = playheadUs
+        val duration = 3_000_000L
+        val free = tracks.find { track ->
+            track.kind == MediaKind.TEXT &&
+                track.clips.none { start < it.startAtUs + it.durationUs && it.startAtUs < start + duration }
+        }
+        val track = free ?: UiTrack("track-${UUID.randomUUID()}", MediaKind.TEXT, "Teks")
+        val id = "clip-${UUID.randomUUID()}"
+        val clip = UiClip(
+            id = id,
+            sourceId = "text:$id",
+            startAtUs = start,
+            durationUs = duration,
+            text = UiText(content, size = minOf(outputWidth, outputHeight) * 0.09f),
+        )
+        val updated = track.copy(clips = track.clips + clip)
+        tracks = if (free != null) tracks.map { if (it.id == track.id) updated else it } else tracks + updated
+        selectedClipId = id
+        syncEngineAndRender()
+    }
+
+    /** Ubah isi/gaya klip teks terpilih. */
+    fun updateText(change: (UiText) -> UiText) {
+        val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return
+        val clip = track.clips.first { it.id == selectedClipId }
+        val text = clip.text ?: return
+        replaceClip(track.id, clip.copy(text = change(text)))
+    }
+
     fun selectClip(clipId: String?) {
         selectedClipId = clipId
     }
@@ -552,6 +585,11 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * [moveClipTransform]), dibatasi ke rentang wajar (10%-500%) supaya clip
      * tidak bisa "hilang" (scale ~0) atau pecah ekstrem. */
     fun scaleClipTransform(trackId: String, clipId: String, scaleFactor: Double) {
+        // Teks: pinch mengubah ukuran huruf, supaya tetap tajam dan tetap di tempatnya.
+        if (tracks.any { t -> t.kind == MediaKind.TEXT && t.clips.any { it.id == clipId } }) {
+            updateText { it.copy(size = (it.size * scaleFactor.toFloat()).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)) }
+            return
+        }
         tracks = tracks.map { track ->
             if (track.id != trackId) return@map track
             track.copy(clips = track.clips.map { clip ->
@@ -587,6 +625,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             if (track.id != trackId || clip == null) track
             else track.copy(clips = replaceAndClose(track.clips, clip, emptyList()))
         }
+        // Baris teks yang sudah kosong ikut hilang.
+        tracks = tracks.filterNot { it.kind == MediaKind.TEXT && it.clips.isEmpty() }
         if (selectedClipId == clipId) selectedClipId = null
         syncEngineAndRender()
     }
@@ -780,12 +820,13 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         root.put("name", "Montela Project")
         val tracksJson = JSONArray()
         val mirrored = if (withVideoAudio) {
-            tracks.filter { it.kind != MediaKind.AUDIO }
+            tracks.filter { it.kind == MediaKind.VIDEO }
                 .map { it.copy(id = it.id + "-suara", kind = MediaKind.AUDIO) }
         } else {
             emptyList()
         }
-        for (track in tracks + mirrored) {
+        // Teks ditulis paling akhir supaya digambar di atas video.
+        for (track in tracks.sortedBy { it.kind == MediaKind.TEXT } + mirrored) {
             val trackJson = JSONObject()
             trackJson.put("id", track.id)
             trackJson.put("kind", trackKindJsonTag(track.kind))
@@ -801,6 +842,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 clip.transitionIn?.let { clipJson.put("transition_in", transitionInToJson(it)) }
                 clip.transitionOut?.let { clipJson.put("transition_out", transitionOutToJson(it)) }
                 if (clip.hasCustomTransform) clipJson.put("transform", transformToJson(clip))
+                clip.text?.let { clipJson.put("text", textToJson(it)) }
                 clipsJson.put(clipJson)
             }
             trackJson.put("clips", clipsJson)
@@ -816,6 +858,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     private fun trackKindJsonTag(kind: MediaKind): String = when (kind) {
         MediaKind.VIDEO, MediaKind.IMAGE -> "Video"
         MediaKind.AUDIO -> "Audio"
+        MediaKind.TEXT -> "Text"
     }
 
     /**
@@ -879,3 +922,5 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 }
 
 private const val MIN_CLIP_US = 100_000L
+const val MIN_TEXT_SIZE = 24f
+const val MAX_TEXT_SIZE = 400f

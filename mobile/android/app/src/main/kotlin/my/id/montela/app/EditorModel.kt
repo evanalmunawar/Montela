@@ -39,7 +39,39 @@ data class ImportedMedia(
     val height: Int = 0,
 )
 
-enum class MediaKind { VIDEO, IMAGE, AUDIO }
+enum class MediaKind { VIDEO, IMAGE, AUDIO, TEXT }
+
+/** Isi & gaya klip teks -- field JSON `text` Rust (`timeline.rs::TextLayer`). */
+data class UiText(
+    val content: String,
+    /** Tinggi huruf dalam pixel output. */
+    val size: Float,
+    /** Warna ARGB. */
+    val color: Int = 0xFFFFFFFF.toInt(),
+    val bold: Boolean = true,
+)
+
+internal fun textToJson(text: UiText): org.json.JSONObject {
+    val c = text.color
+    return org.json.JSONObject()
+        .put("content", text.content)
+        .put("font_size", text.size.toDouble())
+        .put("color", org.json.JSONArray(listOf((c shr 16) and 255, (c shr 8) and 255, c and 255, (c shr 24) and 255)))
+        .put("align", "Center")
+        .put("bold", text.bold)
+        .put("italic", false)
+}
+
+internal fun textFromJson(json: org.json.JSONObject?): UiText? {
+    if (json == null) return null
+    val c = json.getJSONArray("color")
+    return UiText(
+        content = json.getString("content"),
+        size = json.getDouble("font_size").toFloat(),
+        color = (c.getInt(3) shl 24) or (c.getInt(0) shl 16) or (c.getInt(1) shl 8) or c.getInt(2),
+        bold = json.optBoolean("bold"),
+    )
+}
 
 /** Satu clip di timeline UI -- posisi & panjangnya di track, bukan state media. */
 data class UiClip(
@@ -65,6 +97,8 @@ data class UiClip(
     val transformPositionX: Double = 0.0,
     val transformPositionY: Double = 0.0,
     val transformScale: Double = 1.0,
+    /** Diisi untuk klip teks saja. */
+    val text: UiText? = null,
 ) {
     /** True kalau transform masih identity (sama seperti `Transform::identity()`
      * Rust) -- dipakai [EditorViewModel.toProjectJson] untuk memutuskan apakah

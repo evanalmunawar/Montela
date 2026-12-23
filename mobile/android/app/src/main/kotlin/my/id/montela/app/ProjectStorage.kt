@@ -230,7 +230,11 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
     for (i in 0 until tracksJson.length()) {
         val t = tracksJson.getJSONObject(i)
         val kindTag = t.optString("kind", "Video")
-        val kind = if (kindTag == "Audio") MediaKind.AUDIO else MediaKind.VIDEO
+        val kind = when (kindTag) {
+            "Audio" -> MediaKind.AUDIO
+            "Text" -> MediaKind.TEXT
+            else -> MediaKind.VIDEO
+        }
         val clipsJson = t.optJSONArray("clips") ?: JSONArray()
         val clips = mutableListOf<UiClip>()
         for (j in 0 until clipsJson.length()) {
@@ -243,6 +247,7 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
                 sourceInUs = c.optLong("source_in", 0L),
                 transitionIn = transitionInFromJson(c.optJSONObject("transition_in")),
                 transitionOut = transitionOutFromJson(c.optJSONObject("transition_out")),
+                text = textFromJson(c.optJSONObject("text")),
             ).let { parsedClip ->
                 val (px, py, scale) = transformFromJson(c.optJSONObject("transform"))
                 parsedClip.copy(transformPositionX = px, transformPositionY = py, transformScale = scale)

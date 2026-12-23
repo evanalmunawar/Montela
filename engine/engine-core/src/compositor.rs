@@ -210,7 +210,17 @@ fn render_clip_frame(
     let mut decoded_scale = 1.0;
 
     let frame = if let Some(text_layer) = &clip.text {
-        render_text_layer(text_layer, output_size).map_err(CompositeError::Decode)?
+        if preview_scale < 1.0 && clip.mask.is_none() && clip.effects.is_none() {
+            // Preview: gambar teks langsung di ukuran preview (lebih ringan dan halus).
+            let shrink = |v: u32| ((v as f64 * preview_scale).round() as u32).max(1);
+            let size = Dimensions { width: shrink(output_size.width), height: shrink(output_size.height) };
+            let mut small = text_layer.clone();
+            small.font_size *= preview_scale;
+            decoded_scale = preview_scale;
+            render_text_layer(&small, size).map_err(CompositeError::Decode)?
+        } else {
+            render_text_layer(text_layer, output_size).map_err(CompositeError::Decode)?
+        }
     } else {
         let decoder = resolver
             .resolve(&clip.source_id)
