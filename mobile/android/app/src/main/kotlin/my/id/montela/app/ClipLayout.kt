@@ -48,3 +48,48 @@ fun placeClip(others: List<UiClip>, desired: Long, duration: Long, snapUs: Long)
         else -> position
     }
 }
+
+/** Baris timeline dari atas ke bawah: visual terdepan dulu, audio di bawah. */
+fun displayTracks(tracks: List<UiTrack>): List<UiTrack> =
+    tracks.filter { it.kind != MediaKind.AUDIO }.reversed() + tracks.filter { it.kind == MediaKind.AUDIO }
+
+private fun UiTrack.isFree(start: Long, duration: Long) =
+    clips.none { start < it.startAtUs + it.durationUs && it.startAtUs < start + duration }
+
+/**
+ * Pindahkan klip [rows] baris ke bawah (negatif = ke atas) pada tampilan
+ * [displayTracks]. Masuk ke baris tujuan kalau sejenis dan kosong di waktu itu,
+ * selain itu dibuatkan baris baru di posisi tersebut. Urutan hasil = urutan
+ * gambar engine (yang terakhir paling depan).
+ */
+fun moveToRow(tracks: List<UiTrack>, clipId: String, rows: Int, newTrackId: String): List<UiTrack> {
+    val source = tracks.find { t -> t.clips.any { it.id == clipId } } ?: return tracks
+    val clip = source.clips.first { it.id == clipId }
+    val audio = source.kind == MediaKind.AUDIO
+    // Audio dan visual punya kelompok baris sendiri, tidak bisa saling tukar.
+    val group = displayTracks(tracks).filter { (it.kind == MediaKind.AUDIO) == audio }
+    val from = group.indexOfFirst { it.id == source.id }
+    val to = (from + rows).coerceIn(-1, group.size)
+    if (to == from) return tracks
+
+    val target = group.getOrNull(to)
+    val rest = source.copy(clips = source.clips - clip)
+    val newGroup = group.map { if (it.id == source.id) rest else it }.toMutableList()
+    if (target != null && target.kind == source.kind && target.isFree(clip.startAtUs, clip.durationUs)) {
+        newGroup[to] = target.copy(clips = target.clips + clip)
+    } else {
+        val track = UiTrack(newTrackId, source.kind, source.name, listOf(clip))
+        val at = if (to > from) to + 1 else to
+        newGroup.add(at.coerceIn(0, newGroup.size), track)
+    }
+    val kept = newGroup.filter { it.clips.isNotEmpty() }
+    val visual = if (audio) tracks.filter { it.kind != MediaKind.AUDIO } else kept.reversed()
+    val sound = if (audio) kept else tracks.filter { it.kind == MediaKind.AUDIO }
+    return visual + sound
+}
+
+/** Jarak geser supaya salah satu [points] pas di tepi terdekat dalam [snapUs]; null kalau tidak ada. */
+fun snapDelta(points: List<Long>, edges: List<Long>, snapUs: Long): Pair<Long, Long>? =
+    edges.flatMap { edge -> points.map { (edge - it) to edge } }
+        .filter { kotlin.math.abs(it.first) <= snapUs }
+        .minByOrNull { kotlin.math.abs(it.first) }

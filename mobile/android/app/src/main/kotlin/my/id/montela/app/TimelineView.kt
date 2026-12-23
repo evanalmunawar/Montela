@@ -1,6 +1,12 @@
 package my.id.montela.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -70,7 +76,10 @@ fun TimelineView(
     durationUs: Long,
     onSelectClip: (String?) -> Unit,
     onMoveClip: (trackId: String, clipId: String, newStartAtUs: Long, snapUs: Long) -> Unit,
-    onTrimClip: (trackId: String, clipId: String, newStartAtUs: Long, newDurationUs: Long, newSourceInUs: Long) -> Unit,
+    onTrimClip: (trackId: String, clipId: String, left: Boolean, edgeUs: Long, snapUs: Long) -> Unit,
+    onMoveRows: (clipId: String, rows: Int) -> Unit,
+    onGestureEnd: () -> Unit,
+    snapGuideUs: Long?,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -87,6 +96,10 @@ fun TimelineView(
     val tracksNow by rememberUpdatedState(tracks)
     val durationNow by rememberUpdatedState(durationUs)
     val scrub = remember { Scrub() }
+    val scroll = rememberScrollState()
+    LaunchedEffect(snapGuideUs) {
+        if (snapGuideUs != null) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
 
     // Magnet playhead: nempel ke awal/akhir klip. Posisi jari (raw) disimpan
     // terpisah supaya bisa lepas lagi kalau digeser terus.
@@ -122,6 +135,7 @@ fun TimelineView(
                     pixelsPerSecond = (pixelsPerSecond * zoom)
                         .coerceIn(MIN_PIXELS_PER_SECOND, MAX_PIXELS_PER_SECOND)
                     if (pan.x != 0f) scrubBy(pan.x, SNAP_DISTANCE.toPx())
+                    if (pan.y != 0f) scroll.dispatchRawDelta(-pan.y)
                 }
             }
             .pointerInput(Unit) { detectTapGestures { onSelectClip(null) } },
@@ -144,7 +158,7 @@ fun TimelineView(
             s += stepSeconds
         }
 
-        Column(modifier = Modifier.padding(top = RULER_HEIGHT)) {
+        Column(modifier = Modifier.padding(top = RULER_HEIGHT).verticalScroll(scroll, enabled = false)) {
             if (tracks.isEmpty()) {
                 Text(
                     "Tambahkan media dari toolbar di bawah",
@@ -153,9 +167,17 @@ fun TimelineView(
                     textAlign = TextAlign.Center,
                 )
             }
-            for (track in tracks) {
-                TrackRow(track, selectedClipId, ::screenX, ::usToDp, ::pxToUs, onSelectClip, onMoveClip, onTrimClip)
+            for (track in displayTracks(tracks)) {
+                key(track.id) {
+                    TrackRow(track, selectedClipId, ::screenX, ::usToDp, ::pxToUs, onSelectClip, onMoveClip, onTrimClip, onMoveRows, onGestureEnd)
+                }
             }
+        }
+
+        // Garis bantu magnet.
+        if (snapGuideUs != null) {
+            val x = screenX(snapGuideUs)
+            Box(Modifier.offset { IntOffset(x, 0) }.width(1.dp).fillMaxHeight().background(Color(0xFFFFCC00)))
         }
 
         Box(
@@ -183,12 +205,18 @@ private fun TrackRow(
     dpPxToUs: (Float) -> Long,
     onSelectClip: (String?) -> Unit,
     onMoveClip: (trackId: String, clipId: String, newStartAtUs: Long, snapUs: Long) -> Unit,
-    onTrimClip: (trackId: String, clipId: String, newStartAtUs: Long, newDurationUs: Long, newSourceInUs: Long) -> Unit,
+    onTrimClip: (trackId: String, clipId: String, left: Boolean, edgeUs: Long, snapUs: Long) -> Unit,
+    onMoveRows: (clipId: String, rows: Int) -> Unit,
+    onGestureEnd: () -> Unit,
 ) {
     val snapPx = with(LocalDensity.current) { SNAP_DISTANCE.toPx() }
 
+    // Baris yang klipnya sedang diseret digambar paling depan.
+    var dragging by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
+            .zIndex(if (dragging) 1f else 0f)
             .fillMaxWidth()
             .height(TRACK_HEIGHT)
             .padding(vertical = 4.dp)
@@ -204,22 +232,10 @@ private fun TrackRow(
                 dpPxToUs = dpPxToUs,
                 onSelect = { onSelectClip(clip.id) },
                 onMove = { startUs -> onMoveClip(track.id, clip.id, startUs, dpPxToUs(snapPx)) },
-                onTrimRight = { deltaUs ->
-                    val newDuration = (clip.durationUs + deltaUs).coerceAtLeast(100_000L)
-                    onTrimClip(track.id, clip.id, clip.startAtUs, newDuration, clip.sourceInUs)
-                },
-                onTrimLeft = { deltaUs ->
-                    // Geser tepi KIRI: posisi mulai & `source_in` maju bersamaan,
-                    // durasi berkurang sebesar deltaUs -- materi yang "terpotong"
-                    // di awal clip, bukan menggeser seluruh clip (beda dari
-                    // [onMove]). Dibatasi supaya durasi tidak <= 0 dan source_in
-                    // tidak negatif (tidak bisa "mundur" dari awal source asli).
-                    val clamped = deltaUs.coerceIn(-clip.sourceInUs, clip.durationUs - 100_000L)
-                    val newStart = clip.startAtUs + clamped
-                    val newDuration = clip.durationUs - clamped
-                    val newSourceIn = clip.sourceInUs + clamped
-                    onTrimClip(track.id, clip.id, newStart.coerceAtLeast(0L), newDuration, newSourceIn.coerceAtLeast(0L))
-                },
+                onTrim = { left, edgeUs -> onTrimClip(track.id, clip.id, left, edgeUs, dpPxToUs(snapPx)) },
+                onDragging = { dragging = it },
+                onMoveRows = { rows -> onMoveRows(clip.id, rows) },
+                onGestureEnd = onGestureEnd,
             )
         }
     }
@@ -235,13 +251,20 @@ private fun ClipBlock(
     dpPxToUs: (Float) -> Long,
     onSelect: () -> Unit,
     onMove: (startUs: Long) -> Unit,
-    onTrimRight: (deltaUs: Long) -> Unit,
-    onTrimLeft: (deltaUs: Long) -> Unit,
+    onTrim: (left: Boolean, edgeUs: Long) -> Unit,
+    onDragging: (Boolean) -> Unit,
+    onMoveRows: (Int) -> Unit,
+    onGestureEnd: () -> Unit,
 ) {
     // pointerInput tidak di-restart tiap recomposition: baca nilai terbaru.
     val move by rememberUpdatedState(onMove)
-    val trimLeft by rememberUpdatedState(onTrimLeft)
-    val trimRight by rememberUpdatedState(onTrimRight)
+    val trim by rememberUpdatedState(onTrim)
+    val moveRows by rememberUpdatedState(onMoveRows)
+    val gestureEnd by rememberUpdatedState(onGestureEnd)
+    val dragging by rememberUpdatedState(onDragging)
+    val endNow by rememberUpdatedState(clip.startAtUs + clip.durationUs)
+    val rowHeightPx = with(LocalDensity.current) { TRACK_HEIGHT.toPx() }
+    var lift by remember { mutableFloatStateOf(0f) }
     val toUs by rememberUpdatedState(dpPxToUs)
     val select by rememberUpdatedState(onSelect)
     val startNow by rememberUpdatedState(clip.startAtUs)
@@ -261,7 +284,7 @@ private fun ClipBlock(
 
     Box(
         modifier = Modifier
-            .offset { IntOffset(x, 0) }
+            .offset { IntOffset(x, lift.roundToInt()) }
             .wrapContentWidth(Alignment.Start, unbounded = true)
             .width(clipWidthDp)
             .height(TRACK_HEIGHT - 8.dp)
@@ -278,9 +301,22 @@ private fun ClipBlock(
                         // Posisi yang diminta jari diakumulasi terpisah, supaya
                         // klip bisa dilepas lagi dari magnet.
                         var target = 0L
-                        detectDragGestures(onDragStart = { target = startNow }) { change, dragAmount ->
+                        fun finish(commit: Boolean) {
+                            val rows = (lift / rowHeightPx).roundToInt()
+                            lift = 0f
+                            dragging(false)
+                            gestureEnd()
+                            if (commit && rows != 0) moveRows(rows)
+                        }
+                        detectDragGestures(
+                            onDragStart = { target = startNow; dragging(true) },
+                            onDragEnd = { finish(true) },
+                            onDragCancel = { finish(false) },
+                        ) { change, dragAmount ->
                             change.consume()
                             target += toUs(dragAmount.x)
+                            // Klip ikut jari secara vertikal; pindah baris saat dilepas.
+                            lift += dragAmount.y
                             move(target)
                         }
                     }
@@ -300,35 +336,27 @@ private fun ClipBlock(
 
         if (!isSelected) return@Box
 
-        // Handle trim kiri -- drag mengubah `source_in` + posisi mulai
-        // bersamaan (lihat [onTrimLeft]), bukan cuma durasi seperti kanan.
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .width(handleWidth)
-                .height(TRACK_HEIGHT - 8.dp)
-                .background(Color.White.copy(alpha = 0.35f))
-                .pointerInput(clip.id) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        trimLeft(toUs(dragAmount.x))
-                    }
-                },
-        )
-
-        // Handle trim kanan -- drag horizontal mengubah durasi saja.
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .width(handleWidth)
-                .height(TRACK_HEIGHT - 8.dp)
-                .background(Color.White.copy(alpha = 0.35f))
-                .pointerInput(clip.id) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        trimRight(toUs(dragAmount.x))
-                    }
-                },
-        )
+        // Handle trim: posisi tepi yang diminta jari diakumulasi terpisah, supaya bisa lepas dari magnet.
+        for (left in listOf(true, false)) {
+            Box(
+                modifier = Modifier
+                    .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+                    .width(handleWidth)
+                    .height(TRACK_HEIGHT - 8.dp)
+                    .background(Color.White.copy(alpha = 0.35f))
+                    .pointerInput(clip.id) {
+                        var edge = 0L
+                        detectDragGestures(
+                            onDragStart = { edge = if (left) startNow else endNow },
+                            onDragEnd = { gestureEnd() },
+                            onDragCancel = { gestureEnd() },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            edge += toUs(dragAmount.x)
+                            trim(left, edge)
+                        }
+                    },
+            )
+        }
     }
 }

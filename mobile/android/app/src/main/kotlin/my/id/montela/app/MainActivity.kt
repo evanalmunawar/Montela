@@ -6,6 +6,16 @@ import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.ui.Alignment
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Edit
@@ -135,6 +145,19 @@ fun EditorScreen(viewModel: EditorViewModel) {
     val pickFile = rememberMediaPickerLauncher("*/*") { viewModel.importMedia(it) }
     var showMedia by remember { mutableStateOf(false) }
 
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.startVoiceOver()
+    }
+    // Rekaman dihentikan kalau app ditinggalkan.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.stopVoiceOver()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
     var showMenu by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
 
@@ -182,7 +205,13 @@ fun EditorScreen(viewModel: EditorViewModel) {
         FontPickerDialog(viewModel, onDismiss = { showFonts = false })
     }
 
-    BackHandler { if (showMedia) showMedia = false else viewModel.goHome() }
+    BackHandler {
+        when {
+            viewModel.isRecording -> viewModel.stopVoiceOver()
+            showMedia -> showMedia = false
+            else -> viewModel.goHome()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -201,7 +230,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                     )
                 },
                 actions = {
-                    Button(onClick = { viewModel.pause(); viewModel.clearExported(); showExport = true }, enabled = !viewModel.isBusy) {
+                    Button(onClick = { viewModel.pause(); viewModel.clearExported(); showExport = true }, enabled = !viewModel.isBusy && !viewModel.isRecording) {
                         Text("Export")
                     }
                     IconButton(onClick = { showMenu = true }) {
@@ -271,7 +300,14 @@ fun EditorScreen(viewModel: EditorViewModel) {
                 )
             }
 
-            TransportBar(viewModel)
+            if (viewModel.isRecording) {
+                Button(onClick = { viewModel.stopVoiceOver() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Icon(Icons.Filled.Stop, contentDescription = null)
+                    Text(" Stop rekaman  " + formatUs(viewModel.playheadUs))
+                }
+            } else {
+                TransportBar(viewModel)
+            }
 
             Column(modifier = Modifier.fillMaxWidth().weight(1f - previewShare)) {
                 if (showMedia) {
@@ -291,14 +327,29 @@ fun EditorScreen(viewModel: EditorViewModel) {
                 onSelectClip = viewModel::selectClip,
                 onMoveClip = viewModel::moveClip,
                 onTrimClip = viewModel::trimClip,
+                onMoveRows = viewModel::moveClipRows,
+                onGestureEnd = viewModel::endClipGesture,
+                snapGuideUs = viewModel.snapGuideUs,
                 onSeek = viewModel::seekTo,
                 modifier = Modifier.fillMaxSize(),
             )
 
-                        if (selectedClip == null) {
+                        if (selectedClip == null && !viewModel.isRecording) {
+                            SmallFloatingActionButton(
+                                onClick = {
+                                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                        viewModel.startVoiceOver()
+                                    } else {
+                                        askMic.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 140.dp, bottom = 24.dp),
+                            ) {
+                                Icon(Icons.Filled.Mic, contentDescription = "Rekam voice over")
+                            }
                             SmallFloatingActionButton(
                                 onClick = { viewModel.pause(); showAddText = true },
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 84.dp),
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 88.dp, bottom = 24.dp),
                             ) {
                                 Icon(Icons.Filled.TextFields, contentDescription = "Tambah teks")
                             }
@@ -340,6 +391,11 @@ fun EditorScreen(viewModel: EditorViewModel) {
                             val mediaKind = viewModel.importedMedia.find { it.sourceId == selectedClip.sourceId }?.kind
                             if (mediaKind == MediaKind.VIDEO || mediaKind == MediaKind.AUDIO) {
                                 ToolButton(Icons.Filled.VolumeUp, "Volume") { panel = if (panel == "volume") null else "volume" }
+                            }
+                            if (selectedTrack.kind == MediaKind.VIDEO && mediaKind == MediaKind.VIDEO) {
+                                ToolButton(Icons.Filled.MusicNote, "Pisah suara", selectedClip.volume > 0f) {
+                                    viewModel.detachAudio(selectedClip.id)
+                                }
                             }
                             if (selectedTrack.kind == MediaKind.VIDEO) {
                                 ToolButton(Icons.Filled.AutoFixHigh, "Efek") { panel = if (panel == "efek") null else "efek" }

@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.media.MediaRecorder
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -542,7 +544,10 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         tracks = if (existing != null) {
             tracks.map { if (it.id == track.id) updatedTrack else it }
         } else {
-            tracks + updatedTrack
+            // Baris video baru diletakkan di belakang teks.
+            val text = tracks.indexOfFirst { it.kind == MediaKind.TEXT }
+            val at = if (trackKind == MediaKind.VIDEO && text >= 0) text else tracks.size
+            tracks.toMutableList().apply { add(at, updatedTrack) }
         }
         selectedClipId = null
         syncEngineAndRender()
@@ -591,31 +596,215 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun selectClip(clipId: String?) {
+        if (isRecording) return
         selectedClipId = clipId
     }
 
-    /** Geser posisi mulai sebuah clip di timeline-nya sendiri (drag horizontal). */
-    /** Geser klip: tidak bisa menimpa klip lain, dan menempel (magnet) kalau dekat. */
+    /** Garis bantu magnet saat menggeser/trim klip. */
+    var snapGuideUs by mutableStateOf<Long?>(null)
+        private set
+
+    fun endClipGesture() {
+        snapGuideUs = null
+    }
+
+    /** Tepi semua klip di semua baris (kecuali [clipId]), titik 0, dan playhead. */
+    private fun snapEdges(clipId: String): List<Long> =
+        tracks.flatMap { it.clips }.filter { it.id != clipId }
+            .flatMap { listOf(it.startAtUs, it.startAtUs + it.durationUs) } + 0L + playheadUs
+
+    /** Geser klip: tidak bisa menimpa klip sebaris, menempel (magnet) ke tepi di baris mana pun. */
     fun moveClip(trackId: String, clipId: String, desiredStartUs: Long, snapUs: Long) {
         val track = tracks.find { it.id == trackId } ?: return
         val clip = track.clips.find { it.id == clipId } ?: return
-        val start = placeClip(track.clips.filter { it.id != clipId }, desiredStartUs, clip.durationUs, snapUs)
+        val snap = snapDelta(listOf(desiredStartUs, desiredStartUs + clip.durationUs), snapEdges(clipId), snapUs)
+        val wanted = desiredStartUs + (snap?.first ?: 0L)
+        val start = placeClip(track.clips.filter { it.id != clipId }, wanted, clip.durationUs, 0L)
+        snapGuideUs = snap?.second?.takeIf { it == start || it == start + clip.durationUs }
         if (start == clip.startAtUs) return
         replaceClip(trackId, clip.copy(startAtUs = start))
     }
 
-    fun trimClip(trackId: String, clipId: String, newStartAtUs: Long, newDurationUs: Long, newSourceInUs: Long) {
+    /** Geser tepi kiri ([left]) atau kanan klip ke [desiredEdgeUs], dengan magnet. */
+    fun trimClip(trackId: String, clipId: String, left: Boolean, desiredEdgeUs: Long, snapUs: Long) {
         val track = tracks.find { it.id == trackId } ?: return
         val clip = track.clips.find { it.id == clipId } ?: return
         val others = track.clips.filter { it.id != clipId }
+        val snap = snapDelta(listOf(desiredEdgeUs), snapEdges(clipId), snapUs)
+        val wanted = desiredEdgeUs + (snap?.first ?: 0L)
+        val end = clip.startAtUs + clip.durationUs
         // Trim berhenti di tepi klip tetangga.
-        val minStart = others.filter { it.startAtUs < clip.startAtUs }.maxOfOrNull { it.startAtUs + it.durationUs } ?: 0L
-        val maxEnd = others.filter { it.startAtUs > clip.startAtUs }.minOfOrNull { it.startAtUs } ?: Long.MAX_VALUE
-        val overLeft = (minStart - newStartAtUs).coerceAtLeast(0L)
-        val start = newStartAtUs + overLeft
-        val duration = minOf(newDurationUs - overLeft, maxEnd - start)
-        if (duration <= 0L) return
-        replaceClip(trackId, clip.copy(startAtUs = start, durationUs = duration, sourceInUs = newSourceInUs + overLeft))
+        val updated = if (left) {
+            val previousEnd = others.filter { it.startAtUs < clip.startAtUs }.maxOfOrNull { it.startAtUs + it.durationUs } ?: 0L
+            // Video/audio tidak bisa mundur melewati awal file aslinya.
+            val endless = clip.text != null || importedMedia.find { it.sourceId == clip.sourceId }?.kind == MediaKind.IMAGE
+            val minStart = if (endless) previousEnd else maxOf(previousEnd, clip.startAtUs - clip.sourceInUs)
+            val start = wanted.coerceIn(minStart, maxOf(minStart, end - MIN_CLIP_US))
+            clip.copy(
+                startAtUs = start,
+                durationUs = end - start,
+                sourceInUs = (clip.sourceInUs + start - clip.startAtUs).coerceAtLeast(0L),
+            )
+        } else {
+            val maxEnd = others.filter { it.startAtUs > clip.startAtUs }.minOfOrNull { it.startAtUs } ?: Long.MAX_VALUE
+            val newEnd = wanted.coerceIn(clip.startAtUs + MIN_CLIP_US, maxOf(clip.startAtUs + MIN_CLIP_US, maxEnd))
+            clip.copy(durationUs = newEnd - clip.startAtUs)
+        }
+        val newEdge = if (left) updated.startAtUs else updated.startAtUs + updated.durationUs
+        snapGuideUs = snap?.second?.takeIf { it == newEdge }
+        if (updated != clip) replaceClip(trackId, updated)
+    }
+
+    /** Pindah baris (lapisan); lihat [moveToRow]. */
+    fun moveClipRows(clipId: String, rows: Int) {
+        val updated = moveToRow(tracks, clipId, rows, "track-${UUID.randomUUID()}")
+        if (updated == tracks) return
+        tracks = updated
+        syncEngineAndRender()
+    }
+
+    /** Suara video jadi klip audio sendiri; video aslinya dibisukan. */
+    fun detachAudio(clipId: String) {
+        if (isBusy) return
+        val track = tracks.find { t -> t.clips.any { it.id == clipId } } ?: return
+        val clip = track.clips.first { it.id == clipId }
+        val path = importedMedia.find { it.sourceId == clip.sourceId }?.localPath ?: return
+        if (!hasAudioStream(path)) {
+            statusMessage = "Video ini tidak punya suara"
+            return
+        }
+        val sound = UiClip(
+            id = "clip-${UUID.randomUUID()}",
+            sourceId = clip.sourceId,
+            startAtUs = clip.startAtUs,
+            durationUs = clip.durationUs,
+            sourceInUs = clip.sourceInUs,
+            volume = clip.volume,
+            fadeInUs = clip.fadeInUs,
+            fadeOutUs = clip.fadeOutUs,
+        )
+        tracks = tracks.map { t ->
+            if (t.id != track.id) t
+            else t.copy(clips = t.clips.map { if (it.id == clipId) it.copy(volume = 0f, fadeInUs = 0L, fadeOutUs = 0L) else it })
+        }
+        addToAudioTrack(sound)
+        syncEngineAndRender()
+    }
+
+    private fun hasAudioStream(path: String): Boolean {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(path)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != null
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal cek suara $path", e)
+            false
+        } finally {
+            retriever.release()
+        }
+    }
+
+    /** Masuk ke baris audio yang kosong di waktu itu, atau baris audio baru. */
+    private fun addToAudioTrack(clip: UiClip) {
+        val free = tracks.find { track ->
+            track.kind == MediaKind.AUDIO && track.clips.none {
+                clip.startAtUs < it.startAtUs + it.durationUs && it.startAtUs < clip.startAtUs + clip.durationUs
+            }
+        }
+        tracks = if (free != null) {
+            tracks.map { if (it.id == free.id) it.copy(clips = it.clips + clip) else it }
+        } else {
+            tracks + UiTrack("track-${UUID.randomUUID()}", MediaKind.AUDIO, "Audio", listOf(clip))
+        }
+    }
+
+    var isRecording by mutableStateOf(false)
+        private set
+    private var recorder: MediaRecorder? = null
+    private var recordFile: java.io.File? = null
+    private var recordStartUs = 0L
+    private var recordStartMs = 0L
+
+    /** Rekam voice over mulai dari playhead sambil timeline diputar. */
+    fun startVoiceOver() {
+        if (isBusy || isRecording) return
+        pause()
+        val sourceName = "src-${UUID.randomUUID()}"
+        val file = java.io.File(mediaDir, "$sourceName.m4a")
+        val next = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(appContext) else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        try {
+            next.setAudioSource(MediaRecorder.AudioSource.MIC)
+            next.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            next.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            next.setAudioSamplingRate(48_000)
+            next.setAudioEncodingBitRate(128_000)
+            next.setOutputFile(file.absolutePath)
+            next.prepare()
+            next.start()
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal mulai merekam", e)
+            next.release()
+            statusMessage = "Mikrofon tidak bisa dipakai"
+            return
+        }
+        recorder = next
+        recordFile = file
+        selectedClipId = null
+        isRecording = true
+        isPlaying = true
+        recordStartUs = playheadUs
+        recordStartMs = android.os.SystemClock.elapsedRealtime()
+        playJob = viewModelScope.launch {
+            while (true) {
+                playheadUs = recordStartUs + (android.os.SystemClock.elapsedRealtime() - recordStartMs) * 1_000L
+                durationUs = maxOf(durationUs, playheadUs)
+                renderAtPlayhead()
+                audio.sync(tracks, importedMedia, playheadUs)
+                delay(33L)
+            }
+        }
+    }
+
+    fun stopVoiceOver() {
+        val current = recorder ?: return
+        recorder = null
+        isRecording = false
+        pause()
+        val elapsedUs = (android.os.SystemClock.elapsedRealtime() - recordStartMs) * 1_000L
+        val file = recordFile ?: return
+        val saved = try {
+            current.stop()
+            true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Rekaman terlalu pendek", e)
+            false
+        } finally {
+            current.release()
+        }
+        if (!saved || elapsedUs < MIN_CLIP_US * 3) {
+            file.delete()
+            durationUs = engine.duration()
+            seekTo(recordStartUs)
+            statusMessage = "Rekaman terlalu pendek"
+            return
+        }
+        val sourceId = file.nameWithoutExtension
+        engine.registerSourcePath(sourceId, file.absolutePath)
+        val duration = probeDurationUs(Uri.fromFile(file))
+        importedMedia = importedMedia + ImportedMedia(
+            sourceId = sourceId,
+            displayName = "Voice over",
+            extension = "m4a",
+            durationUs = duration,
+            kind = MediaKind.AUDIO,
+            localPath = file.absolutePath,
+        )
+        addToAudioTrack(UiClip("clip-${UUID.randomUUID()}", sourceId, recordStartUs, duration))
+        syncEngineAndRender()
+        seekTo(recordStartUs)
     }
 
     private fun replaceClip(trackId: String, updated: UiClip) {
@@ -716,19 +905,21 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             if (track.id != trackId || clip == null) track
             else track.copy(clips = replaceAndClose(track.clips, clip, emptyList()))
         }
-        // Baris teks yang sudah kosong ikut hilang.
-        tracks = tracks.filterNot { it.kind == MediaKind.TEXT && it.clips.isEmpty() }
+        // Baris yang sudah kosong ikut hilang.
+        tracks = tracks.filterNot { it.clips.isEmpty() }
         if (selectedClipId == clipId) selectedClipId = null
         syncEngineAndRender()
     }
 
     fun seekTo(positionUs: Long) {
+        if (isRecording) return
         pause()
         playheadUs = positionUs.coerceIn(0L, durationUs.coerceAtLeast(0L))
         renderAtPlayhead()
     }
 
     fun togglePlay() {
+        if (isRecording) return
         if (isPlaying) pause() else play()
     }
 
@@ -752,6 +943,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     override fun onCleared() {
+        recorder?.release()
         audio.stop()
     }
 
@@ -916,8 +1108,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         } else {
             emptyList()
         }
-        // Teks ditulis paling akhir supaya digambar di atas video.
-        for (track in tracks.sortedBy { it.kind == MediaKind.TEXT } + mirrored) {
+        // Urutan baris = urutan gambar: yang terakhir paling depan.
+        for (track in tracks + mirrored) {
             val trackJson = JSONObject()
             trackJson.put("id", track.id)
             trackJson.put("kind", trackKindJsonTag(track.kind))
