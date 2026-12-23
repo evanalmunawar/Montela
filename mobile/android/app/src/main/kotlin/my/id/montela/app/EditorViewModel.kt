@@ -90,6 +90,37 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         exported = null
     }
 
+    private val fontStore = FontStore(appContext)
+    val fontCatalog: List<FontEntry> get() = fontStore.catalog
+    var downloadingFont by mutableStateOf<String?>(null)
+        private set
+    var fontError by mutableStateOf<String?>(null)
+        private set
+
+    fun isFontDownloaded(entry: FontEntry) = fontStore.isDownloaded(entry)
+
+    /** Unduh (kalau perlu), daftarkan ke engine, lalu pasang di klip teks terpilih. */
+    fun applyFont(entry: FontEntry, onDone: () -> Unit) {
+        if (downloadingFont != null) return
+        val clipId = selectedClipId
+        downloadingFont = entry.name
+        fontError = null
+        viewModelScope.launch {
+            try {
+                val family = withContext(Dispatchers.IO) {
+                    fontStore.fetch(entry).map { engine.registerFont(it.readBytes()) }.first()
+                }
+                if (selectedClipId == clipId) updateText { it.copy(font = family) }
+                onDone()
+            } catch (e: Exception) {
+                Log.w(TAG, "Gagal memuat font ${entry.name}", e)
+                fontError = "Gagal mengunduh font. Cek koneksi internet."
+            } finally {
+                downloadingFont = null
+            }
+        }
+    }
+
     private val storage = ProjectStorage(appContext)
 
     /** ID project yang sedang dibuka di folder `montela-projects/` -- null
@@ -129,6 +160,14 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         mediaDir.deleteRecursively()
         mediaDir.mkdirs()
         refreshSavedProjects()
+        // Font yang pernah diunduh didaftarkan lagi (registry engine hanya di memori).
+        for (file in fontStore.downloadedFiles()) {
+            try {
+                engine.registerFont(file.readBytes())
+            } catch (e: Exception) {
+                Log.w(TAG, "Gagal mendaftarkan font ${file.path}", e)
+            }
+        }
     }
 
     fun refreshSavedProjects() {
@@ -227,7 +266,13 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 outputHeight = loaded.height
                 previewBitmap = null
                 tracks = parseTracksFromProjectJson(loaded.projectJson)
-                importedMedia = loaded.importedMedia
+                // Ukuran video dibaca ulang: project lama menyimpan ukuran sebelum diputar.
+                importedMedia = loaded.importedMedia.map { media ->
+                    val path = media.localPath
+                    if (media.kind != MediaKind.VIDEO || path == null) return@map media
+                    val (w, h) = probeSize(path, media.kind)
+                    if (w > 0 && h > 0) media.copy(width = w, height = h) else media
+                }
                 currentProjectId = projectId
                 currentProjectName = loaded.projectName
                 resetHistory()
@@ -334,6 +379,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         input.use { source -> file.outputStream().use { source.copyTo(it) } }
 
         val durationUs = if (kind == MediaKind.IMAGE) 5_000_000L else probeDurationUs(uri)
+        if (kind == MediaKind.IMAGE) applyPhotoOrientation(file, extension)
         engine.registerSourcePath(sourceId, file.absolutePath)
         val (width, height) = probeSize(file.absolutePath, kind)
 
@@ -349,6 +395,33 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         )
     }
 
+    /** Foto kamera menyimpan orientasi di EXIF; engine tidak membacanya, jadi diputar di sini. */
+    private fun applyPhotoOrientation(file: java.io.File, extension: String) {
+        if (extension.lowercase() !in listOf("jpg", "jpeg")) return
+        try {
+            val orientation = android.media.ExifInterface(file.absolutePath)
+                .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)
+            val matrix = android.graphics.Matrix()
+            when (orientation) {
+                2 -> matrix.postScale(-1f, 1f)
+                3 -> matrix.postRotate(180f)
+                4 -> matrix.postScale(1f, -1f)
+                5 -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+                6 -> matrix.postRotate(90f)
+                7 -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+                8 -> matrix.postRotate(270f)
+                else -> return
+            }
+            val source = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return
+            val turned = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+            file.outputStream().use { turned.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal memutar foto ${file.path}", e)
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "Foto terlalu besar untuk diputar ${file.path}", e)
+        }
+    }
+
     private fun probeSize(path: String, kind: MediaKind): Pair<Int, Int> = when (kind) {
         MediaKind.IMAGE -> {
             val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -361,7 +434,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 retriever.setDataSource(path)
                 val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                 val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                w to h
+                // Video HP sering disimpan miring; engine menampilkannya sudah diputar.
+                val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                if (rotation % 180 != 0) h to w else w to h
             } catch (e: Exception) {
                 Log.w(TAG, "Gagal probe ukuran $path", e)
                 0 to 0

@@ -46,4 +46,4 @@ pub mod video;
 pub use audio::{AudioData, AudioDecoder, AudioError, AudioMetadata};
 pub use registry::SourceRegistry;
 pub use source::{Dimensions, FrameDecoder, MediaError, MediaKind, MediaMetadata};
-pub use text::render_text_layer;
+pub use text::{register_font, render_text_layer};

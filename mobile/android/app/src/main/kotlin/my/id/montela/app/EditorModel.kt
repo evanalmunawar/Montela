@@ -98,6 +98,8 @@ data class UiText(
     /** Warna ARGB. */
     val color: Int = 0xFFFFFFFF.toInt(),
     val bold: Boolean = true,
+    /** Nama keluarga font yang terdaftar di engine; null = bawaan. */
+    val font: String? = null,
 )
 
 internal fun textToJson(text: UiText): org.json.JSONObject {
@@ -109,6 +111,7 @@ internal fun textToJson(text: UiText): org.json.JSONObject {
         .put("align", "Center")
         .put("bold", text.bold)
         .put("italic", false)
+        .put("font", text.font ?: org.json.JSONObject.NULL)
 }
 
 internal fun textFromJson(json: org.json.JSONObject?): UiText? {
@@ -119,6 +122,7 @@ internal fun textFromJson(json: org.json.JSONObject?): UiText? {
         size = json.getDouble("font_size").toFloat(),
         color = (c.getInt(3) shl 24) or (c.getInt(0) shl 16) or (c.getInt(1) shl 8) or c.getInt(2),
         bold = json.optBoolean("bold"),
+        font = if (json.isNull("font")) null else json.getString("font"),
     )
 }
 

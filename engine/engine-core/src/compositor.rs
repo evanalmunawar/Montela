@@ -1394,7 +1394,7 @@ mod tests {
             color: [255, 255, 255, 255],
             align: TextAlign::Center,
             bold: false,
-            italic: false,
+            italic: false,            font: None,
         };
         track
             .add_clip(Clip::new_text("c1", 0, 1_000, text).unwrap())
@@ -1431,7 +1431,7 @@ mod tests {
             color: [255, 255, 255, 255],
             align: TextAlign::Center,
             bold: false,
-            italic: false,
+            italic: false,            font: None,
         };
         top.add_clip(Clip::new_text("c2", 0, 1_000, text).unwrap()).unwrap();
         project.add_track(top);

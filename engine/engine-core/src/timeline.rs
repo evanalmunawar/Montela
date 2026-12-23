@@ -184,6 +184,10 @@ pub struct TextLayer {
     pub align: TextAlign,
     pub bold: bool,
     pub italic: bool,
+    /// Nama keluarga font yang sudah didaftarkan (`media::text::register_font`).
+    /// `None` atau tidak terdaftar = font bawaan (Inter).
+    #[serde(default)]
+    pub font: Option<String>,
 }
 
 impl TextLayer {
@@ -197,6 +201,7 @@ impl TextLayer {
             align: TextAlign::Center,
             bold: false,
             italic: false,
+            font: None,
         }
     }
 }

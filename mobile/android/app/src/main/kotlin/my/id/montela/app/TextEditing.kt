@@ -49,9 +49,10 @@ fun TextInputDialog(title: String, initial: String, onDismiss: () -> Unit, onCon
 
 /** Ukuran, warna, dan tebal huruf klip teks terpilih. */
 @Composable
-fun TextStylePanel(text: UiText, onChange: ((UiText) -> UiText) -> Unit) {
+fun TextStylePanel(text: UiText, onPickFont: () -> Unit, onChange: ((UiText) -> UiText) -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onPickFont) { Text(text.font ?: "Font", maxLines = 1) }
             Text("Ukuran", style = MaterialTheme.typography.labelSmall)
             Slider(
                 value = text.size,

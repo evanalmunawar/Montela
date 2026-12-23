@@ -72,6 +72,43 @@ mod ffmpeg_decoder {
     // diakses lewat `&mut self`, jadi aman dipindah antar thread.
     unsafe impl Send for Session {}
 
+    /// Putaran searah jarum jam (0..=3 kali 90 derajat) dari display matrix,
+    /// mis. video HP yang direkam tegak tapi disimpan mendatar.
+    fn clockwise_rotation(frame: &ffmpeg::frame::Video) -> u8 {
+        let Some(side) = frame.side_data(ffmpeg::util::frame::side_data::Type::DisplayMatrix) else {
+            return 0;
+        };
+        let data = side.data();
+        if data.len() < 36 {
+            return 0;
+        }
+        let value = |i: usize| i32::from_ne_bytes(data[i * 4..i * 4 + 4].try_into().unwrap()) as f64;
+        let degrees = value(1).atan2(value(0)).to_degrees();
+        (degrees / 90.0).round().rem_euclid(4.0) as u8
+    }
+
+    fn rotate(frame: Frame, quarters: u8) -> Frame {
+        if quarters == 0 {
+            return frame;
+        }
+        let (w, h) = (frame.dimensions.width as usize, frame.dimensions.height as usize);
+        let (out_w, out_h) = if quarters == 2 { (w, h) } else { (h, w) };
+        let mut rgba = vec![0u8; frame.rgba.len()];
+        for y in 0..h {
+            for x in 0..w {
+                let (nx, ny) = match quarters {
+                    1 => (h - 1 - y, x),
+                    2 => (w - 1 - x, h - 1 - y),
+                    _ => (y, w - 1 - x),
+                };
+                let from = (y * w + x) * 4;
+                let to = (ny * out_w + nx) * 4;
+                rgba[to..to + 4].copy_from_slice(&frame.rgba[from..from + 4]);
+            }
+        }
+        Frame { dimensions: Dimensions { width: out_w as u32, height: out_h as u32 }, rgba }
+    }
+
     impl Session {
         /// Decode frame berikutnya ke `current`. `false` = stream habis.
         fn advance(&mut self) -> Result<bool, MediaError> {
@@ -151,7 +188,7 @@ mod ffmpeg_decoder {
                 let start = row * stride;
                 rgba.extend_from_slice(&src[start..start + row_bytes]);
             }
-            Ok(Frame { dimensions: target, rgba })
+            Ok(rotate(Frame { dimensions: target, rgba }, clockwise_rotation(decoded)))
         }
     }
 
@@ -220,9 +257,11 @@ mod ffmpeg_decoder {
                 .video()
                 .map_err(|e| MediaError::MetadataReadFailed(format!("Codec video tidak didukung: {e}")))?;
 
-            let dimensions = Dimensions {
-                width: video_decoder.width(),
-                height: video_decoder.height(),
+            // Ukuran tampil (sudah diputar) diambil dari frame pertama: info
+            // rotasi paling konsisten terbaca di frame hasil decode.
+            let dimensions = match FfmpegVideoDecoder::new(&self.path).decode_at(0) {
+                Ok(frame) => frame.dimensions,
+                Err(_) => Dimensions { width: video_decoder.width(), height: video_decoder.height() },
             };
 
             // Durasi stream dalam satuan time_base milik stream itu sendiri
@@ -439,6 +478,37 @@ mod ffmpeg_decoder {
                 assert!(small.rgba[channel].abs_diff(full.rgba[channel]) <= 3);
             }
             assert_eq!(decoder.decode_at(0).unwrap().dimensions, full.dimensions);
+        }
+
+        #[test]
+        fn decode_at_applies_rotation_from_display_matrix() {
+            let dir = std::env::temp_dir();
+            let flat = dir.join("montela_test_rotation_flat.mp4");
+            // Kiri merah, kanan biru.
+            let ok = Command::new("ffmpeg")
+                .args(["-y", "-f", "lavfi", "-i", "color=red:s=32x32:d=1:r=10", "-f", "lavfi", "-i", "color=blue:s=32x32:d=1:r=10"])
+                .args(["-filter_complex", "hstack", "-pix_fmt", "yuv420p", "-c:v", "libx264"])
+                .arg(&flat)
+                .status()
+                .unwrap();
+            assert!(ok.success());
+            // display_rotation = berlawanan jarum jam: -90 berarti tampil diputar searah.
+            for (angle, red_on_top) in [("-90", true), ("90", false)] {
+                let out = dir.join(format!("montela_test_rotation_{angle}.mp4"));
+                let ok = Command::new("ffmpeg")
+                    .args(["-y", "-display_rotation", angle, "-i"])
+                    .arg(&flat)
+                    .args(["-c", "copy"])
+                    .arg(&out)
+                    .status()
+                    .unwrap();
+                assert!(ok.success());
+                let decoder = FfmpegVideoDecoder::new(&out);
+                assert_eq!(decoder.metadata().unwrap().dimensions, Dimensions { width: 32, height: 64 });
+                let frame = FfmpegVideoDecoder::new(&out).decode_at(0).unwrap();
+                let top_is_red = frame.rgba[0] > frame.rgba[2];
+                assert_eq!(top_is_red, red_on_top, "sudut {angle}");
+            }
         }
 
         #[test]

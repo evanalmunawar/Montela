@@ -19,6 +19,7 @@
 //! environment (server CI, browser WASM) -- lihat `FONT_INTER_VARIABLE`.
 //! Custom font upload oleh user adalah peningkatan lanjutan (belum ada).
 
+use std::sync::{Arc, OnceLock, RwLock};
 use resvg::tiny_skia;
 use resvg::usvg::{fontdb, Options, Transform as UsvgTransform, Tree};
 
@@ -39,16 +40,8 @@ static FONT_INTER_VARIABLE: &[u8] = include_bytes!("../../assets/fonts/Inter-Var
 pub fn render_text_layer(layer: &TextLayer, target_size: Dimensions) -> Result<Frame, MediaError> {
     let svg = build_svg(layer, target_size);
 
-    // Font dimuat sekali saja, bukan tiap frame.
-    static FONTS: std::sync::OnceLock<std::sync::Arc<fontdb::Database>> = std::sync::OnceLock::new();
-    let fonts = FONTS.get_or_init(|| {
-        let mut fontdb = fontdb::Database::new();
-        fontdb.load_font_data(FONT_INTER_VARIABLE.to_vec());
-        std::sync::Arc::new(fontdb)
-    });
-
     let options = Options {
-        fontdb: fonts.clone(),
+        fontdb: fonts().read().unwrap().clone(),
         ..Options::default()
     };
 
@@ -65,6 +58,41 @@ pub fn render_text_layer(layer: &TextLayer, target_size: Dimensions) -> Result<F
         dimensions: target_size,
         rgba: unpremultiply(pixmap.take()),
     })
+}
+
+/// Font dimuat sekali saja, bukan tiap frame.
+fn fonts() -> &'static RwLock<Arc<fontdb::Database>> {
+    static FONTS: OnceLock<RwLock<Arc<fontdb::Database>>> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let mut fontdb = fontdb::Database::new();
+        fontdb.load_font_data(FONT_INTER_VARIABLE.to_vec());
+        RwLock::new(Arc::new(fontdb))
+    })
+}
+
+/// Daftarkan file font (TTF/OTF) dan kembalikan nama keluarganya, untuk diisi
+/// ke `TextLayer::font`.
+pub fn register_font(bytes: Vec<u8>) -> Result<String, MediaError> {
+    let mut guard = fonts().write().unwrap();
+    let mut updated = (**guard).clone();
+    let ids = updated.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+    let family = ids
+        .first()
+        .and_then(|id| updated.face(*id))
+        .and_then(|face| face.families.first())
+        .map(|(name, _)| name.clone())
+        .ok_or_else(|| MediaError::DecodeFailed("file font tidak valid".to_string()))?;
+    *guard = Arc::new(updated);
+    Ok(family)
+}
+
+/// Apakah keluarga ini punya file tebal sendiri.
+fn has_bold_face(family: &str) -> bool {
+    let db = fonts().read().unwrap().clone();
+    let found = db
+        .faces()
+        .any(|face| face.weight.0 >= 600 && face.families.iter().any(|(name, _)| name == family));
+    found
 }
 
 /// Bangun dokumen SVG dari `TextLayer`. `font-family="Inter"` cocok dengan
@@ -90,11 +118,20 @@ fn build_svg(layer: &TextLayer, target_size: Dimensions) -> String {
     let weight = if layer.bold { "700" } else { "400" };
     let style = if layer.italic { "italic" } else { "normal" };
 
+    let family = layer.font.as_deref().unwrap_or("Inter").replace(['\'', '"'], "");
+    // Tanpa file tebal (termasuk font variable): tebalkan dengan garis tepi.
+    let stroke = if layer.bold && !has_bold_face(&family) {
+        format!(r#" stroke="{fill}" stroke-width="{}" stroke-opacity="{fill_opacity}""#, layer.font_size * 0.035)
+    } else {
+        String::new()
+    };
+
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">
-    <text x="{x}" y="{y}" font-family="Inter" font-size="{font_size}" font-weight="{weight}" font-style="{style}" fill="{fill}" fill-opacity="{fill_opacity}" text-anchor="{anchor}" dominant-baseline="central" xml:space="preserve">{escaped}</text>
+    <text x="{x}" y="{y}" font-family="'{family}', Inter" font-size="{font_size}"{stroke} font-weight="{weight}" font-style="{style}" fill="{fill}" fill-opacity="{fill_opacity}" text-anchor="{anchor}" dominant-baseline="central" xml:space="preserve">{escaped}</text>
 </svg>"##,
         font_size = layer.font_size,
+        family = escape_xml(&family),
         escaped = escape_xml(&layer.content),
     )
 }
@@ -140,7 +177,7 @@ mod tests {
             color: [255, 0, 0, 255],
             align: TextAlign::Center,
             bold: false,
-            italic: false,
+            italic: false,            font: None,
         }
     }
 
@@ -193,6 +230,22 @@ mod tests {
         if pixel[3] > 50 {
             assert!(pixel[0] > 200, "R harus straight alpha (~255), didapat: {}", pixel[0]);
         }
+    }
+
+    #[test]
+    fn registered_font_is_used_and_bold_changes_pixels() {
+        let family = register_font(FONT_INTER_VARIABLE.to_vec()).unwrap();
+        let mut l = layer("MM");
+        l.font = Some(family);
+        l.font_size = 20.0;
+        let ink = |l: &TextLayer| {
+            let frame = render_text_layer(l, Dimensions { width: 60, height: 30 }).unwrap();
+            frame.rgba.chunks(4).map(|p| p[3] as u64).sum::<u64>()
+        };
+        let regular = ink(&l);
+        l.bold = true;
+        assert!(ink(&l) > regular);
+        assert!(register_font(vec![1, 2, 3]).is_err());
     }
 
     #[test]

@@ -154,6 +154,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
     var showExport by remember { mutableStateOf(false) }
     var showAddText by remember { mutableStateOf(false) }
     var showEditText by remember { mutableStateOf(false) }
+    var showFonts by remember { mutableStateOf(false) }
     val selectedClipId = viewModel.selectedClipId
     val selectedTrack = viewModel.tracks.find { t -> t.clips.any { it.id == selectedClipId } }
     val selectedClip = selectedTrack?.clips?.find { it.id == selectedClipId }
@@ -175,6 +176,10 @@ fun EditorScreen(viewModel: EditorViewModel) {
     if (showExport) {
         ExportScreen(viewModel, onBack = { showExport = false })
         return
+    }
+
+    if (showFonts && selectedClip?.text != null) {
+        FontPickerDialog(viewModel, onDismiss = { showFonts = false })
     }
 
     BackHandler { if (showMedia) showMedia = false else viewModel.goHome() }
@@ -323,7 +328,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                 onSetTransitionOut = { viewModel.setTransitionOut(selectedTrack.id, selectedClip.id, it) },
                             )
                         }
-                        selectedClip.text?.let { text -> TextStylePanel(text, viewModel::updateText) }
+                        selectedClip.text?.let { text -> TextStylePanel(text, onPickFont = { showFonts = true }, onChange = viewModel::updateText) }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                             if (selectedClip.text != null) {
                                 ToolButton(Icons.Filled.Edit, "Ubah teks") { showEditText = true }

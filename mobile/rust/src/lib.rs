@@ -199,6 +199,12 @@ impl MontelaEngine {
         self.inner.lock().unwrap().registry.register(source_id, path);
     }
 
+    /// Daftarkan file font; mengembalikan nama keluarga untuk `text.font`.
+    pub fn register_font(&self, bytes: Vec<u8>) -> Result<String, MontelaError> {
+        montela_engine_core::media::register_font(bytes)
+            .map_err(|e| MontelaError::InvalidProjectJson { detail: format!("{e:?}") })
+    }
+
     /// Render satu frame pada posisi waktu `position_us` (microseconds sejak
     /// awal timeline), mengembalikan buffer RGBA8 mentah (4 byte per pixel,
     /// row-major, straight alpha) dengan panjang
