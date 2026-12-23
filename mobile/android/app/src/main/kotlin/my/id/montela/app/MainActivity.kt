@@ -6,6 +6,15 @@ import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.ui.Alignment
 import android.os.Bundle
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.activity.ComponentActivity
@@ -117,6 +126,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
         }
     }
 
+    val context = LocalContext.current
     val pickFile = rememberMediaPickerLauncher("*/*") { viewModel.importMedia(it) }
     var showMedia by remember { mutableStateOf(false) }
 
@@ -128,6 +138,11 @@ fun EditorScreen(viewModel: EditorViewModel) {
         showRename = showRenameDialog,
         onDismissRename = { showRenameDialog = false },
     )
+
+    // Porsi tinggi preview; diubah lewat gagang tarik dan diingat.
+    val prefs = remember { context.getSharedPreferences("montela", android.content.Context.MODE_PRIVATE) }
+    var previewShare by remember { mutableFloatStateOf(prefs.getFloat("previewShare", 0.42f)) }
+    var areaHeight by remember { mutableIntStateOf(1) }
 
     var showTransition by remember { mutableStateOf(false) }
     val selectedClipId = viewModel.selectedClipId
@@ -175,10 +190,10 @@ fun EditorScreen(viewModel: EditorViewModel) {
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).onSizeChanged { areaHeight = it.height }) {
             // Preview mengisi sisa ruang, jadi timeline & toolbar selalu terlihat.
             Box(
-                modifier = Modifier.fillMaxWidth().weight(0.42f).padding(8.dp),
+                modifier = Modifier.fillMaxWidth().weight(previewShare).padding(8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 PreviewView(
@@ -202,9 +217,30 @@ fun EditorScreen(viewModel: EditorViewModel) {
                 )
             }
 
+            // Gagang tarik: ke atas = timeline membesar, ke bawah = preview membesar.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(20.dp)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragEnd = { prefs.edit().putFloat("previewShare", previewShare).apply() },
+                        ) { change, delta ->
+                            change.consume()
+                            previewShare = (previewShare + delta / areaHeight).coerceIn(0.2f, 0.65f)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(width = 44.dp, height = 4.dp)
+                        .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp)),
+                )
+            }
+
             TransportBar(viewModel)
 
-            Column(modifier = Modifier.fillMaxWidth().weight(0.58f)) {
+            Column(modifier = Modifier.fillMaxWidth().weight(1f - previewShare)) {
                 if (showMedia) {
                     MediaPanel(
                         onPick = { showMedia = false; viewModel.importMedia(it) },
