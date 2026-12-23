@@ -8,19 +8,22 @@ import android.provider.MediaStore
 import java.io.File
 import java.io.IOException
 
+/** [uri] null berarti tidak bisa dibagikan (Android 8-9). */
+data class SavedVideo(val location: String, val uri: android.net.Uri?)
+
 /**
  * Pindahkan hasil export dari cache ke tempat yang bisa diakses user.
  * Android 10+: galeri (Movies/Montela) lewat MediaStore, tanpa izin tambahan.
  * Android 8-9: folder Movies milik app (tidak muncul di galeri, hindari izin storage).
  * Kembalikan keterangan lokasi untuk ditampilkan.
  */
-fun saveVideoToGallery(context: Context, source: File): String {
+fun saveVideoToGallery(context: Context, source: File): SavedVideo {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
             ?: throw IOException("Penyimpanan tidak tersedia")
         val target = source.copyTo(File(dir, source.name), overwrite = true)
         source.delete()
-        return target.absolutePath
+        return SavedVideo(target.absolutePath, null)
     }
 
     val resolver = context.contentResolver
@@ -43,5 +46,5 @@ fun saveVideoToGallery(context: Context, source: File): String {
         throw e
     }
     source.delete()
-    return "Galeri > Movies/Montela"
+    return SavedVideo("Galeri > Movies/Montela", uri)
 }

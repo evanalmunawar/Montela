@@ -6,6 +6,8 @@ import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.ui.Alignment
 import android.os.Bundle
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.SmallFloatingActionButton
@@ -147,7 +149,9 @@ fun EditorScreen(viewModel: EditorViewModel) {
     var previewShare by remember { mutableFloatStateOf(prefs.getFloat("previewShare", 0.42f)) }
     var areaHeight by remember { mutableIntStateOf(1) }
 
-    var showTransition by remember { mutableStateOf(false) }
+    // Panel di bawah timeline: "transisi", "volume", "efek", atau tidak ada.
+    var panel by remember { mutableStateOf<String?>(null) }
+    var showExport by remember { mutableStateOf(false) }
     var showAddText by remember { mutableStateOf(false) }
     var showEditText by remember { mutableStateOf(false) }
     val selectedClipId = viewModel.selectedClipId
@@ -166,6 +170,11 @@ fun EditorScreen(viewModel: EditorViewModel) {
             showEditText = false
             viewModel.updateText { it.copy(content = content) }
         }
+    }
+
+    if (showExport) {
+        ExportScreen(viewModel, onBack = { showExport = false })
+        return
     }
 
     BackHandler { if (showMedia) showMedia = false else viewModel.goHome() }
@@ -187,7 +196,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                     )
                 },
                 actions = {
-                    Button(onClick = { viewModel.exportProject() }, enabled = !viewModel.isBusy) {
+                    Button(onClick = { viewModel.pause(); viewModel.clearExported(); showExport = true }, enabled = !viewModel.isBusy) {
                         Text("Export")
                     }
                     IconButton(onClick = { showMenu = true }) {
@@ -299,7 +308,15 @@ fun EditorScreen(viewModel: EditorViewModel) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     if (selectedTrack != null && selectedClip != null) {
-                        if (showTransition) {
+                        if (panel == "volume") {
+                            VolumePanel(selectedClip, viewModel::updateSelected)
+                        }
+                        if (panel == "efek" && selectedTrack.kind == MediaKind.VIDEO) {
+                            EffectsPanel(selectedClip.effects) { effects ->
+                                viewModel.updateSelected { it.copy(effects = effects) }
+                            }
+                        }
+                        if (panel == "transisi") {
                             TransitionPanel(
                                 clip = selectedClip,
                                 onSetTransitionIn = { viewModel.setTransitionIn(selectedTrack.id, selectedClip.id, it) },
@@ -315,8 +332,15 @@ fun EditorScreen(viewModel: EditorViewModel) {
                             ToolButton(Icons.Filled.FirstPage, "Potong kiri", canCut) { viewModel.cutLeft() }
                             ToolButton(Icons.Filled.ContentCut, "Belah", canCut) { viewModel.splitAtPlayhead() }
                             ToolButton(Icons.Filled.LastPage, "Potong kanan", canCut) { viewModel.cutRight() }
+                            val mediaKind = viewModel.importedMedia.find { it.sourceId == selectedClip.sourceId }?.kind
+                            if (mediaKind == MediaKind.VIDEO || mediaKind == MediaKind.AUDIO) {
+                                ToolButton(Icons.Filled.VolumeUp, "Volume") { panel = if (panel == "volume") null else "volume" }
+                            }
+                            if (selectedTrack.kind == MediaKind.VIDEO) {
+                                ToolButton(Icons.Filled.AutoFixHigh, "Efek") { panel = if (panel == "efek") null else "efek" }
+                            }
                             if (selectedTrack.kind != MediaKind.AUDIO) {
-                                ToolButton(Icons.Filled.Animation, "Transisi") { showTransition = !showTransition }
+                                ToolButton(Icons.Filled.Animation, "Transisi") { panel = if (panel == "transisi") null else "transisi" }
                                 ToolButton(Icons.Filled.RestartAlt, "Reset posisi", selectedClip.hasCustomTransform) {
                                     viewModel.resetClipTransform(selectedTrack.id, selectedClip.id)
                                 }
@@ -325,7 +349,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                 viewModel.deleteClip(selectedTrack.id, selectedClip.id)
                             }
                             ToolButton(Icons.Filled.Check, "Selesai") {
-                                showTransition = false
+                                panel = null
                                 viewModel.selectClip(null)
                             }
                         }

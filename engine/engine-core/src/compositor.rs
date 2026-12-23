@@ -66,6 +66,13 @@ impl Compositor {
         Self { output_size, preview_scale: scale, full_size }
     }
 
+    /// Komposisi `full_size` yang dirender ke ukuran `output_size` (rasio sama),
+    /// mis. export 720p dari project 1080p.
+    pub fn scaled(full_size: Dimensions, output_size: Dimensions) -> Self {
+        let preview_scale = output_size.width as f64 / full_size.width.max(1) as f64;
+        Self { output_size, preview_scale, full_size }
+    }
+
     /// Render frame output pada posisi waktu `position` di dalam `project`.
     ///
     /// Track dengan index lebih rendah di-render lebih dulu (di "bawah"),
@@ -202,7 +209,7 @@ fn render_clip_frame(
     // konsisten dengan kanvas output.
     // Preview: video boleh langsung dikecilkan saat decode. Tidak dipakai
     // kalau ada mask/efek, karena keduanya dihitung dalam pixel source.
-    let wanted_scale = if preview_scale < 1.0 && clip.mask.is_none() && clip.effects.is_none() {
+    let wanted_scale = if preview_scale != 1.0 && clip.mask.is_none() {
         resolve_transform(&clip.transform, clip.relative_time(position)).scale * preview_scale
     } else {
         1.0
@@ -210,7 +217,7 @@ fn render_clip_frame(
     let mut decoded_scale = 1.0;
 
     let frame = if let Some(text_layer) = &clip.text {
-        if preview_scale < 1.0 && clip.mask.is_none() && clip.effects.is_none() {
+        if preview_scale != 1.0 && clip.mask.is_none() && clip.effects.is_none() {
             // Preview: gambar teks langsung di ukuran preview (lebih ringan dan halus).
             let shrink = |v: u32| ((v as f64 * preview_scale).round() as u32).max(1);
             let size = Dimensions { width: shrink(output_size.width), height: shrink(output_size.height) };
@@ -261,7 +268,9 @@ fn render_clip_frame(
     // pixel source, bukan hasil scale, supaya radius blur dalam pixel
     // konsisten tidak peduli berapapun scale clip-nya.
     let with_effects = if let Some(effects) = &clip.effects {
-        let resolved_effects = resolve_effects(effects, relative_time);
+        let mut resolved_effects = resolve_effects(effects, relative_time);
+        // Radius blur dalam pixel source; ikut mengecil kalau frame sudah dikecilkan.
+        resolved_effects.blur *= decoded_scale;
         apply_effects(&masked, &resolved_effects)
     } else {
         masked
@@ -1486,5 +1495,9 @@ mod tests {
         assert_eq!(frame.dimensions, Dimensions { width: 4, height: 4 });
         let alpha = |x: usize, y: usize| frame.rgba[(y * 4 + x) * 4 + 3];
         assert_eq!((alpha(1, 0), alpha(2, 0), alpha(3, 1), alpha(2, 2)), (0, 255, 255, 0));
+
+        let small = Dimensions { width: 4, height: 4 };
+        let exported = Compositor::scaled(size, small).render_at(&project, 0, &mut registry).unwrap();
+        assert_eq!(exported.rgba, frame.rgba);
     }
 }

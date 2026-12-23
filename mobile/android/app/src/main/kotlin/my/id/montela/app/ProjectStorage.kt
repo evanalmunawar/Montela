@@ -248,6 +248,11 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
                 transitionIn = transitionInFromJson(c.optJSONObject("transition_in")),
                 transitionOut = transitionOutFromJson(c.optJSONObject("transition_out")),
                 text = textFromJson(c.optJSONObject("text")),
+                // Disimpan terpisah dari kurva `volume` supaya mudah dibaca balik.
+                volume = c.optDouble("ui_volume", 1.0).toFloat(),
+                fadeInUs = c.optLong("ui_fade_in", 0L),
+                fadeOutUs = c.optLong("ui_fade_out", 0L),
+                effects = effectsFromJson(c.optJSONObject("effects")),
             ).let { parsedClip ->
                 val (px, py, scale) = transformFromJson(c.optJSONObject("transform"))
                 parsedClip.copy(transformPositionX = px, transformPositionY = py, transformScale = scale)

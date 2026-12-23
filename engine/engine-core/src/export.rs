@@ -117,6 +117,7 @@ mod ffmpeg_export {
 
     pub fn export(
         project: &Project,
+        full_size: Dimensions,
         settings: &ExportSettings,
         resolver: &mut dyn SourceResolver,
         audio_resolver: &mut dyn AudioSourceResolver,
@@ -210,7 +211,7 @@ mod ffmpeg_export {
         let audio_ost_time_base = octx.stream(audio_stream_index).unwrap().time_base();
 
         // --- Render & encode video, frame demi frame ---
-        let compositor = Compositor::new(settings.output_size);
+        let compositor = Compositor::scaled(full_size, settings.output_size);
         let frame_duration_us = if settings.fps == 0 { 0 } else { 1_000_000 / settings.fps as TimeUs };
         let mut scaler: Option<ScalingContext> = None;
 
@@ -377,7 +378,21 @@ pub fn export(
     audio_resolver: &mut dyn AudioSourceResolver,
     on_progress: Option<&mut ProgressCallback<'_>>,
 ) -> Result<(), ExportError> {
-    ffmpeg_export::export(project, settings, resolver, audio_resolver, on_progress)
+    ffmpeg_export::export(project, settings.output_size, settings, resolver, audio_resolver, on_progress)
+}
+
+/// Seperti [`export`], tapi project dikomposisi di `full_size` lalu dirender ke
+/// `settings.output_size` (rasio sama).
+#[cfg(feature = "ffmpeg")]
+pub fn export_from(
+    project: &Project,
+    full_size: Dimensions,
+    settings: &ExportSettings,
+    resolver: &mut dyn SourceResolver,
+    audio_resolver: &mut dyn AudioSourceResolver,
+    on_progress: Option<&mut ProgressCallback<'_>>,
+) -> Result<(), ExportError> {
+    ffmpeg_export::export(project, full_size, settings, resolver, audio_resolver, on_progress)
 }
 
 #[cfg(not(feature = "ffmpeg"))]

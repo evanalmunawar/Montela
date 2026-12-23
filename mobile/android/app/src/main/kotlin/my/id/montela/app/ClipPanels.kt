@@ -1,0 +1,92 @@
+package my.id.montela.app
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+@Composable
+private fun LabeledSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    shown: String,
+    onChange: (Float) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(76.dp))
+        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f))
+        Text(shown, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(44.dp).padding(start = 8.dp))
+    }
+}
+
+private fun percent(value: Float) = "${(value * 100).roundToInt()}%"
+
+private fun seconds(us: Long) = "%.1fs".format(us / 1_000_000f)
+
+@Composable
+fun VolumePanel(clip: UiClip, onChange: ((UiClip) -> UiClip) -> Unit) {
+    // Fade paling lama 5 detik, dan tidak lebih dari setengah klip.
+    val maxFade = (clip.durationUs / 2).coerceAtMost(5_000_000L) / 1_000_000f
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        LabeledSlider("Volume", clip.volume, 0f..1f, percent(clip.volume)) { v -> onChange { it.copy(volume = v) } }
+        LabeledSlider("Fade masuk", clip.fadeInUs / 1_000_000f, 0f..maxFade, seconds(clip.fadeInUs)) { v ->
+            onChange { it.copy(fadeInUs = (v * 1_000_000L).toLong()) }
+        }
+        LabeledSlider("Fade keluar", clip.fadeOutUs / 1_000_000f, 0f..maxFade, seconds(clip.fadeOutUs)) { v ->
+            onChange { it.copy(fadeOutUs = (v * 1_000_000L).toLong()) }
+        }
+    }
+}
+
+private val PRESETS = listOf(
+    "Asli" to UiEffects(),
+    "Cerah" to UiEffects(brightness = 0.08f, contrast = 1.1f, saturation = 1.15f),
+    "Tegas" to UiEffects(contrast = 1.3f, saturation = 1.1f),
+    "Pudar" to UiEffects(brightness = 0.06f, contrast = 0.85f, saturation = 0.8f),
+    "Hitam Putih" to UiEffects(contrast = 1.1f, saturation = 0f),
+)
+
+@Composable
+fun EffectsPanel(effects: UiEffects, onChange: (UiEffects) -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for ((name, preset) in PRESETS) {
+                AssistChip(onClick = { onChange(preset) }, label = { Text(name) })
+            }
+        }
+        LabeledSlider("Kecerahan", effects.brightness, -0.5f..0.5f, percent(effects.brightness)) {
+            onChange(effects.copy(brightness = it))
+        }
+        LabeledSlider("Kontras", effects.contrast, 0.5f..1.5f, percent(effects.contrast)) {
+            onChange(effects.copy(contrast = it))
+        }
+        LabeledSlider("Saturasi", effects.saturation, 0f..2f, percent(effects.saturation)) {
+            onChange(effects.copy(saturation = it))
+        }
+        LabeledSlider("Blur", effects.blur, 0f..40f, effects.blur.roundToInt().toString()) {
+            onChange(effects.copy(blur = it))
+        }
+    }
+}

@@ -314,8 +314,9 @@ impl MontelaEngine {
             let _ = listener.on_progress(frame, total_frames);
         };
 
+        let full_size = state.output_size;
         let EngineState { project, registry, .. } = &mut *state;
-        export::export(project, &settings, registry, &mut audio_registry, Some(&mut on_progress))
+        export::export_from(project, full_size, &settings, registry, &mut audio_registry, Some(&mut on_progress))
             .map_err(|e| MontelaError::ExportFailed { detail: e.to_string() })
     }
 

@@ -82,6 +82,14 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     var durationUs by mutableStateOf(0L)
         private set
 
+    /** Hasil export terakhir, ditampilkan di halaman export. */
+    var exported by mutableStateOf<SavedVideo?>(null)
+        private set
+
+    fun clearExported() {
+        exported = null
+    }
+
     private val storage = ProjectStorage(appContext)
 
     /** ID project yang sedang dibuka di folder `montela-projects/` -- null
@@ -491,6 +499,14 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         syncEngineAndRender()
     }
 
+    /** Ubah properti klip terpilih (volume, efek). */
+    fun updateSelected(change: (UiClip) -> UiClip) {
+        val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return
+        val clip = track.clips.first { it.id == selectedClipId }
+        val updated = change(clip)
+        if (updated != clip) replaceClip(track.id, updated)
+    }
+
     /** Ubah isi/gaya klip teks terpilih. */
     fun updateText(change: (UiText) -> UiText) {
         val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return
@@ -719,8 +735,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     /** Belah klip terpilih jadi dua di playhead. */
     fun splitAtPlayhead() = cut { clip, offset ->
         listOf(
-            clip.copy(durationUs = offset, transitionOut = null),
-            rightPart(clip, offset).copy(id = "clip-${UUID.randomUUID()}", transitionIn = null),
+            clip.copy(durationUs = offset, transitionOut = null, fadeOutUs = 0L),
+            rightPart(clip, offset).copy(id = "clip-${UUID.randomUUID()}", transitionIn = null, fadeInUs = 0L),
         )
     }
 
@@ -843,6 +859,13 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 clip.transitionOut?.let { clipJson.put("transition_out", transitionOutToJson(it)) }
                 if (clip.hasCustomTransform) clipJson.put("transform", transformToJson(clip))
                 clip.text?.let { clipJson.put("text", textToJson(it)) }
+                if (clip.effects != UiEffects()) clipJson.put("effects", effectsToJson(clip.effects))
+                if (clip.hasCustomVolume) {
+                    clipJson.put("volume", volumeToJson(clip))
+                    clipJson.put("ui_volume", clip.volume.toDouble())
+                    clipJson.put("ui_fade_in", clip.fadeInUs)
+                    clipJson.put("ui_fade_out", clip.fadeOutUs)
+                }
                 clipsJson.put(clipJson)
             }
             trackJson.put("clips", clipsJson)
@@ -869,7 +892,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * export baru ada di cache dir internal app, bisa dibagikan lewat
      * share sheet sebagai langkah lanjutan nanti).
      */
-    fun exportProject() {
+    fun exportProject(width: Int, height: Int, fps: Int) {
         if (tracks.none { it.clips.isNotEmpty() }) {
             statusMessage = "Timeline masih kosong, tidak ada yang bisa di-export"
             return
@@ -878,6 +901,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             pause()
             isBusy = true
             exportProgress = 0f
+            exported = null
             statusMessage = null
             try {
                 val savedTo = withContext(Dispatchers.IO) {
@@ -899,13 +923,13 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                     }
                     engine.loadProjectJson(toProjectJson(withVideoAudio = true))
                     try {
-                        engine.export(file.absolutePath, outputWidth.toUInt(), outputHeight.toUInt(), 30u, listener)
+                        engine.export(file.absolutePath, width.toUInt(), height.toUInt(), fps.toUInt(), listener)
                     } finally {
                         engine.loadProjectJson(toProjectJson())
                     }
                     saveVideoToGallery(appContext, file)
                 }
-                statusMessage = "Export selesai: $savedTo"
+                exported = savedTo
             } catch (e: Exception) {
                 Log.e(TAG, "Export gagal", e)
                 statusMessage = "Export gagal: ${e.message ?: e.javaClass.simpleName}"

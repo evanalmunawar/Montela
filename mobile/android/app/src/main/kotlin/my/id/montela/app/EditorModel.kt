@@ -41,6 +41,55 @@ data class ImportedMedia(
 
 enum class MediaKind { VIDEO, IMAGE, AUDIO, TEXT }
 
+/** Efek gambar klip -- field JSON `effects` Rust (`effects.rs::Effects`). */
+data class UiEffects(
+    val brightness: Float = 0f,
+    val contrast: Float = 1f,
+    val saturation: Float = 1f,
+    val blur: Float = 0f,
+)
+
+private fun constantValue(value: Double): org.json.JSONObject = animated(listOf(0L to value))
+
+/** `AnimatedValue` Rust dari pasangan (waktu relatif klip, nilai) yang sudah urut. */
+private fun animated(points: List<Pair<Long, Double>>): org.json.JSONObject {
+    val keyframes = org.json.JSONArray()
+    for ((at, value) in points) {
+        keyframes.put(org.json.JSONObject().put("at", at).put("value", value).put("easing", "Linear"))
+    }
+    return org.json.JSONObject().put("keyframes", keyframes)
+}
+
+internal fun effectsToJson(e: UiEffects): org.json.JSONObject = org.json.JSONObject()
+    .put("brightness", constantValue(e.brightness.toDouble()))
+    .put("contrast", constantValue(e.contrast.toDouble()))
+    .put("saturation", constantValue(e.saturation.toDouble()))
+    .put("grayscale", constantValue(0.0))
+    .put("blur", constantValue(e.blur.toDouble()))
+
+internal fun effectsFromJson(json: org.json.JSONObject?): UiEffects {
+    if (json == null) return UiEffects()
+    fun value(key: String, default: Float) =
+        json.optJSONObject(key)?.optJSONArray("keyframes")?.optJSONObject(0)
+            ?.optDouble("value", default.toDouble())?.toFloat() ?: default
+    return UiEffects(value("brightness", 0f), value("contrast", 1f), value("saturation", 1f), value("blur", 0f))
+}
+
+/** Volume + fade sebagai kurva `volume` engine. */
+internal fun volumeToJson(clip: UiClip): org.json.JSONObject {
+    val volume = clip.volume.toDouble()
+    val fadeIn = clip.fadeInUs.coerceAtMost(clip.durationUs / 2)
+    val fadeOut = clip.fadeOutUs.coerceAtMost(clip.durationUs / 2)
+    val points = linkedMapOf<Long, Double>()
+    points[0L] = if (fadeIn > 0) 0.0 else volume
+    if (fadeIn > 0) points[fadeIn] = volume
+    if (fadeOut > 0) {
+        points[clip.durationUs - fadeOut] = volume
+        points[clip.durationUs] = 0.0
+    }
+    return animated(points.map { it.key to it.value })
+}
+
 /** Isi & gaya klip teks -- field JSON `text` Rust (`timeline.rs::TextLayer`). */
 data class UiText(
     val content: String,
@@ -99,7 +148,26 @@ data class UiClip(
     val transformScale: Double = 1.0,
     /** Diisi untuk klip teks saja. */
     val text: UiText? = null,
+    /** 0..1. */
+    val volume: Float = 1f,
+    val fadeInUs: Long = 0L,
+    val fadeOutUs: Long = 0L,
+    val effects: UiEffects = UiEffects(),
 ) {
+    val hasCustomVolume: Boolean
+        get() = volume != 1f || fadeInUs > 0L || fadeOutUs > 0L
+
+    /** Volume yang terdengar pada posisi [offsetUs] dari awal klip. */
+    fun gainAt(offsetUs: Long): Float {
+        val fadeIn = fadeInUs.coerceAtMost(durationUs / 2)
+        val fadeOut = fadeOutUs.coerceAtMost(durationUs / 2)
+        var gain = volume
+        if (fadeIn > 0 && offsetUs < fadeIn) gain *= offsetUs.toFloat() / fadeIn
+        val left = durationUs - offsetUs
+        if (fadeOut > 0 && left < fadeOut) gain *= left.toFloat() / fadeOut
+        return gain.coerceIn(0f, 1f)
+    }
+
     /** True kalau transform masih identity (sama seperti `Transform::identity()`
      * Rust) -- dipakai [EditorViewModel.toProjectJson] untuk memutuskan apakah
      * field `transform` perlu ditulis sama sekali ke JSON. */

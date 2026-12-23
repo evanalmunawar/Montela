@@ -47,6 +47,8 @@ class AudioPlayback {
 
         for (clip in active) {
             val voice = voices.getOrPut(clip.id) { prepare(clip, media, positionUs - clip.startAtUs) }
+            val gain = clip.gainAt(positionUs - clip.startAtUs)
+            voice.player?.setVolume(gain, gain)
             if (!voice.playing) {
                 voice.playing = true
                 if (voice.ready) voice.player?.start()
