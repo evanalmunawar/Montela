@@ -2,46 +2,99 @@ package my.id.montela.app
 
 import android.media.MediaPlayer
 import android.util.Log
+import kotlin.math.abs
+
+/** Klip berikutnya disiapkan sejauh ini sebelum playhead sampai. */
+private const val PRELOAD_US = 1_500_000L
+
+/** Selisih yang masih dianggap sambungan menerus. */
+private const val JOIN_TOLERANCE_US = 40_000L
 
 /**
  * Suara preview: satu [MediaPlayer] per clip audio/video yang sedang dilewati
- * playhead. Export tidak lewat sini (mixdown-nya di engine).
+ * playhead. Sambungan hasil split memakai player yang sama; klip lain disiapkan
+ * lebih dulu di belakang layar, supaya playback tidak tersendat di sambungan.
+ * Export tidak lewat sini (mixdown-nya di engine).
  */
 class AudioPlayback {
-    private val players = mutableMapOf<String, MediaPlayer?>()
+    private class Voice(var clip: UiClip) {
+        /** null = klip tanpa suara (gambar/file hilang), disimpan agar tidak dicoba ulang. */
+        var player: MediaPlayer? = null
+        var ready = false
+        var playing = false
+    }
+
+    private val voices = mutableMapOf<String, Voice>()
 
     fun sync(tracks: List<UiTrack>, media: List<ImportedMedia>, positionUs: Long) {
-        val active = tracks.flatMap { it.clips }
-            .filter { positionUs >= it.startAtUs && positionUs < it.startAtUs + it.durationUs }
-            .associateBy { it.id }
-        players.keys.filter { it !in active }.forEach { players.remove(it)?.release() }
-        for ((id, clip) in active) {
-            if (id in players) continue
-            val item = media.find { it.sourceId == clip.sourceId }
-            val path = item?.localPath
-            // null tetap disimpan supaya tidak dicoba ulang tiap frame.
-            players[id] = if (path == null || item?.kind == MediaKind.IMAGE) null else start(path, clip, positionUs)
+        val clips = tracks.flatMap { it.clips }
+        val active = clips.filter { positionUs >= it.startAtUs && positionUs < it.startAtUs + it.durationUs }
+        val upcoming = clips.filter { it.startAtUs > positionUs && it.startAtUs <= positionUs + PRELOAD_US }
+
+        // Sambungan menerus: pindahkan player yang sedang jalan ke klip lanjutannya.
+        for (clip in active) {
+            if (voices[clip.id]?.playing == true) continue
+            val previous = voices.entries.firstOrNull { (id, voice) ->
+                voice.playing && active.none { it.id == id } && continues(voice.clip, clip)
+            } ?: continue
+            voices.remove(previous.key)
+            voices.remove(clip.id)?.player?.release()
+            voices[clip.id] = previous.value.also { it.clip = clip }
+        }
+
+        val wanted = (active + upcoming).map { it.id }.toSet()
+        voices.keys.filter { it !in wanted }.forEach { voices.remove(it)?.player?.release() }
+
+        for (clip in active) {
+            val voice = voices.getOrPut(clip.id) { prepare(clip, media, positionUs - clip.startAtUs) }
+            if (!voice.playing) {
+                voice.playing = true
+                if (voice.ready) voice.player?.start()
+            }
+        }
+        for (clip in upcoming) {
+            if (clip.id in voices || active.any { continues(it, clip) }) continue
+            voices[clip.id] = prepare(clip, media, 0L)
         }
     }
 
-    private fun start(path: String, clip: UiClip, positionUs: Long): MediaPlayer? {
+    private fun continues(before: UiClip, after: UiClip) =
+        before.sourceId == after.sourceId &&
+            abs(before.startAtUs + before.durationUs - after.startAtUs) <= JOIN_TOLERANCE_US &&
+            abs(before.sourceInUs + before.durationUs - after.sourceInUs) <= JOIN_TOLERANCE_US
+
+    /** Buka file dan seek tanpa menahan UI; mulai sendiri kalau sudah waktunya. */
+    private fun prepare(clip: UiClip, media: List<ImportedMedia>, offsetUs: Long): Voice {
+        val voice = Voice(clip)
+        val item = media.find { it.sourceId == clip.sourceId }
+        val path = item?.localPath
+        if (path == null || item.kind == MediaKind.IMAGE) return voice
         val player = MediaPlayer()
-        return try {
+        try {
             player.setDataSource(path)
-            player.prepare()
-            val offsetMs = (clip.sourceInUs + positionUs - clip.startAtUs) / 1_000L
-            player.seekTo(offsetMs, MediaPlayer.SEEK_CLOSEST)
-            player.start()
-            player
+            player.setOnPreparedListener {
+                it.seekTo((clip.sourceInUs + offsetUs) / 1_000L, MediaPlayer.SEEK_CLOSEST)
+            }
+            player.setOnSeekCompleteListener {
+                voice.ready = true
+                if (voice.playing) it.start()
+            }
+            player.setOnErrorListener { _, what, extra ->
+                Log.w("Montela", "Gagal memutar audio $path ($what, $extra)")
+                true
+            }
+            voice.player = player
+            player.prepareAsync()
         } catch (e: Exception) {
             Log.w("Montela", "Gagal memutar audio $path", e)
             player.release()
-            null
+            voice.player = null
         }
+        return voice
     }
 
     fun stop() {
-        players.values.forEach { it?.release() }
-        players.clear()
+        voices.values.forEach { it.player?.release() }
+        voices.clear()
     }
 }
