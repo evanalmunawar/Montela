@@ -1,5 +1,7 @@
 package my.id.montela.app
 
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -72,7 +74,14 @@ fun TransportBar(viewModel: EditorViewModel) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(formatUs(viewModel.playheadUs), style = MaterialTheme.typography.labelMedium)
+        Row {
+            IconButton(onClick = { viewModel.undo() }, enabled = viewModel.canUndo && !viewModel.isBusy) {
+                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Urungkan")
+            }
+            IconButton(onClick = { viewModel.redo() }, enabled = viewModel.canRedo && !viewModel.isBusy) {
+                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Ulangi")
+            }
+        }
         Row {
             IconButton(onClick = { viewModel.seekTo(0L) }) {
                 Icon(Icons.Filled.SkipPrevious, contentDescription = "Ke awal")
@@ -87,7 +96,10 @@ fun TransportBar(viewModel: EditorViewModel) {
                 Icon(Icons.Filled.SkipNext, contentDescription = "Ke akhir")
             }
         }
-        Text(formatUs(viewModel.durationUs), style = MaterialTheme.typography.labelMedium)
+        Text(
+            formatUs(viewModel.playheadUs) + "\n" + formatUs(viewModel.durationUs),
+            style = MaterialTheme.typography.labelSmall,
+        )
     }
 }
 

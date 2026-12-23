@@ -107,7 +107,10 @@ class ProjectStorage(private val appContext: Context) {
         manifest.put("projectName", projectName)
         manifest.put("projectJson", projectJson)
         manifest.put("importedMedia", mediaArray)
-        manifestFile(id).writeText(manifest.toString())
+        // Tulis ke file sementara dulu supaya manifest tidak rusak kalau app mati di tengah.
+        val temp = File(projectDir(id), "manifest.tmp")
+        temp.writeText(manifest.toString())
+        if (!temp.renameTo(manifestFile(id))) throw java.io.IOException("gagal menulis manifest")
 
         return id
     }

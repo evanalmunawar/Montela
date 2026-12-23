@@ -1,5 +1,8 @@
 package my.id.montela.app
 
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.FirstPage
+import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.ui.Alignment
 import android.os.Bundle
@@ -243,6 +246,10 @@ fun EditorScreen() {
                             )
                         }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            val canCut = viewModel.canCut(selectedClip)
+                            ToolButton(Icons.Filled.FirstPage, "Potong kiri", canCut) { viewModel.cutLeft() }
+                            ToolButton(Icons.Filled.ContentCut, "Belah", canCut) { viewModel.splitAtPlayhead() }
+                            ToolButton(Icons.Filled.LastPage, "Potong kanan", canCut) { viewModel.cutRight() }
                             if (selectedTrack.kind != MediaKind.AUDIO) {
                                 ToolButton(Icons.Filled.Animation, "Transisi") { showTransition = !showTransition }
                                 ToolButton(Icons.Filled.RestartAlt, "Reset posisi", selectedClip.hasCustomTransform) {

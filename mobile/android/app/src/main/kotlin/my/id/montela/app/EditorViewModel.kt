@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -96,12 +98,29 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     private val mediaDir = java.io.File(appContext.filesDir, "montela-media")
     private val audio = AudioPlayback()
 
+    private val prefs = appContext.getSharedPreferences("montela", Context.MODE_PRIVATE)
+    private val saveMutex = Mutex()
+    private var autosaveJob: Job? = null
+
+    private val undoStack = ArrayDeque<List<UiTrack>>()
+    private val redoStack = ArrayDeque<List<UiTrack>>()
+    /** Timeline terakhir yang sudah masuk riwayat. */
+    private var committed: List<UiTrack> = emptyList()
+    private var lastEditMs = 0L
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+
     init {
         // Media sesi lama yang tidak disimpan sudah tidak dirujuk siapa pun.
         mediaDir.deleteRecursively()
         mediaDir.mkdirs()
         renderAtPlayhead()
         refreshSavedProjects()
+        // Lanjutkan project terakhir.
+        val last = prefs.getString("lastProject", null)
+        if (savedProjects.any { it.id == last }) loadProject(last!!)
     }
 
     fun refreshSavedProjects() {
@@ -110,6 +129,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 
     fun renameProject(newName: String) {
         currentProjectName = newName
+        scheduleAutosave()
     }
 
     /**
@@ -122,36 +142,47 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * menyimpan SEMUA bytes di memori sejak awal import.
      */
     fun saveProject() {
+        autosaveJob?.cancel()
         viewModelScope.launch {
-            isBusy = true
-            try {
-                // `engine.projectJson()` membawa field `name` apa adanya dari
-                // konstruksi `MontelaEngine` (lihat `lib.rs::Project::new`) --
-                // TIDAK otomatis ikut [renameProject], karena nama project di
-                // Rust tidak pernah di-set ulang setelah constructor (rename
-                // murni konsep sisi Kotlin/manifest). Override field `name`
-                // di JSON di sini supaya hasil save konsisten dengan nama
-                // yang terakhir dipakai pengguna.
-                val projectJson = withContext(Dispatchers.Default) {
-                    JSONObject(engine.projectJson()).apply { put("name", currentProjectName) }.toString()
-                }
-                val newId = withContext(Dispatchers.IO) {
-                    storage.saveProject(
-                        existingId = currentProjectId,
-                        projectName = currentProjectName,
-                        projectJson = projectJson,
-                        importedMedia = importedMedia,
-                    )
-                }
-                currentProjectId = newId
-                refreshSavedProjects()
-                statusMessage = "Project tersimpan: $currentProjectName"
-            } catch (e: Exception) {
-                Log.e(TAG, "Gagal simpan project", e)
-                statusMessage = "Gagal simpan: ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                isBusy = false
+            if (persist(force = true)) statusMessage = "Project tersimpan: $currentProjectName"
+        }
+    }
+
+    private fun scheduleAutosave() {
+        autosaveJob?.cancel()
+        autosaveJob = viewModelScope.launch {
+            delay(1_000L)
+            persist()
+        }
+    }
+
+    /** Tulis dulu perubahan yang masih menunggu, sebelum ganti project. */
+    private fun flushAutosave() {
+        if (autosaveJob?.isActive != true) return
+        autosaveJob?.cancel()
+        viewModelScope.launch { persist() }
+    }
+
+    /** State diambil sebelum suspend pertama, jadi aman dipanggil tepat sebelum ganti project. */
+    private suspend fun persist(force: Boolean = false): Boolean {
+        if (!force && currentProjectId == null && tracks.all { it.clips.isEmpty() }) return false
+        val id = currentProjectId ?: "proj-${System.currentTimeMillis()}".also { currentProjectId = it }
+        prefs.edit().putString("lastProject", id).apply()
+        val name = currentProjectName
+        val projectJson = JSONObject(toProjectJson()).apply { put("name", name) }.toString()
+        val media = importedMedia
+        return try {
+            saveMutex.withLock {
+                withContext(Dispatchers.IO) { storage.saveProject(id, name, projectJson, media) }
             }
+            refreshSavedProjects()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gagal simpan project", e)
+            statusMessage = "Gagal simpan: ${e.message ?: e.javaClass.simpleName}"
+            false
         }
     }
 
@@ -163,6 +194,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * perlu dilakukan manual, bukan otomatis ikut [MontelaEngine.loadProjectJson]).
      */
     fun loadProject(projectId: String) {
+        flushAutosave()
         viewModelScope.launch {
             isBusy = true
             statusMessage = null
@@ -177,6 +209,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 importedMedia = loaded.importedMedia
                 currentProjectId = projectId
                 currentProjectName = loaded.projectName
+                prefs.edit().putString("lastProject", projectId).apply()
+                resetHistory()
                 selectedClipId = null
                 durationUs = engine.duration()
                 playheadUs = 0L
@@ -195,6 +229,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * dengan timeline kosong daripada membuat instance [MontelaEngine] baru,
      * supaya tidak perlu mengelola siklus hidup dua objek uniffi sekaligus. */
     fun newProject() {
+        flushAutosave()
+        pause()
         engine.loadProjectJson("""{"name":"Montela Project","tracks":[]}""")
         tracks = emptyList()
         importedMedia = emptyList()
@@ -203,12 +239,17 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         currentProjectName = "Montela Project"
         durationUs = 0L
         playheadUs = 0L
+        resetHistory()
+        prefs.edit().remove("lastProject").apply()
         renderAtPlayhead()
     }
 
     fun deleteSavedProject(projectId: String) {
+        if (currentProjectId == projectId) {
+            autosaveJob?.cancel()
+            newProject()
+        }
         storage.deleteProject(projectId)
-        if (currentProjectId == projectId) currentProjectId = null
         refreshSavedProjects()
     }
 
@@ -562,8 +603,91 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         isPlaying = false
     }
 
+    private fun resetHistory() {
+        undoStack.clear()
+        redoStack.clear()
+        committed = tracks
+        canUndo = false
+        canRedo = false
+    }
+
+    /** Perubahan beruntun pada klip yang sama (drag/pinch) digabung jadi satu langkah. */
+    private fun recordHistory() {
+        if (tracks == committed) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val sameClips = clipIds(tracks) == clipIds(committed)
+        if (!(sameClips && now - lastEditMs < 500L && undoStack.isNotEmpty())) {
+            undoStack.addLast(committed)
+            if (undoStack.size > 100) undoStack.removeFirst()
+        }
+        redoStack.clear()
+        committed = tracks
+        lastEditMs = now
+        canUndo = true
+        canRedo = false
+    }
+
+    private fun clipIds(list: List<UiTrack>) = list.flatMap { track -> track.clips.map { it.id } }
+
+    fun undo() = step(undoStack, redoStack)
+
+    fun redo() = step(redoStack, undoStack)
+
+    private fun step(from: ArrayDeque<List<UiTrack>>, to: ArrayDeque<List<UiTrack>>) {
+        if (isBusy || from.isEmpty()) return
+        to.addLast(tracks)
+        tracks = from.removeLast()
+        committed = tracks
+        lastEditMs = 0L
+        canUndo = undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
+        if (selectedClipId !in clipIds(tracks)) selectedClipId = null
+        syncEngineAndRender()
+    }
+
+    /** Klip terpilih bisa dipotong kalau playhead ada di dalamnya (bukan di ujung). */
+    fun canCut(clip: UiClip): Boolean =
+        playheadUs > clip.startAtUs + MIN_CLIP_US && playheadUs < clip.startAtUs + clip.durationUs - MIN_CLIP_US
+
+    /** Belah klip terpilih jadi dua di playhead. */
+    fun splitAtPlayhead() = cut { clip, offset ->
+        listOf(
+            clip.copy(durationUs = offset, transitionOut = null),
+            rightPart(clip, offset).copy(id = "clip-${UUID.randomUUID()}", transitionIn = null),
+        )
+    }
+
+    /** Buang bagian sebelum playhead. */
+    fun cutLeft() = cut { clip, offset -> listOf(rightPart(clip, offset)) }
+
+    /** Buang bagian sesudah playhead. */
+    fun cutRight() = cut { clip, offset -> listOf(clip.copy(durationUs = offset)) }
+
+    private fun rightPart(clip: UiClip, offset: Long) = clip.copy(
+        startAtUs = clip.startAtUs + offset,
+        durationUs = clip.durationUs - offset,
+        sourceInUs = clip.sourceInUs + offset,
+    )
+
+    private fun cut(parts: (UiClip, Long) -> List<UiClip>) {
+        if (isBusy) return
+        pause()
+        val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return
+        val clip = track.clips.first { it.id == selectedClipId }
+        if (!canCut(clip)) return
+        val result = parts(clip, playheadUs - clip.startAtUs)
+        lastEditMs = 0L
+        tracks = tracks.map { t ->
+            if (t.id != track.id) t else t.copy(clips = t.clips.flatMap { if (it.id == clip.id) result else listOf(it) })
+        }
+        selectedClipId = result.last().id
+        syncEngineAndRender()
+    }
+
     private fun syncEngineAndRender() {
         pause()
+        recordHistory()
+        scheduleAutosave()
         try {
             engine.loadProjectJson(toProjectJson())
             durationUs = engine.duration()
@@ -709,3 +833,5 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         statusMessage = null
     }
 }
+
+private const val MIN_CLIP_US = 100_000L
