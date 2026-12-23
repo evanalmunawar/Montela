@@ -49,6 +49,7 @@ import kotlin.math.roundToLong
  * Playhead tetap di tengah; geser = scrub, pinch = zoom. Hanya clip terpilih
  * yang bisa digeser/trim.
  */
+private val SNAP_DISTANCE = 8.dp
 private val TRACK_HEIGHT = 56.dp
 private val TRIM_HANDLE_WIDTH = 20.dp
 private val RULER_HEIGHT = 24.dp
@@ -63,7 +64,7 @@ fun TimelineView(
     playheadUs: Long,
     durationUs: Long,
     onSelectClip: (String?) -> Unit,
-    onMoveClip: (trackId: String, clipId: String, newStartAtUs: Long) -> Unit,
+    onMoveClip: (trackId: String, clipId: String, newStartAtUs: Long, snapUs: Long) -> Unit,
     onTrimClip: (trackId: String, clipId: String, newStartAtUs: Long, newDurationUs: Long, newSourceInUs: Long) -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -140,9 +141,11 @@ private fun TrackRow(
     usToDp: (Long) -> Dp,
     dpPxToUs: (Float) -> Long,
     onSelectClip: (String?) -> Unit,
-    onMoveClip: (trackId: String, clipId: String, newStartAtUs: Long) -> Unit,
+    onMoveClip: (trackId: String, clipId: String, newStartAtUs: Long, snapUs: Long) -> Unit,
     onTrimClip: (trackId: String, clipId: String, newStartAtUs: Long, newDurationUs: Long, newSourceInUs: Long) -> Unit,
 ) {
+    val snapPx = with(LocalDensity.current) { SNAP_DISTANCE.toPx() }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -159,7 +162,7 @@ private fun TrackRow(
                 usToDp = usToDp,
                 dpPxToUs = dpPxToUs,
                 onSelect = { onSelectClip(clip.id) },
-                onMove = { deltaUs -> onMoveClip(track.id, clip.id, clip.startAtUs + deltaUs) },
+                onMove = { startUs -> onMoveClip(track.id, clip.id, startUs, dpPxToUs(snapPx)) },
                 onTrimRight = { deltaUs ->
                     val newDuration = (clip.durationUs + deltaUs).coerceAtLeast(100_000L)
                     onTrimClip(track.id, clip.id, clip.startAtUs, newDuration, clip.sourceInUs)
@@ -190,7 +193,7 @@ private fun ClipBlock(
     usToDp: (Long) -> Dp,
     dpPxToUs: (Float) -> Long,
     onSelect: () -> Unit,
-    onMove: (deltaUs: Long) -> Unit,
+    onMove: (startUs: Long) -> Unit,
     onTrimRight: (deltaUs: Long) -> Unit,
     onTrimLeft: (deltaUs: Long) -> Unit,
 ) {
@@ -200,6 +203,7 @@ private fun ClipBlock(
     val trimRight by rememberUpdatedState(onTrimRight)
     val toUs by rememberUpdatedState(dpPxToUs)
     val select by rememberUpdatedState(onSelect)
+    val startNow by rememberUpdatedState(clip.startAtUs)
 
     val clipColor = when (track.kind) {
         MediaKind.AUDIO -> Color(0xFF4A7C59)
@@ -229,9 +233,13 @@ private fun ClipBlock(
             .then(
                 if (isSelected) {
                     Modifier.pointerInput(clip.id) {
-                        detectDragGestures { change, dragAmount ->
+                        // Posisi yang diminta jari diakumulasi terpisah, supaya
+                        // klip bisa dilepas lagi dari magnet.
+                        var target = 0L
+                        detectDragGestures(onDragStart = { target = startNow }) { change, dragAmount ->
                             change.consume()
-                            move(toUs(dragAmount.x))
+                            target += toUs(dragAmount.x)
+                            move(target)
                         }
                     }
                 } else {

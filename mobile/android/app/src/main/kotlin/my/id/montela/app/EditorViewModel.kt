@@ -443,36 +443,33 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     /** Geser posisi mulai sebuah clip di timeline-nya sendiri (drag horizontal). */
-    fun moveClip(trackId: String, clipId: String, newStartAtUs: Long) {
-        tracks = tracks.map { track ->
-            if (track.id != trackId) return@map track
-            track.copy(clips = track.clips.map { clip ->
-                if (clip.id == clipId) clip.copy(startAtUs = newStartAtUs.coerceAtLeast(0L)) else clip
-            })
-        }
-        syncEngineAndRender()
+    /** Geser klip: tidak bisa menimpa klip lain, dan menempel (magnet) kalau dekat. */
+    fun moveClip(trackId: String, clipId: String, desiredStartUs: Long, snapUs: Long) {
+        val track = tracks.find { it.id == trackId } ?: return
+        val clip = track.clips.find { it.id == clipId } ?: return
+        val start = placeClip(track.clips.filter { it.id != clipId }, desiredStartUs, clip.durationUs, snapUs)
+        if (start == clip.startAtUs) return
+        replaceClip(trackId, clip.copy(startAtUs = start))
     }
 
-    /**
-     * Ubah batas clip lewat drag handle trim di [TimelineView] -- BISA dari
-     * kiri (mengubah [newStartAtUs] & [newSourceInUs] bersamaan) atau kanan
-     * (hanya [newDurationUs] berubah, [newStartAtUs]/[newSourceInUs] sama
-     * dengan nilai lama) tergantung handle mana yang di-drag; logika mana
-     * yang berubah SUDAH dihitung di sisi [TimelineView] (lihat
-     * `TrackRow::onTrimLeft`/`onTrimRight`), fungsi ini cuma menerapkan hasil
-     * akhirnya ke state.
-     */
     fun trimClip(trackId: String, clipId: String, newStartAtUs: Long, newDurationUs: Long, newSourceInUs: Long) {
-        if (newDurationUs <= 0) return
+        val track = tracks.find { it.id == trackId } ?: return
+        val clip = track.clips.find { it.id == clipId } ?: return
+        val others = track.clips.filter { it.id != clipId }
+        // Trim berhenti di tepi klip tetangga.
+        val minStart = others.filter { it.startAtUs < clip.startAtUs }.maxOfOrNull { it.startAtUs + it.durationUs } ?: 0L
+        val maxEnd = others.filter { it.startAtUs > clip.startAtUs }.minOfOrNull { it.startAtUs } ?: Long.MAX_VALUE
+        val overLeft = (minStart - newStartAtUs).coerceAtLeast(0L)
+        val start = newStartAtUs + overLeft
+        val duration = minOf(newDurationUs - overLeft, maxEnd - start)
+        if (duration <= 0L) return
+        replaceClip(trackId, clip.copy(startAtUs = start, durationUs = duration, sourceInUs = newSourceInUs + overLeft))
+    }
+
+    private fun replaceClip(trackId: String, updated: UiClip) {
         tracks = tracks.map { track ->
-            if (track.id != trackId) return@map track
-            track.copy(clips = track.clips.map { clip ->
-                if (clip.id == clipId) {
-                    clip.copy(startAtUs = newStartAtUs, durationUs = newDurationUs, sourceInUs = newSourceInUs)
-                } else {
-                    clip
-                }
-            })
+            if (track.id != trackId) track
+            else track.copy(clips = track.clips.map { if (it.id == updated.id) updated else it })
         }
         syncEngineAndRender()
     }
@@ -558,7 +555,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 
     fun deleteClip(trackId: String, clipId: String) {
         tracks = tracks.map { track ->
-            if (track.id != trackId) track else track.copy(clips = track.clips.filterNot { it.id == clipId })
+            val clip = track.clips.find { it.id == clipId }
+            if (track.id != trackId || clip == null) track
+            else track.copy(clips = replaceAndClose(track.clips, clip, emptyList()))
         }
         if (selectedClipId == clipId) selectedClipId = null
         syncEngineAndRender()
@@ -657,7 +656,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         )
     }
 
-    /** Buang bagian sebelum playhead; sisanya dan klip sesudahnya merapat. */
+    /** Buang bagian sebelum playhead; sisanya dan klip yang menempel ikut merapat. */
     fun cutLeft() {
         val start = tracks.flatMap { it.clips }.find { it.id == selectedClipId }?.startAtUs ?: return
         if (cut(ripple = true) { clip, offset -> listOf(rightPart(clip, offset).copy(startAtUs = clip.startAtUs)) }) {
@@ -665,7 +664,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 
-    /** Buang bagian sesudah playhead; klip sesudahnya merapat. */
+    /** Buang bagian sesudah playhead; klip yang menempel ikut merapat. */
     fun cutRight() {
         cut(ripple = true) { clip, offset -> listOf(clip.copy(durationUs = offset)) }
     }
@@ -676,7 +675,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         sourceInUs = clip.sourceInUs + offset,
     )
 
-    /** [ripple]: geser klip sesudahnya di track yang sama supaya celah tertutup. */
+    /** [ripple]: klip yang menempel di belakang ikut maju menutup celah. */
     private fun cut(ripple: Boolean = false, parts: (UiClip, Long) -> List<UiClip>): Boolean {
         if (isBusy) return false
         pause()
@@ -686,15 +685,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         val result = parts(clip, playheadUs - clip.startAtUs)
         lastEditMs = 0L
         tracks = tracks.map { t ->
-            if (t.id != track.id) return@map t
-            val removed = if (ripple) clip.durationUs - result.sumOf { it.durationUs } else 0L
-            t.copy(clips = t.clips.flatMap {
-                when {
-                    it.id == clip.id -> result
-                    it.startAtUs > clip.startAtUs -> listOf(it.copy(startAtUs = it.startAtUs - removed))
-                    else -> listOf(it)
-                }
-            })
+            if (t.id != track.id) t
+            else if (ripple) t.copy(clips = replaceAndClose(t.clips, clip, result))
+            else t.copy(clips = t.clips.flatMap { if (it.id == clip.id) result else listOf(it) })
         }
         selectedClipId = result.last().id
         syncEngineAndRender()
