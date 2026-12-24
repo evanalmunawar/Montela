@@ -105,6 +105,9 @@ jobs:
     # SDK/NDK, jadi job ini (bukan lokal) yang jadi validator satu-satunya.
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Riwayat commit dipakai untuk changelog update.
+          fetch-depth: 40
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -385,6 +388,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          MONTELA_BUILD: ${{ github.run_number }}
+          MONTELA_CHANNEL: develop
         run: ./gradlew assembleRelease --no-daemon
 
       # `splits.abi` (lihat build.gradle.kts) menghasilkan 1 APK per-ABI di
@@ -408,6 +413,20 @@ jobs:
           # ("Develop build (<sha>)") & `--target`, jadi tidak ada informasi
           # yang hilang.
           zip -j "$OLDPWD/dist/montela-android.zip" *.apk
+          # APK satuan diunduh langsung oleh updater di aplikasi.
+          cp *.apk "$OLDPWD/dist/"
+
+      - name: Info update untuk aplikasi
+        env:
+          BUILD: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          log = subprocess.check_output(["git", "log", "--no-merges", "-30", "--format=%H%x09%s"], text=True)
+          changes = [dict(zip(("sha", "title"), line.split("\t", 1))) for line in log.splitlines()]
+          with open("dist/update.json", "w") as out:
+              json.dump({"build": int(os.environ["BUILD"]), "changes": changes}, out)
+          PY
 
       - uses: actions/upload-artifact@v4
         with:
@@ -434,11 +453,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view develop >/dev/null 2>&1; then
-            gh release upload develop dist/*.zip --clobber
+            gh release upload develop dist/*.zip dist/*.apk --clobber
+            # Terakhir, supaya aplikasi baru melihat versi ini setelah APK-nya ada.
+            gh release upload develop dist/update.json --clobber
             gh release edit develop --title "Develop build (${GITHUB_SHA::7})" --target "$GITHUB_SHA"
           else
             gh release create develop \
-              dist/*.zip \
+              dist/*.zip dist/*.apk dist/update.json \
               --title "Develop build (${GITHUB_SHA::7})" \
               --notes "Build otomatis dari commit terbaru di branch main. Dibuat ulang tiap push, BUKAN release stabil -- lihat commit untuk detail perubahan." \
               --prerelease \

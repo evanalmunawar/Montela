@@ -131,6 +131,7 @@ fun MontelaApp() {
     val context = LocalContext.current
     val viewModel: EditorViewModel = viewModel(factory = remember { EditorViewModelFactory(context.applicationContext) })
     if (viewModel.showHome) HomeScreen(viewModel) else EditorScreen(viewModel)
+    if (BuildConfig.UPDATE_ENABLED) UpdatePrompt()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

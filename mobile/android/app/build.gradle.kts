@@ -24,12 +24,17 @@ android {
         applicationId = "my.id.montela.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0.1"
+        // CI mengisi nomor build (naik terus) dan SHA commit untuk cek update.
+        val build = System.getenv("MONTELA_BUILD")?.toIntOrNull() ?: 1
+        versionCode = build
+        versionName = "0.0.1-dev.$build"
+        buildConfigField("String", "GIT_SHA", "\"${System.getenv("GITHUB_SHA").orEmpty()}\"")
+        buildConfigField("boolean", "UPDATE_ENABLED", (System.getenv("MONTELA_CHANNEL") == "develop").toString())
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
