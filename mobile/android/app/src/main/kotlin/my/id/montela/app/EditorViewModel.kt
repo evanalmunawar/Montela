@@ -582,7 +582,10 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     /** Tambah klip bentuk vektor di playhead, di baris bentuk yang kosong atau baris baru. */
-    fun addShape(preset: ShapePreset) {
+    fun addShape(preset: ShapePreset) = addShapeClip(UiShape(preset.path, stretch = preset.stretch))
+
+    /** [x], [y]: geser dari tengah kanvas, dalam pixel output. */
+    fun addShapeClip(shape: UiShape, x: Double = 0.0, y: Double = 0.0) {
         if (isBusy) return
         pause()
         val start = playheadUs
@@ -598,7 +601,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             sourceId = "shape:$id",
             startAtUs = start,
             durationUs = duration,
-            shape = UiShape(preset.path, stretch = preset.stretch),
+            shape = shape,
+            transformPositionX = x,
+            transformPositionY = y,
         )
         val updated = track.copy(clips = track.clips + clip)
         tracks = if (free != null) tracks.map { if (it.id == track.id) updated else it } else tracks + updated

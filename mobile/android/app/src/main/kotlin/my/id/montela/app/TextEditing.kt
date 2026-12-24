@@ -182,12 +182,12 @@ fun ShapePanel(shape: UiShape, onChange: ((UiShape) -> UiShape) -> Unit) {
         ColorRow("Isi", shape.fill, allowNone = true) { c -> onChange { it.copy(fill = c) } }
         ColorRow("Garis", shape.stroke, allowNone = true) { c -> onChange { it.copy(stroke = c) } }
         if (shape.stroke != null) {
-            LabeledSlider("Tebal garis", shape.strokeWidth, 0.005f..0.2f, percent(shape.strokeWidth)) { v ->
+            LabeledSlider("Tebal garis", shape.strokeWidth, 0.005f..maxOf(0.2f, shape.strokeWidth), percent(shape.strokeWidth)) { v ->
                 onChange { it.copy(strokeWidth = v) }
             }
         }
-        LabeledSlider("Ukuran", shape.size, 0.03f..1.5f, percent(shape.size)) { v -> onChange { it.copy(size = v) } }
-        LabeledSlider("Lebar", shape.stretch, 0.2f..6f, percent(shape.stretch)) { v -> onChange { it.copy(stretch = v) } }
+        LabeledSlider("Ukuran", shape.size, minOf(0.03f, shape.size)..maxOf(1.5f, shape.size), percent(shape.size)) { v -> onChange { it.copy(size = v) } }
+        LabeledSlider("Lebar", shape.stretch, minOf(0.2f, shape.stretch)..maxOf(6f, shape.stretch), percent(shape.stretch)) { v -> onChange { it.copy(stretch = v) } }
         LabeledSlider("Putar", shape.rotation, -180f..180f, "${shape.rotation.roundToInt()}°") { v ->
             onChange { it.copy(rotation = v) }
         }

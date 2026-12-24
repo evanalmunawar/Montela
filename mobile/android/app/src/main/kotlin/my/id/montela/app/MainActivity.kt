@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -187,6 +188,12 @@ fun EditorScreen(viewModel: EditorViewModel) {
     // Pindah klip = kembali ke kotak alat.
     LaunchedEffect(selectedClipId) { panel = null }
 
+    var drawing by remember { mutableStateOf<Drawing?>(null) }
+    fun startDrawing(pen: Boolean) {
+        viewModel.pause()
+        viewModel.selectClip(null)
+        drawing = Drawing(pen, viewModel.outputWidth, viewModel.outputHeight)
+    }
     var showShapes by remember { mutableStateOf(false) }
     if (showShapes) {
         ShapePickerDialog(onDismiss = { showShapes = false }) {
@@ -220,6 +227,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
     BackHandler {
         when {
             viewModel.isRecording -> viewModel.stopVoiceOver()
+            drawing != null -> drawing = null
             showMedia -> showMedia = false
             panel != null && selectedClip != null -> panel = null
             else -> viewModel.goHome()
@@ -271,6 +279,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
                 modifier = Modifier.fillMaxWidth().weight(previewShare).padding(8.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                val ratio = viewModel.outputWidth.toFloat() / viewModel.outputHeight
+                Box(Modifier.aspectRatio(ratio)) {
                 PreviewView(
                     bitmap = viewModel.previewBitmap,
                     aspectRatio = viewModel.outputWidth.toFloat() / viewModel.outputHeight,
@@ -282,6 +292,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
                         { factor -> viewModel.scaleClipTransform(track.id, selectedClipId!!, factor) }
                     },
                 )
+                drawing?.let { DrawingOverlay(it, Modifier.matchParentSize()) }
+                }
                 if (viewModel.isBusy) CircularProgressIndicator()
             }
 
@@ -318,12 +330,22 @@ fun EditorScreen(viewModel: EditorViewModel) {
                     Icon(Icons.Filled.Stop, contentDescription = null)
                     Text(" Stop rekaman  " + formatUs(viewModel.playheadUs))
                 }
-            } else {
+            } else if (drawing == null) {
                 TransportBar(viewModel)
             }
 
             Column(modifier = Modifier.fillMaxWidth().weight(1f - previewShare)) {
-                if (showMedia) {
+                val active = drawing
+                if (active != null) {
+                    DrawingPanel(
+                        active,
+                        onDone = { result ->
+                            drawing = null
+                            result?.let { (shape, x, y) -> viewModel.addShapeClip(shape, x, y) }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else if (showMedia) {
                     MediaPanel(
                         onPick = { showMedia = false; viewModel.importMedia(it) },
                         onBrowseFiles = { showMedia = false; pickFile() },
@@ -353,6 +375,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                 onMedia = { viewModel.pause(); showMedia = true },
                                 onText = { viewModel.pause(); showAddText = true },
                                 onShape = { viewModel.pause(); showShapes = true },
+                                onDraw = { startDrawing(pen = false) },
+                                onPen = { startDrawing(pen = true) },
                                 onRecord = {
                                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                         viewModel.startVoiceOver()

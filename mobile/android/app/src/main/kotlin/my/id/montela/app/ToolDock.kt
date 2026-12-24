@@ -20,7 +20,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Crop
@@ -212,15 +214,24 @@ private fun Segment(
 
 /** Satu tombol + yang membuka pilihan: media, teks, atau rekam suara. */
 @Composable
-fun AddMenu(onMedia: () -> Unit, onText: () -> Unit, onShape: () -> Unit, onRecord: () -> Unit, modifier: Modifier = Modifier) {
+fun AddMenu(onMedia: () -> Unit, onText: () -> Unit, onShape: () -> Unit, onDraw: () -> Unit, onPen: () -> Unit, onRecord: () -> Unit, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (open) {
-                AddOption(Icons.Filled.Mic, "Rekam suara") { open = false; onRecord() }
-                AddOption(Icons.Filled.Category, "Bentuk") { open = false; onShape() }
-                AddOption(Icons.Filled.TextFields, "Teks") { open = false; onText() }
-                AddOption(Icons.Filled.Image, "Media") { open = false; onMedia() }
+                // Dua kolom supaya tetap muat saat timeline sedang pendek.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AddOption(Icons.Filled.Mic, "Rekam suara") { open = false; onRecord() }
+                        AddOption(Icons.Filled.Brush, "Gambar") { open = false; onDraw() }
+                        AddOption(Icons.Filled.Create, "Pen") { open = false; onPen() }
+                    }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AddOption(Icons.Filled.Category, "Bentuk") { open = false; onShape() }
+                        AddOption(Icons.Filled.TextFields, "Teks") { open = false; onText() }
+                        AddOption(Icons.Filled.Image, "Media") { open = false; onMedia() }
+                    }
+                }
             }
             FloatingActionButton(onClick = { open = !open }) {
                 Icon(if (open) Icons.Filled.Close else Icons.Filled.Add, contentDescription = "Tambah")
