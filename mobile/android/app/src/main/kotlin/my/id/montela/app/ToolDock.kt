@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -73,13 +74,17 @@ fun ToolDock(
 ) {
     val kind = viewModel.importedMedia.find { it.sourceId == clip.sourceId }?.kind
     val timed = kind == MediaKind.VIDEO || kind == MediaKind.AUDIO
-    val visual = track.kind == MediaKind.VIDEO
+    val visual = track.kind == MediaKind.VIDEO || track.kind == MediaKind.SHAPE
+    val shape = clip.shape
     val text = clip.text
 
     val tools = buildList {
         if (text != null) {
             add(Tool(Icons.Filled.Edit, "Ubah teks") { onEditText() })
             add(Tool(Icons.Filled.Tune, "Gaya teks") { onPanel("teks") })
+        }
+        if (shape != null) {
+            add(Tool(Icons.Filled.Category, "Bentuk") { onPanel("bentuk") })
         }
         if (timed) {
             add(Tool(Icons.Filled.Speed, "Kecepatan") { onPanel("kecepatan") })
@@ -103,9 +108,10 @@ fun ToolDock(
     // Panel yang tidak berlaku untuk klip ini tidak dibuka.
     val title = when {
         panel == "teks" && text != null -> "Gaya teks"
+        panel == "bentuk" && shape != null -> "Bentuk"
         panel == "kecepatan" && timed -> "Kecepatan"
         panel == "volume" && timed -> "Suara"
-        panel == "bingkai" && visual && text == null -> "Bingkai"
+        panel == "bingkai" && visual && text == null && shape == null -> "Bingkai"
         panel == "efek" && visual -> "Efek"
         panel == "transisi" && track.kind != MediaKind.AUDIO -> "Transisi"
         else -> null
@@ -121,7 +127,7 @@ fun ToolDock(
                 Spacer(Modifier.width(16.dp))
             }
             Text(
-                title ?: text?.content ?: viewModel.importedMedia.find { it.sourceId == clip.sourceId }?.displayName ?: track.name,
+                title ?: text?.content?.replace('\n', ' ') ?: shape?.name ?: viewModel.importedMedia.find { it.sourceId == clip.sourceId }?.displayName ?: track.name,
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
@@ -136,6 +142,7 @@ fun ToolDock(
 
         when (if (title == null) null else panel) {
             "teks" -> if (text != null) TextStylePanel(text, onPickFont = onPickFont, onChange = viewModel::updateText)
+            "bentuk" -> if (shape != null) ShapePanel(shape, viewModel::updateShape)
             "kecepatan" -> SpeedPanel(clip, viewModel::setSpeed)
             "volume" -> VolumePanel(clip, viewModel::updateSelected)
             "bingkai" -> FramePanel(clip.framing, viewModel::setFraming)
@@ -205,12 +212,13 @@ private fun Segment(
 
 /** Satu tombol + yang membuka pilihan: media, teks, atau rekam suara. */
 @Composable
-fun AddMenu(onMedia: () -> Unit, onText: () -> Unit, onRecord: () -> Unit, modifier: Modifier = Modifier) {
+fun AddMenu(onMedia: () -> Unit, onText: () -> Unit, onShape: () -> Unit, onRecord: () -> Unit, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (open) {
                 AddOption(Icons.Filled.Mic, "Rekam suara") { open = false; onRecord() }
+                AddOption(Icons.Filled.Category, "Bentuk") { open = false; onShape() }
                 AddOption(Icons.Filled.TextFields, "Teks") { open = false; onText() }
                 AddOption(Icons.Filled.Image, "Media") { open = false; onMedia() }
             }

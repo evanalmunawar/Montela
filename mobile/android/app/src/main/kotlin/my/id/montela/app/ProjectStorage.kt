@@ -255,6 +255,7 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
                 effects = effectsFromJson(c.optJSONObject("effects")),
                 speed = speedFromJson(c.optJSONObject("speed")),
                 framing = framingFromJson(c.optJSONObject("framing")),
+                shape = shapeFromJson(c.optJSONObject("shape")),
             ).let { parsedClip ->
                 val (px, py, scale) = transformFromJson(c.optJSONObject("transform"))
                 parsedClip.copy(transformPositionX = px, transformPositionY = py, transformScale = scale)
@@ -262,7 +263,8 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
         }
         tracks += UiTrack(
             id = t.getString("id"),
-            kind = kind,
+            // Di engine bentuk ada di baris Video; di UI barisnya sendiri.
+            kind = if (clips.isNotEmpty() && clips.all { it.shape != null }) MediaKind.SHAPE else kind,
             name = t.optString("name", if (kind == MediaKind.AUDIO) "Audio" else "Video"),
             clips = clips,
         )

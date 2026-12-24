@@ -187,6 +187,13 @@ fun EditorScreen(viewModel: EditorViewModel) {
     // Pindah klip = kembali ke kotak alat.
     LaunchedEffect(selectedClipId) { panel = null }
 
+    var showShapes by remember { mutableStateOf(false) }
+    if (showShapes) {
+        ShapePickerDialog(onDismiss = { showShapes = false }) {
+            showShapes = false
+            viewModel.addShape(it)
+        }
+    }
     if (showAddText) {
         TextInputDialog("Tambah teks", "", onDismiss = { showAddText = false }) {
             showAddText = false
@@ -345,6 +352,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                             AddMenu(
                                 onMedia = { viewModel.pause(); showMedia = true },
                                 onText = { viewModel.pause(); showAddText = true },
+                                onShape = { viewModel.pause(); showShapes = true },
                                 onRecord = {
                                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                         viewModel.startVoiceOver()

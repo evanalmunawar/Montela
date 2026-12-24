@@ -188,6 +188,55 @@ pub struct TextLayer {
     /// `None` atau tidak terdaftar = font bawaan (Inter).
     #[serde(default)]
     pub font: Option<String>,
+    /// Garis tepi di belakang huruf.
+    #[serde(default)]
+    pub outline: Option<Stroke>,
+    #[serde(default)]
+    pub shadow: Option<TextShadow>,
+    /// Warna kotak latar di belakang teks.
+    #[serde(default)]
+    pub background: Option<[u8; 4]>,
+    /// Jarak antar huruf, fraksi dari `font_size`.
+    #[serde(default)]
+    pub letter_spacing: f64,
+    /// `true`: rata kiri/kanan mengacu ke blok teks di tengah kanvas, bukan
+    /// ke tepi kanvas.
+    #[serde(default)]
+    pub block: bool,
+}
+
+/// Garis tepi. `width` fraksi dari ukuran huruf atau ukuran bentuk.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Stroke {
+    pub color: [u8; 4],
+    pub width: f64,
+}
+
+/// Bayangan teks; geser dan blur dalam fraksi `font_size`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TextShadow {
+    pub color: [u8; 4],
+    pub dx: f64,
+    pub dy: f64,
+    pub blur: f64,
+}
+
+/// Bentuk vektor, digambar di tengah kanvas.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShapeLayer {
+    /// Data path di kotak 100x100: hanya `M L C Q Z` absolut, dipisah spasi.
+    pub path: String,
+    /// Tinggi bentuk, fraksi dari sisi terpendek kanvas.
+    pub size: f64,
+    /// Perbandingan lebar terhadap tinggi (1.0 = asli).
+    pub stretch: f64,
+    /// Derajat searah jarum jam, di sekitar pusat bentuk.
+    #[serde(default)]
+    pub rotation: f64,
+    #[serde(default)]
+    pub fill: Option<[u8; 4]>,
+    #[serde(default)]
+    pub stroke: Option<Stroke>,
 }
 
 impl TextLayer {
@@ -202,6 +251,11 @@ impl TextLayer {
             bold: false,
             italic: false,
             font: None,
+            outline: None,
+            shadow: None,
+            background: None,
+            letter_spacing: 0.0,
+            block: false,
         }
     }
 }
@@ -315,6 +369,9 @@ pub struct Clip {
     /// Putar 90°, balik, dan potong tepi frame source (video/gambar).
     #[serde(default)]
     pub framing: Option<Framing>,
+    /// Klip bentuk vektor; seperti `text`, tidak punya file sumber.
+    #[serde(default)]
+    pub shape: Option<ShapeLayer>,
 }
 
 /// Perapian frame source. Urutan: putar, balik, lalu potong, jadi tepi
@@ -368,6 +425,7 @@ impl Clip {
             transition_out: None,
             effects: None,
             framing: None,
+            shape: None,
         })
     }
 

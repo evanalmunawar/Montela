@@ -21,6 +21,7 @@
 use crate::effects::{apply_effects, resolve_effects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
+use crate::media::shape::render_shape_layer;
 use crate::media::text::render_text_layer;
 use crate::timeline::{Framing, Clip, Project, TimeUs, Transform};
 use crate::transition::{transition_progress, TransitionIn};
@@ -228,6 +229,16 @@ fn render_clip_frame(
         } else {
             render_text_layer(text_layer, output_size).map_err(CompositeError::Decode)?
         }
+    } else if let Some(shape) = &clip.shape {
+        // Semua ukuran bentuk relatif terhadap kanvas, jadi preview tinggal digambar kecil.
+        let size = if preview_scale != 1.0 && clip.mask.is_none() && clip.effects.is_none() {
+            let shrink = |v: u32| ((v as f64 * preview_scale).round() as u32).max(1);
+            decoded_scale = preview_scale;
+            Dimensions { width: shrink(output_size.width), height: shrink(output_size.height) }
+        } else {
+            output_size
+        };
+        render_shape_layer(shape, size).map_err(CompositeError::Decode)?
     } else {
         let decoder = resolver
             .resolve(&clip.source_id)
@@ -1438,7 +1449,13 @@ mod tests {
             color: [255, 255, 255, 255],
             align: TextAlign::Center,
             bold: false,
-            italic: false,            font: None,
+            italic: false,
+            font: None,
+            outline: None,
+            shadow: None,
+            background: None,
+            letter_spacing: 0.0,
+            block: false,
         };
         track
             .add_clip(Clip::new_text("c1", 0, 1_000, text).unwrap())
@@ -1475,7 +1492,13 @@ mod tests {
             color: [255, 255, 255, 255],
             align: TextAlign::Center,
             bold: false,
-            italic: false,            font: None,
+            italic: false,
+            font: None,
+            outline: None,
+            shadow: None,
+            background: None,
+            letter_spacing: 0.0,
+            block: false,
         };
         top.add_clip(Clip::new_text("c2", 0, 1_000, text).unwrap()).unwrap();
         project.add_track(top);

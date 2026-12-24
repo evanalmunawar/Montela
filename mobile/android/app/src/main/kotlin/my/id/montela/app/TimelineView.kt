@@ -320,6 +320,7 @@ private fun ClipBlock(
         MediaKind.IMAGE -> Color(0xFF5B6FA8)
         MediaKind.VIDEO -> Color(0xFF3D5A80)
         MediaKind.TEXT -> Color(0xFF8B5CF6)
+        MediaKind.SHAPE -> Color(0xFF3B82F6)
     }
     val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
     val clipWidthDp = usToDp(clip.durationUs)
@@ -377,7 +378,7 @@ private fun ClipBlock(
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
-            text = clip.text?.content ?: if (track.kind == MediaKind.AUDIO) "Audio" else "Klip",
+            text = clip.text?.content?.replace('\n', ' ') ?: clip.shape?.name ?: if (track.kind == MediaKind.AUDIO) "Audio" else "Klip",
             modifier = Modifier.padding(start = 8.dp),
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,

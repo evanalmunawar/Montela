@@ -39,7 +39,7 @@ data class ImportedMedia(
     val height: Int = 0,
 )
 
-enum class MediaKind { VIDEO, IMAGE, AUDIO, TEXT }
+enum class MediaKind { VIDEO, IMAGE, AUDIO, TEXT, SHAPE }
 
 /** Efek gambar klip -- field JSON `effects` Rust (`effects.rs::Effects`). */
 data class UiEffects(
@@ -100,78 +100,63 @@ data class UiText(
     val bold: Boolean = true,
     /** Nama keluarga font yang terdaftar di engine; null = bawaan. */
     val font: String? = null,
+    /** "Left" / "Center" / "Right" (`TextAlign` Rust). */
+    val align: String = "Center",
+    /** Jarak antar huruf, garis tepi, dan bayangan: fraksi dari [size]. */
+    val spacing: Float = 0f,
+    val outlineColor: Int? = null,
+    val outlineWidth: Float = 0.06f,
+    val shadowColor: Int? = null,
+    val shadowDistance: Float = 0.06f,
+    val shadowBlur: Float = 0.04f,
+    val background: Int? = null,
 )
 
 internal fun textToJson(text: UiText): org.json.JSONObject {
-    val c = text.color
+    val nothing = org.json.JSONObject.NULL
+    val shadow = text.shadowColor?.let {
+        org.json.JSONObject()
+            .put("color", colorToJson(it))
+            .put("dx", text.shadowDistance.toDouble())
+            .put("dy", text.shadowDistance.toDouble())
+            .put("blur", text.shadowBlur.toDouble())
+    }
     return org.json.JSONObject()
         .put("content", text.content)
         .put("font_size", text.size.toDouble())
-        .put("color", org.json.JSONArray(listOf((c shr 16) and 255, (c shr 8) and 255, c and 255, (c shr 24) and 255)))
-        .put("align", "Center")
+        .put("color", colorToJson(text.color))
+        .put("align", text.align)
         .put("bold", text.bold)
         .put("italic", false)
-        .put("font", text.font ?: org.json.JSONObject.NULL)
+        .put("font", text.font ?: nothing)
+        .put("letter_spacing", text.spacing.toDouble())
+        .put("outline", text.outlineColor?.let { strokeToJson(it, text.outlineWidth) } ?: nothing)
+        .put("shadow", shadow ?: nothing)
+        .put("background", text.background?.let { colorToJson(it) } ?: nothing)
+        .put("block", true)
 }
 
 internal fun textFromJson(json: org.json.JSONObject?): UiText? {
     if (json == null) return null
-    val c = json.getJSONArray("color")
+    val outline = json.optJSONObject("outline")
+    val shadow = json.optJSONObject("shadow")
+    val plain = UiText("", 0f)
     return UiText(
         content = json.getString("content"),
         size = json.getDouble("font_size").toFloat(),
-        color = (c.getInt(3) shl 24) or (c.getInt(0) shl 16) or (c.getInt(1) shl 8) or c.getInt(2),
+        color = colorFromJson(json.getJSONArray("color")) ?: plain.color,
         bold = json.optBoolean("bold"),
         font = if (json.isNull("font")) null else json.getString("font"),
+        align = json.optString("align", "Center"),
+        spacing = json.optDouble("letter_spacing", 0.0).toFloat(),
+        outlineColor = colorFromJson(outline?.optJSONArray("color")),
+        outlineWidth = outline?.optDouble("width")?.toFloat() ?: plain.outlineWidth,
+        shadowColor = colorFromJson(shadow?.optJSONArray("color")),
+        shadowDistance = shadow?.optDouble("dx")?.toFloat() ?: plain.shadowDistance,
+        shadowBlur = shadow?.optDouble("blur")?.toFloat() ?: plain.shadowBlur,
+        background = colorFromJson(json.optJSONArray("background")),
     )
 }
-
-/** Putar, balik, potong tepi -- field JSON `framing` Rust (`timeline.rs::Framing`). */
-data class UiFraming(
-    /** Putaran searah jarum jam dalam kelipatan 90°. */
-    val turns: Int = 0,
-    val flipHorizontal: Boolean = false,
-    val flipVertical: Boolean = false,
-    /** Fraksi yang dibuang dari tiap tepi gambar yang terlihat. */
-    val left: Float = 0f,
-    val top: Float = 0f,
-    val right: Float = 0f,
-    val bottom: Float = 0f,
-) {
-    /** Ukuran frame [width] x [height] sesudah diputar dan dipotong. */
-    fun sizeOf(width: Int, height: Int): Pair<Double, Double> {
-        val (w, h) = if (turns % 2 != 0) height to width else width to height
-        return w * (1.0 - left - right) to h * (1.0 - top - bottom)
-    }
-}
-
-internal fun framingToJson(f: UiFraming): org.json.JSONObject = org.json.JSONObject()
-    .put("quarter_turns", f.turns)
-    .put("flip_horizontal", f.flipHorizontal)
-    .put("flip_vertical", f.flipVertical)
-    .put("crop_left", f.left.toDouble())
-    .put("crop_top", f.top.toDouble())
-    .put("crop_right", f.right.toDouble())
-    .put("crop_bottom", f.bottom.toDouble())
-
-internal fun framingFromJson(json: org.json.JSONObject?): UiFraming {
-    if (json == null) return UiFraming()
-    fun crop(key: String) = json.optDouble(key, 0.0).toFloat()
-    return UiFraming(
-        turns = json.optInt("quarter_turns"),
-        flipHorizontal = json.optBoolean("flip_horizontal"),
-        flipVertical = json.optBoolean("flip_vertical"),
-        left = crop("crop_left"),
-        top = crop("crop_top"),
-        right = crop("crop_right"),
-        bottom = crop("crop_bottom"),
-    )
-}
-
-internal fun speedToJson(speed: Float): org.json.JSONObject = constantValue(speed.toDouble())
-
-internal fun speedFromJson(json: org.json.JSONObject?): Float =
-    json?.optJSONArray("keyframes")?.optJSONObject(0)?.optDouble("value", 1.0)?.toFloat() ?: 1f
 
 /** Satu clip di timeline UI -- posisi & panjangnya di track, bukan state media. */
 data class UiClip(
@@ -207,6 +192,8 @@ data class UiClip(
     /** Kecepatan putar 0.25..4; [durationUs] sudah panjang di timeline. */
     val speed: Float = 1f,
     val framing: UiFraming = UiFraming(),
+    /** Diisi untuk klip bentuk saja. */
+    val shape: UiShape? = null,
 ) {
     /** Panjang bagian file asli yang terpakai oleh [timelineUs] di timeline. */
     fun toSourceUs(timelineUs: Long): Long = (timelineUs * speed.toDouble()).toLong()

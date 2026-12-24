@@ -447,7 +447,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 retriever.release()
             }
         }
-        MediaKind.AUDIO, MediaKind.TEXT -> 0 to 0
+        MediaKind.AUDIO, MediaKind.TEXT, MediaKind.SHAPE -> 0 to 0
     }
 
     /** Skala supaya media pas di kanvas, lalu taruh di tengah. */
@@ -581,6 +581,35 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         syncEngineAndRender()
     }
 
+    /** Tambah klip bentuk vektor di playhead, di baris bentuk yang kosong atau baris baru. */
+    fun addShape(preset: ShapePreset) {
+        if (isBusy) return
+        pause()
+        val start = playheadUs
+        val duration = 3_000_000L
+        val free = tracks.find { track ->
+            track.kind == MediaKind.SHAPE &&
+                track.clips.none { start < it.startAtUs + it.durationUs && it.startAtUs < start + duration }
+        }
+        val track = free ?: UiTrack("track-${UUID.randomUUID()}", MediaKind.SHAPE, "Bentuk")
+        val id = "clip-${UUID.randomUUID()}"
+        val clip = UiClip(
+            id = id,
+            sourceId = "shape:$id",
+            startAtUs = start,
+            durationUs = duration,
+            shape = UiShape(preset.path, stretch = preset.stretch),
+        )
+        val updated = track.copy(clips = track.clips + clip)
+        tracks = if (free != null) tracks.map { if (it.id == track.id) updated else it } else tracks + updated
+        selectedClipId = id
+        syncEngineAndRender()
+    }
+
+    fun updateShape(change: (UiShape) -> UiShape) {
+        updateSelected { clip -> clip.shape?.let { clip.copy(shape = change(it)) } ?: clip }
+    }
+
     /** Ubah properti klip terpilih (volume, efek). */
     fun updateSelected(change: (UiClip) -> UiClip) {
         val track = tracks.find { t -> t.clips.any { it.id == selectedClipId } } ?: return
@@ -671,7 +700,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         val updated = if (left) {
             val previousEnd = others.filter { it.startAtUs < clip.startAtUs }.maxOfOrNull { it.startAtUs + it.durationUs } ?: 0L
             // Video/audio tidak bisa mundur melewati awal file aslinya.
-            val endless = clip.text != null || importedMedia.find { it.sourceId == clip.sourceId }?.kind == MediaKind.IMAGE
+            val endless = clip.text != null || clip.shape != null || importedMedia.find { it.sourceId == clip.sourceId }?.kind == MediaKind.IMAGE
             val minStart = if (endless) previousEnd else maxOf(previousEnd, clip.startAtUs - (clip.sourceInUs / clip.speed.toDouble()).toLong())
             val start = wanted.coerceIn(minStart, maxOf(minStart, end - MIN_CLIP_US))
             clip.copy(
@@ -912,6 +941,11 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         // Teks: pinch mengubah ukuran huruf, supaya tetap tajam dan tetap di tempatnya.
         if (tracks.any { t -> t.kind == MediaKind.TEXT && t.clips.any { it.id == clipId } }) {
             updateText { it.copy(size = (it.size * scaleFactor.toFloat()).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)) }
+            return
+        }
+        // Bentuk: sama, ukurannya yang diubah (tetap di tengah).
+        if (tracks.any { t -> t.clips.any { it.id == clipId && it.shape != null } }) {
+            updateShape { it.copy(size = (it.size * scaleFactor.toFloat()).coerceIn(0.03f, 3f)) }
             return
         }
         tracks = tracks.map { track ->
@@ -1208,6 +1242,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 clip.transitionOut?.let { clipJson.put("transition_out", transitionOutToJson(it)) }
                 if (clip.hasCustomTransform) clipJson.put("transform", transformToJson(clip))
                 clip.text?.let { clipJson.put("text", textToJson(it)) }
+                clip.shape?.let { clipJson.put("shape", shapeToJson(it)) }
                 if (clip.effects != UiEffects()) clipJson.put("effects", effectsToJson(clip.effects))
                 if (clip.speed != 1f) clipJson.put("speed", speedToJson(clip.speed))
                 if (clip.framing != UiFraming()) clipJson.put("framing", framingToJson(clip.framing))
@@ -1230,7 +1265,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * ("Video"/"Audio"/"Text") -- lihat `timeline.rs::TrackKind` (enum unit
      * tanpa `#[serde(rename_all = ...)]`), jadi harus persis match casing-nya. */
     private fun trackKindJsonTag(kind: MediaKind): String = when (kind) {
-        MediaKind.VIDEO, MediaKind.IMAGE -> "Video"
+        MediaKind.VIDEO, MediaKind.IMAGE, MediaKind.SHAPE -> "Video"
         MediaKind.AUDIO -> "Audio"
         MediaKind.TEXT -> "Text"
     }
