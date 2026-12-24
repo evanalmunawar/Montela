@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.foundation.background
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.height
@@ -136,6 +137,7 @@ fun MontelaApp() {
 @Composable
 fun EditorScreen(viewModel: EditorViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     LaunchedEffect(viewModel.statusMessage) {
         viewModel.statusMessage?.let {
@@ -194,6 +196,17 @@ fun EditorScreen(viewModel: EditorViewModel) {
         viewModel.selectClip(null)
         drawing = Drawing(pen, viewModel.outputWidth, viewModel.outputHeight)
     }
+    fun finishDrawing(active: Drawing, result: Triple<UiShape, Double, Double>?) {
+        drawing = null
+        val editing = active.editingId
+        if (editing != null) viewModel.hideFromPreview(null)
+        if (result == null) {
+            if (editing != null) viewModel.selectClip(editing)
+            return
+        }
+        val (shape, x, y) = result
+        if (editing != null) viewModel.replaceShape(editing, shape, x, y) else viewModel.addShapeClip(shape, x, y)
+    }
     var showShapes by remember { mutableStateOf(false) }
     if (showShapes) {
         ShapePickerDialog(onDismiss = { showShapes = false }) {
@@ -227,7 +240,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
     BackHandler {
         when {
             viewModel.isRecording -> viewModel.stopVoiceOver()
-            drawing != null -> drawing = null
+            drawing != null -> drawing?.let { finishDrawing(it, null) }
             showMedia -> showMedia = false
             panel != null && selectedClip != null -> panel = null
             else -> viewModel.goHome()
@@ -339,10 +352,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                 if (active != null) {
                     DrawingPanel(
                         active,
-                        onDone = { result ->
-                            drawing = null
-                            result?.let { (shape, x, y) -> viewModel.addShapeClip(shape, x, y) }
-                        },
+                        onDone = { finishDrawing(active, it) },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else if (showMedia) {
@@ -396,6 +406,17 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                 onPanel = { panel = it },
                                 onEditText = { showEditText = true },
                                 onPickFont = { showFonts = true },
+                                onEditPoints = {
+                                    val edit = editDrawing(selectedClip, viewModel.outputWidth, viewModel.outputHeight)
+                                    if (edit == null) {
+                                        scope.launch { snackbarHostState.showSnackbar("Hasil coretan belum bisa diedit titiknya") }
+                                    } else {
+                                        viewModel.pause()
+                                        viewModel.selectClip(null)
+                                        viewModel.hideFromPreview(selectedClip.id)
+                                        drawing = edit
+                                    }
+                                },
                             )
                         }
                     }

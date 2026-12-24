@@ -611,6 +611,26 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         syncEngineAndRender()
     }
 
+    /** Klip yang disembunyikan dari preview selagi titiknya diedit. */
+    private var hiddenClipId: String? = null
+
+    fun hideFromPreview(clipId: String?) {
+        hiddenClipId = clipId
+        try {
+            engine.loadProjectJson(toProjectJson())
+            renderAtPlayhead()
+        } catch (e: Exception) {
+            Log.e(TAG, "Gagal memuat ulang preview", e)
+        }
+    }
+
+    /** Terapkan hasil edit titik; rotasi dan skala sudah menyatu di path-nya. */
+    fun replaceShape(clipId: String, shape: UiShape, x: Double, y: Double) {
+        lastEditMs = 0L
+        selectedClipId = clipId
+        updateSelected { it.copy(shape = shape, transformPositionX = x, transformPositionY = y, transformScale = 1.0) }
+    }
+
     fun updateShape(change: (UiShape) -> UiShape) {
         updateSelected { clip -> clip.shape?.let { clip.copy(shape = change(it)) } ?: clip }
     }
@@ -1237,6 +1257,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             trackJson.put("name", track.name)
             val clipsJson = JSONArray()
             for (clip in track.clips) {
+                if (clip.id == hiddenClipId) continue
                 val clipJson = JSONObject()
                 clipJson.put("id", clip.id)
                 clipJson.put("source_id", clip.sourceId)

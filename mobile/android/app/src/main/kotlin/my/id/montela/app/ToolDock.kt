@@ -73,6 +73,7 @@ fun ToolDock(
     onPanel: (String?) -> Unit,
     onEditText: () -> Unit,
     onPickFont: () -> Unit,
+    onEditPoints: () -> Unit,
 ) {
     val kind = viewModel.importedMedia.find { it.sourceId == clip.sourceId }?.kind
     val timed = kind == MediaKind.VIDEO || kind == MediaKind.AUDIO
@@ -87,6 +88,7 @@ fun ToolDock(
         }
         if (shape != null) {
             add(Tool(Icons.Filled.Category, "Bentuk") { onPanel("bentuk") })
+            add(Tool(Icons.Filled.Create, "Edit titik") { onEditPoints() })
         }
         if (timed) {
             add(Tool(Icons.Filled.Speed, "Kecepatan") { onPanel("kecepatan") })
