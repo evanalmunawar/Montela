@@ -23,7 +23,7 @@ use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::shape::render_shape_layer;
 use crate::media::text::render_text_layer;
-use crate::timeline::{Framing, Clip, Project, TimeUs, Transform};
+use crate::timeline::{BlendMode, Framing, Clip, Project, TimeUs, Transform};
 use crate::transition::{transition_progress, TransitionIn};
 
 /// Menyediakan akses ke `FrameDecoder` berdasarkan `source_id` sebuah clip.
@@ -152,6 +152,7 @@ impl Compositor {
                                 &prev_faded,
                                 prev_resolved.position_x - prev_anchor_offset.x,
                                 prev_resolved.position_y - prev_anchor_offset.y,
+                                previous.blend,
                             );
                         }
                         // Clip ini sendiri fade-in (progress 0 -> 1), baik
@@ -180,6 +181,7 @@ impl Compositor {
                 &transformed,
                 resolved.position_x - anchor_offset.x,
                 resolved.position_y - anchor_offset.y,
+                clip.blend,
             );
         }
 
@@ -590,11 +592,31 @@ fn blank_canvas(size: Dimensions) -> Frame {
     }
 }
 
+/// Hasil campur satu channel: `s` lapisan atas, `d` lapisan bawah (0..1).
+fn blend_channel(mode: BlendMode, s: f32, d: f32) -> f32 {
+    match mode {
+        BlendMode::Normal => s,
+        BlendMode::Multiply => s * d,
+        BlendMode::Screen => s + d - s * d,
+        BlendMode::Overlay if d <= 0.5 => 2.0 * s * d,
+        BlendMode::Overlay => 1.0 - 2.0 * (1.0 - s) * (1.0 - d),
+        BlendMode::Add => (s + d).min(1.0),
+        BlendMode::Darken => s.min(d),
+        BlendMode::Lighten => s.max(d),
+        BlendMode::SoftLight if s <= 0.5 => d - (1.0 - 2.0 * s) * d * (1.0 - d),
+        BlendMode::SoftLight => {
+            let g = if d <= 0.25 { ((16.0 * d - 12.0) * d + 4.0) * d } else { d.sqrt() };
+            d + (2.0 * s - 1.0) * (g - d)
+        }
+        BlendMode::Difference => (s - d).abs(),
+    }
+}
+
 /// Blend `overlay` ke atas `canvas` memakai alpha blending standar (source-over),
 /// dengan `overlay` diposisikan pada offset (`offset_x`, `offset_y`) relatif
 /// ke pojok kiri-atas canvas (hasil dari `Transform::position_x/y`). Bagian
 /// overlay yang jatuh di luar batas canvas (termasuk offset negatif) diabaikan.
-fn blend_onto(canvas: &mut Frame, overlay: &Frame, offset_x: f64, offset_y: f64) {
+fn blend_onto(canvas: &mut Frame, overlay: &Frame, offset_x: f64, offset_y: f64, mode: BlendMode) {
     let cw = canvas.dimensions.width as i64;
     let ch = canvas.dimensions.height as i64;
     let ow = overlay.dimensions.width as i64;
@@ -621,9 +643,15 @@ fn blend_onto(canvas: &mut Frame, overlay: &Frame, offset_x: f64, offset_y: f64)
                 continue;
             }
 
+            let backdrop = canvas.rgba[dst_idx + 3] as f32 / 255.0;
             for channel in 0..3 {
-                let src_c = overlay.rgba[src_idx + channel] as f32;
+                let mut src_c = overlay.rgba[src_idx + channel] as f32;
                 let dst_c = canvas.rgba[dst_idx + channel] as f32;
+                // Mode campur hanya berlaku sejauh ada lapisan di bawahnya.
+                if mode != BlendMode::Normal {
+                    let mixed = blend_channel(mode, src_c / 255.0, dst_c / 255.0) * 255.0;
+                    src_c += (mixed - src_c) * backdrop;
+                }
                 // source-over: out = src*a + dst*(1-a)
                 canvas.rgba[dst_idx + channel] = (src_c * src_a + dst_c * (1.0 - src_a)).round() as u8;
             }
@@ -1592,5 +1620,21 @@ mod tests {
         let small = Dimensions { width: 4, height: 4 };
         let exported = Compositor::scaled(size, small).render_at(&project, 0, &mut registry).unwrap();
         assert_eq!(exported.rgba, frame.rgba);
+    }
+
+    #[test]
+    fn blend_modes_mix_with_the_layer_below() {
+        assert_eq!(blend_channel(BlendMode::Multiply, 0.5, 0.5), 0.25);
+        assert_eq!(blend_channel(BlendMode::Screen, 0.5, 0.5), 0.75);
+        assert_eq!(blend_channel(BlendMode::SoftLight, 0.5, 0.3), 0.3);
+        let size = Dimensions { width: 1, height: 1 };
+        let pixel = |rgba: [u8; 4]| Frame { dimensions: size, rgba: rgba.to_vec() };
+        let mut canvas = pixel([200, 100, 0, 255]);
+        blend_onto(&mut canvas, &pixel([0, 255, 255, 255]), 0.0, 0.0, BlendMode::Multiply);
+        assert_eq!(canvas.rgba, [0, 100, 0, 255]);
+        // Tanpa lapisan bawah, warna aslinya yang tampil.
+        let mut empty = pixel([0, 0, 0, 0]);
+        blend_onto(&mut empty, &pixel([10, 20, 30, 255]), 0.0, 0.0, BlendMode::Multiply);
+        assert_eq!(empty.rgba, [10, 20, 30, 255]);
     }
 }

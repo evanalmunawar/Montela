@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Animation
@@ -105,6 +107,8 @@ fun ToolDock(
         if (track.kind != MediaKind.AUDIO) {
             add(Tool(Icons.Filled.Animation, "Transisi") { onPanel("transisi") })
             add(Tool(Icons.Filled.OpenWith, "Gerak") { onPanel("gerak") })
+            add(Tool(Icons.Filled.AutoAwesome, "Animasi") { onPanel("animasi") })
+            add(Tool(Icons.Filled.Layers, "Blending") { onPanel("campur") })
         }
         add(Tool(Icons.Filled.ContentCopy, "Duplikat") { viewModel.duplicateClip(clip.id) })
     }
@@ -113,6 +117,8 @@ fun ToolDock(
     val title = when {
         panel == "teks" && text != null -> "Gaya teks"
         panel == "gerak" && track.kind != MediaKind.AUDIO -> "Gerak & posisi"
+        panel == "animasi" && track.kind != MediaKind.AUDIO -> "Animasi"
+        panel == "campur" && track.kind != MediaKind.AUDIO -> "Blending"
         panel == "bentuk" && shape != null -> "Bentuk"
         panel == "kecepatan" && timed -> "Kecepatan"
         panel == "volume" && timed -> "Suara"
@@ -148,6 +154,8 @@ fun ToolDock(
         when (if (title == null) null else panel) {
             "teks" -> if (text != null) TextStylePanel(text, onPickFont = onPickFont, onChange = viewModel::updateText)
             "gerak" -> MotionPanel(viewModel, clip)
+            "animasi" -> AnimPanel(viewModel, clip)
+            "campur" -> BlendPanel(clip.blend) { mode -> viewModel.updateSelected { it.copy(blend = mode) } }
             "bentuk" -> if (shape != null) ShapePanel(shape, viewModel::updateShape)
             "kecepatan" -> SpeedPanel(clip, viewModel::setSpeed)
             "volume" -> VolumePanel(clip, viewModel::updateSelected)

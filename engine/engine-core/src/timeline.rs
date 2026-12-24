@@ -266,9 +266,27 @@ impl TextLayer {
     }
 }
 
+/// Mode campur (rumus W3C compositing).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Add,
+    Darken,
+    Lighten,
+    SoftLight,
+    Difference,
+}
+
 /// Satu potongan media di dalam track.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
+    /// Cara klip ini dicampur dengan lapisan di bawahnya.
+    #[serde(default)]
+    pub blend: BlendMode,
     pub id: Id,
     /// ID ke source media (file video/audio) yang direferensikan clip ini.
     pub source_id: Id,
@@ -416,6 +434,7 @@ impl Clip {
             return Err(TimelineError::InvalidDuration);
         }
         Ok(Self {
+            blend: BlendMode::Normal,
             id: id.into(),
             source_id: source_id.into(),
             start_at,

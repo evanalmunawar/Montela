@@ -246,6 +246,11 @@ data class UiClip(
     val opacity: Double = 1.0,
     /** Penanda animasi, urut waktu. Kosong = diam di posisi dasar. */
     val keys: List<UiKey> = emptyList(),
+    /** Animasi sekali ketuk di awal dan akhir klip. */
+    val animIn: UiAnim? = null,
+    val animOut: UiAnim? = null,
+    /** Nama `BlendMode` di engine. */
+    val blend: String = "Normal",
 ) {
     /** Panjang bagian file asli yang terpakai oleh [timelineUs] di timeline. */
     fun toSourceUs(timelineUs: Long): Long = (timelineUs * speed.toDouble()).toLong()
@@ -269,7 +274,7 @@ data class UiClip(
      * field `transform` perlu ditulis sama sekali ke JSON. */
     val hasCustomTransform: Boolean
         get() = transformPositionX != 0.0 || transformPositionY != 0.0 || transformScale != 1.0 ||
-            rotation != 0.0 || opacity != 1.0 || keys.isNotEmpty()
+            rotation != 0.0 || opacity != 1.0 || keys.isNotEmpty() || animIn != null || animOut != null
 }
 
 /** Mirror `transition.rs::TransitionIn` -- [durationUs] default 500ms kalau

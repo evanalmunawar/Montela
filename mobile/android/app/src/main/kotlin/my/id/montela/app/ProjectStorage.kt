@@ -259,12 +259,16 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
             ).let { parsedClip ->
                 val (px, py, scale) = transformFromJson(c.optJSONObject("transform"))
                 parsedClip.copy(
-                    transformPositionX = px,
-                    transformPositionY = py,
-                    transformScale = scale,
                     rotation = c.optDouble("ui_rotation", 0.0),
                     opacity = c.optDouble("ui_opacity", 1.0),
                     keys = keysFromJson(c.optJSONArray("ui_keys")),
+                    // Posisi dasar disimpan sendiri: kurva `transform` sudah berisi animasi.
+                    transformPositionX = c.optDouble("ui_x", px),
+                    transformPositionY = c.optDouble("ui_y", py),
+                    transformScale = c.optDouble("ui_scale", scale),
+                    animIn = animFromJson(c.optJSONObject("ui_anim_in")),
+                    animOut = animFromJson(c.optJSONObject("ui_anim_out")),
+                    blend = c.optString("blend", "Normal"),
                 )
             }
         }

@@ -666,6 +666,31 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         clip.withPose(offset, change(clip.poseAt(offset)))
     }
 
+    /** Pasang animasi masuk/keluar lalu putar bagian itu sebagai contoh. */
+    fun setAnim(clipId: String, entering: Boolean, anim: UiAnim?) {
+        pause()
+        updateClip(clipId) { if (entering) it.copy(animIn = anim) else it.copy(animOut = anim) }
+        val clip = tracks.flatMap { it.clips }.find { it.id == clipId } ?: return
+        if (anim == null) return
+        val length = clip.animLength(anim)
+        seekTo(clip.startAtUs + if (entering) 0L else clip.durationUs - length)
+        togglePlay()
+    }
+
+    fun setAnimDuration(clipId: String, entering: Boolean, durationUs: Long) = updateClip(clipId) {
+        if (entering) it.copy(animIn = it.animIn?.copy(durationUs = durationUs))
+        else it.copy(animOut = it.animOut?.copy(durationUs = durationUs))
+    }
+
+    /** Ubah animasi jadi penanda biasa supaya bisa diedit satu per satu. */
+    fun bakeAnim(clipId: String) {
+        lastEditMs = 0L
+        updateClip(clipId) { clip ->
+            val (w, h) = frameSize(clip)
+            clip.baked(w, h, outputWidth.toDouble(), outputHeight.toDouble())
+        }
+    }
+
     fun toggleKey(clipId: String) {
         pause()
         lastEditMs = 0L
@@ -1044,7 +1069,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     fun resetClipTransform(clipId: String) {
         lastEditMs = 0L
         updateClip(clipId) { clip ->
-            val still = clip.copy(keys = emptyList(), rotation = 0.0, opacity = 1.0)
+            val still = clip.copy(keys = emptyList(), rotation = 0.0, opacity = 1.0, animIn = null, animOut = null)
             fitToCanvas(still, importedMedia.find { it.sourceId == clip.sourceId })
         }
     }
@@ -1190,8 +1215,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     /** Belah klip terpilih jadi dua di playhead. */
     fun splitAtPlayhead() = cut { clip, offset ->
         listOf(
-            clip.copy(durationUs = offset, transitionOut = null, fadeOutUs = 0L),
-            rightPart(clip, offset).copy(id = "clip-${UUID.randomUUID()}", transitionIn = null, fadeInUs = 0L),
+            clip.copy(durationUs = offset, transitionOut = null, fadeOutUs = 0L, animOut = null),
+            rightPart(clip, offset).copy(id = "clip-${UUID.randomUUID()}", transitionIn = null, fadeInUs = 0L, animIn = null),
         )
     }
 
@@ -1205,7 +1230,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 
     /** Buang bagian sesudah playhead; klip yang menempel ikut merapat. */
     fun cutRight() {
-        cut(ripple = true) { clip, offset -> listOf(clip.copy(durationUs = offset)) }
+        cut(ripple = true) { clip, offset -> listOf(clip.copy(durationUs = offset, animOut = null)) }
     }
 
     private fun rightPart(clip: UiClip, offset: Long) = clip.copy(
@@ -1213,6 +1238,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         durationUs = clip.durationUs - offset,
         sourceInUs = clip.sourceInUs + clip.toSourceUs(offset),
         keys = clip.keys.shifted(offset),
+        animIn = null,
     )
 
     /** [ripple]: klip yang menempel di belakang ikut maju menutup celah. */
@@ -1315,11 +1341,19 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 clip.transitionIn?.let { clipJson.put("transition_in", transitionInToJson(it)) }
                 clip.transitionOut?.let { clipJson.put("transition_out", transitionOutToJson(it)) }
                 if (clip.hasCustomTransform) {
-                    clipJson.put("transform", transformToJson(clip))
+                    val (frameW, frameH) = frameSize(clip)
+                    val moved = clip.baked(frameW, frameH, outputWidth.toDouble(), outputHeight.toDouble())
+                    clipJson.put("transform", transformToJson(moved))
+                    clipJson.put("ui_x", clip.transformPositionX)
+                    clipJson.put("ui_y", clip.transformPositionY)
+                    clipJson.put("ui_scale", clip.transformScale)
+                    clip.animIn?.let { clipJson.put("ui_anim_in", animToJson(it)) }
+                    clip.animOut?.let { clipJson.put("ui_anim_out", animToJson(it)) }
                     clipJson.put("ui_rotation", clip.rotation)
                     clipJson.put("ui_opacity", clip.opacity)
                     clipJson.put("ui_keys", keysToJson(clip.keys))
                 }
+                if (clip.blend != "Normal") clipJson.put("blend", clip.blend)
                 clip.text?.let { clipJson.put("text", textToJson(it)) }
                 clip.shape?.let { clipJson.put("shape", shapeToJson(it)) }
                 if (clip.effects != UiEffects()) clipJson.put("effects", effectsToJson(clip.effects))
