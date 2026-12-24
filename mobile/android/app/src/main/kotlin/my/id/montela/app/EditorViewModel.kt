@@ -16,7 +16,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.nio.ByteBuffer
 import java.util.UUID
+import kotlin.math.cos
 import kotlin.math.roundToLong
+import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -628,7 +630,83 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     fun replaceShape(clipId: String, shape: UiShape, x: Double, y: Double) {
         lastEditMs = 0L
         selectedClipId = clipId
-        updateSelected { it.copy(shape = shape, transformPositionX = x, transformPositionY = y, transformScale = 1.0) }
+        // Bentuk selalu di tengah frame-nya, jadi geseran pusatnya dipindah ke posisi klip.
+        updateSelected { clip ->
+            clip.copy(shape = shape).mapPoses { pose ->
+                val angle = Math.toRadians(pose.rotation)
+                pose.copy(
+                    x = pose.x + pose.scale * (x * cos(angle) - y * sin(angle)),
+                    y = pose.y + pose.scale * (x * sin(angle) + y * cos(angle)),
+                )
+            }
+        }
+    }
+
+    /** Ukuran frame klip sebelum di-scale: teks dan bentuk selebar kanvas. */
+    fun frameSize(clip: UiClip): Pair<Double, Double> {
+        val canvas = outputWidth.toDouble() to outputHeight.toDouble()
+        if (clip.text != null || clip.shape != null) return canvas
+        val media = importedMedia.find { it.sourceId == clip.sourceId } ?: return canvas
+        if (media.width <= 0 || media.height <= 0) return canvas
+        return clip.framing.sizeOf(media.width, media.height)
+    }
+
+    private fun localOffset(clip: UiClip) = (playheadUs - clip.startAtUs).coerceIn(0L, clip.durationUs)
+
+    private fun updateClip(clipId: String, change: (UiClip) -> UiClip) {
+        val track = tracks.find { t -> t.clips.any { it.id == clipId } } ?: return
+        val clip = track.clips.first { it.id == clipId }
+        val updated = change(clip)
+        if (updated != clip) replaceClip(track.id, updated)
+    }
+
+    /** Ubah posisi klip pada waktu playhead. */
+    fun setPose(clipId: String, change: (Pose) -> Pose) = updateClip(clipId) { clip ->
+        val offset = localOffset(clip)
+        clip.withPose(offset, change(clip.poseAt(offset)))
+    }
+
+    fun toggleKey(clipId: String) {
+        pause()
+        lastEditMs = 0L
+        updateClip(clipId) { it.toggleKey(localOffset(it)) }
+    }
+
+    fun setKeySmooth(clipId: String, smooth: Boolean) = updateClip(clipId) { clip ->
+        val index = clip.keyIndexAt(localOffset(clip))
+        clip.copy(keys = clip.keys.mapIndexed { i, key -> if (i == index) key.copy(smooth = smooth) else key })
+    }
+
+    fun jumpKey(clipId: String, forward: Boolean) {
+        val clip = tracks.flatMap { it.clips }.find { it.id == clipId } ?: return
+        val times = clip.keys.map { clip.startAtUs + it.atUs }
+            .filter { it in clip.startAtUs..clip.startAtUs + clip.durationUs }
+        val target = if (forward) times.firstOrNull { it > playheadUs + KEY_SNAP_US }
+        else times.lastOrNull { it < playheadUs - KEY_SNAP_US }
+        target?.let { seekTo(it) }
+    }
+
+    /** Salinan klip tepat sesudahnya; kalau di situ terisi, di baris baru. */
+    fun duplicateClip(clipId: String) {
+        if (isBusy) return
+        pause()
+        val track = tracks.find { t -> t.clips.any { it.id == clipId } } ?: return
+        val clip = track.clips.first { it.id == clipId }
+        val id = "clip-${UUID.randomUUID()}"
+        val start = clip.startAtUs + clip.durationUs
+        val sourceId = if (clip.text != null) "text:$id" else if (clip.shape != null) "shape:$id" else clip.sourceId
+        val copy = clip.copy(id = id, sourceId = sourceId, startAtUs = start, transitionIn = null)
+        val free = track.clips.none { start < it.startAtUs + it.durationUs && it.startAtUs < start + clip.durationUs }
+        lastEditMs = 0L
+        tracks = tracks.flatMap { t ->
+            when {
+                t.id != track.id -> listOf(t)
+                free -> listOf(t.copy(clips = t.clips + copy))
+                else -> listOf(t, UiTrack("track-${UUID.randomUUID()}", t.kind, t.name, listOf(copy)))
+            }
+        }
+        selectedClipId = id
+        syncEngineAndRender()
     }
 
     fun updateShape(change: (UiShape) -> UiShape) {
@@ -654,7 +732,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         if (speed == clip.speed) return
         pause()
         val duration = (clip.durationUs * (clip.speed.toDouble() / speed)).roundToLong().coerceAtLeast(MIN_CLIP_US)
-        val updated = clip.copy(speed = speed, durationUs = duration)
+        val ratio = duration.toDouble() / clip.durationUs
+        val keys = clip.keys.map { it.copy(atUs = (it.atUs * ratio).roundToLong()) }
+        val updated = clip.copy(speed = speed, durationUs = duration, keys = keys)
         lastEditMs = 0L
         val clips = pushOverlaps(replaceAndClose(track.clips, clip, listOf(updated)))
         tracks = tracks.map { if (it.id == track.id) it.copy(clips = clips) else it }
@@ -732,6 +812,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 startAtUs = start,
                 durationUs = end - start,
                 sourceInUs = (clip.sourceInUs + clip.toSourceUs(start - clip.startAtUs)).coerceAtLeast(0L),
+                keys = clip.keys.shifted(start - clip.startAtUs),
             )
         } else {
             val maxEnd = others.filter { it.startAtUs > clip.startAtUs }.minOfOrNull { it.startAtUs } ?: Long.MAX_VALUE
@@ -942,64 +1023,30 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * mengganti absolut, supaya drag terasa seperti menggeser gambar yang ada.
      */
     fun moveClipTransform(trackId: String, clipId: String, deltaX: Double, deltaY: Double) {
-        tracks = tracks.map { track ->
-            if (track.id != trackId) return@map track
-            track.copy(clips = track.clips.map { clip ->
-                if (clip.id == clipId) {
-                    clip.copy(
-                        transformPositionX = clip.transformPositionX + deltaX,
-                        transformPositionY = clip.transformPositionY + deltaY,
-                    )
-                } else {
-                    clip
-                }
-            })
-        }
-        syncEngineAndRender()
+        setPose(clipId) { it.copy(x = it.x + deltaX, y = it.y + deltaY) }
     }
 
-    /** Ubah skala clip (pinch di [PreviewView]) dengan mengalikan skala SAAT
-     * INI dengan [scaleFactor] (bukan menimpa absolut -- sama alasan seperti
-     * [moveClipTransform]), dibatasi ke rentang wajar (10%-500%) supaya clip
-     * tidak bisa "hilang" (scale ~0) atau pecah ekstrem. */
+    /** Cubit di preview: ubah ukuran dengan pusat tetap. */
     fun scaleClipTransform(trackId: String, clipId: String, scaleFactor: Double) {
-        // Teks: pinch mengubah ukuran huruf, supaya tetap tajam dan tetap di tempatnya.
-        if (tracks.any { t -> t.kind == MediaKind.TEXT && t.clips.any { it.id == clipId } }) {
+        val clip = tracks.flatMap { it.clips }.find { it.id == clipId } ?: return
+        // Teks/bentuk yang belum beranimasi: ukuran huruf/bentuknya yang diubah, supaya tetap tajam.
+        if (clip.keys.isEmpty() && clip.text != null) {
             updateText { it.copy(size = (it.size * scaleFactor.toFloat()).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)) }
-            return
-        }
-        // Bentuk: sama, ukurannya yang diubah (tetap di tengah).
-        if (tracks.any { t -> t.clips.any { it.id == clipId && it.shape != null } }) {
+        } else if (clip.keys.isEmpty() && clip.shape != null) {
             updateShape { it.copy(size = (it.size * scaleFactor.toFloat()).coerceIn(0.03f, 3f)) }
-            return
+        } else {
+            val (width, height) = frameSize(clip)
+            setPose(clipId) { it.scaled((it.scale * scaleFactor).coerceIn(0.02, 8.0), width, height) }
         }
-        tracks = tracks.map { track ->
-            if (track.id != trackId) return@map track
-            track.copy(clips = track.clips.map { clip ->
-                if (clip.id == clipId) {
-                    val newScale = (clip.transformScale * scaleFactor).coerceIn(0.05, 8.0)
-                    clip.copy(transformScale = newScale)
-                } else {
-                    clip
-                }
-            })
-        }
-        syncEngineAndRender()
     }
 
-    /** Kembalikan transform clip terpilih ke identity (posisi 0,0, skala 1.0). */
-    fun resetClipTransform(trackId: String, clipId: String) {
-        tracks = tracks.map { track ->
-            if (track.id != trackId) return@map track
-            track.copy(clips = track.clips.map { clip ->
-                if (clip.id == clipId) {
-                    fitToCanvas(clip, importedMedia.find { it.sourceId == clip.sourceId })
-                } else {
-                    clip
-                }
-            })
+    /** Hapus animasi, putaran, dan transparansi; klip dipaskan lagi ke kanvas. */
+    fun resetClipTransform(clipId: String) {
+        lastEditMs = 0L
+        updateClip(clipId) { clip ->
+            val still = clip.copy(keys = emptyList(), rotation = 0.0, opacity = 1.0)
+            fitToCanvas(still, importedMedia.find { it.sourceId == clip.sourceId })
         }
-        syncEngineAndRender()
     }
 
     fun deleteClip(trackId: String, clipId: String) {
@@ -1165,6 +1212,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         startAtUs = clip.startAtUs + offset,
         durationUs = clip.durationUs - offset,
         sourceInUs = clip.sourceInUs + clip.toSourceUs(offset),
+        keys = clip.keys.shifted(offset),
     )
 
     /** [ripple]: klip yang menempel di belakang ikut maju menutup celah. */
@@ -1266,7 +1314,12 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 clipJson.put("source_in", clip.sourceInUs)
                 clip.transitionIn?.let { clipJson.put("transition_in", transitionInToJson(it)) }
                 clip.transitionOut?.let { clipJson.put("transition_out", transitionOutToJson(it)) }
-                if (clip.hasCustomTransform) clipJson.put("transform", transformToJson(clip))
+                if (clip.hasCustomTransform) {
+                    clipJson.put("transform", transformToJson(clip))
+                    clipJson.put("ui_rotation", clip.rotation)
+                    clipJson.put("ui_opacity", clip.opacity)
+                    clipJson.put("ui_keys", keysToJson(clip.keys))
+                }
                 clip.text?.let { clipJson.put("text", textToJson(it)) }
                 clip.shape?.let { clipJson.put("shape", shapeToJson(it)) }
                 if (clip.effects != UiEffects()) clipJson.put("effects", effectsToJson(clip.effects))

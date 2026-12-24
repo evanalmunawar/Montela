@@ -104,6 +104,10 @@ pub struct Transform {
     /// Titik anchor vertikal, sama aturannya seperti `anchor_x`.
     #[serde(default = "default_anchor")]
     pub anchor_y: AnimatedValue<f64>,
+    /// `true`: rotasi mengelilingi pusat frame, sementara `position_x/y` tetap
+    /// berarti pojok kiri-atas frame sebelum diputar (`anchor_*` diabaikan).
+    #[serde(default)]
+    pub center_pivot: bool,
 }
 
 fn default_rotation() -> AnimatedValue<f64> {
@@ -128,6 +132,7 @@ impl Transform {
             rotation: AnimatedValue::constant(0.0),
             anchor_x: AnimatedValue::constant(0.0),
             anchor_y: AnimatedValue::constant(0.0),
+            center_pivot: false,
         }
     }
 }
@@ -152,6 +157,7 @@ impl Transform {
             rotation: self.rotation.split_at(split_at),
             anchor_x: self.anchor_x.split_at(split_at),
             anchor_y: self.anchor_y.split_at(split_at),
+            center_pivot: self.center_pivot,
         }
     }
 }

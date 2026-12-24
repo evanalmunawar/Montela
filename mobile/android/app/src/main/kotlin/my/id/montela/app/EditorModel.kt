@@ -241,6 +241,11 @@ data class UiClip(
     val framing: UiFraming = UiFraming(),
     /** Diisi untuk klip bentuk saja. */
     val shape: UiShape? = null,
+    /** Derajat searah jarum jam, di sekitar pusat klip. */
+    val rotation: Double = 0.0,
+    val opacity: Double = 1.0,
+    /** Penanda animasi, urut waktu. Kosong = diam di posisi dasar. */
+    val keys: List<UiKey> = emptyList(),
 ) {
     /** Panjang bagian file asli yang terpakai oleh [timelineUs] di timeline. */
     fun toSourceUs(timelineUs: Long): Long = (timelineUs * speed.toDouble()).toLong()
@@ -263,7 +268,8 @@ data class UiClip(
      * Rust) -- dipakai [EditorViewModel.toProjectJson] untuk memutuskan apakah
      * field `transform` perlu ditulis sama sekali ke JSON. */
     val hasCustomTransform: Boolean
-        get() = transformPositionX != 0.0 || transformPositionY != 0.0 || transformScale != 1.0
+        get() = transformPositionX != 0.0 || transformPositionY != 0.0 || transformScale != 1.0 ||
+            rotation != 0.0 || opacity != 1.0 || keys.isNotEmpty()
 }
 
 /** Mirror `transition.rs::TransitionIn` -- [durationUs] default 500ms kalau
@@ -316,42 +322,6 @@ internal fun transitionOutFromJson(json: org.json.JSONObject?): TransitionOutKin
     if (json == null) return null
     json.optJSONObject("FadeToBlack")?.let { return TransitionOutKind.FadeToBlack(it.optLong("duration", 500_000L)) }
     return null
-}
-
-/**
- * Bangun field JSON `transform` (lihat `timeline.rs::Transform`) dari nilai
- * posisi/scale dasar [UiClip] -- opacity/rotation/anchor TIDAK diekspos UI
- * mobile dasar ini, jadi dikirim sebagai `AnimatedValue` konstan dengan nilai
- * identity (opacity 1.0, rotation 0.0, anchor 0.0) persis seperti
- * `Transform::identity()` Rust, supaya field itu tidak hilang/berubah kalau
- * project yang sama nanti dibuka di web/desktop (yang MUNGKIN sudah
- * menambahkan rotation/opacity custom -- tapi ini editor mobile dasar belum
- * membaca kembali nilai itu dari JSON saat load, lihat [parseTracksFromProjectJson],
- * jadi SEMENTARA rotation/opacity/anchor custom dari platform lain akan
- * TERTIMPA identity kalau clip itu di-drag/scale lagi di mobile -- batasan
- * yang disengaja untuk scope "dasar", bukan bug).
- *
- * `AnimatedValue<T>` Rust (lihat `keyframe.rs`) selalu berbentuk
- * `{"keyframes": [{"at": TimeUs, "value": T, "easing": "Linear"|...}]}` --
- * satu keyframe konstan di `at: 0` setara "tidak dianimasikan", sama seperti
- * `AnimatedValue::constant(value)` Rust.
- */
-internal fun transformToJson(clip: UiClip): org.json.JSONObject {
-    fun constantAnimated(value: Double): org.json.JSONObject {
-        val keyframe = org.json.JSONObject()
-            .put("at", 0L)
-            .put("value", value)
-            .put("easing", "Linear")
-        return org.json.JSONObject().put("keyframes", org.json.JSONArray().put(keyframe))
-    }
-    return org.json.JSONObject()
-        .put("opacity", constantAnimated(1.0))
-        .put("position_x", constantAnimated(clip.transformPositionX))
-        .put("position_y", constantAnimated(clip.transformPositionY))
-        .put("scale", constantAnimated(clip.transformScale))
-        .put("rotation", constantAnimated(0.0))
-        .put("anchor_x", constantAnimated(0.0))
-        .put("anchor_y", constantAnimated(0.0))
 }
 
 /** Baca balik nilai konstan pertama sebuah `AnimatedValue` JSON -- cukup

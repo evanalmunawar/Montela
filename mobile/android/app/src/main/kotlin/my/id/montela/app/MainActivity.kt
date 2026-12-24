@@ -407,7 +407,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                 onEditText = { showEditText = true },
                                 onPickFont = { showFonts = true },
                                 onEditPoints = {
-                                    val edit = editDrawing(selectedClip, viewModel.outputWidth, viewModel.outputHeight)
+                                    val offset = (viewModel.playheadUs - selectedClip.startAtUs).coerceIn(0L, selectedClip.durationUs)
+                                    val edit = editDrawing(selectedClip, viewModel.outputWidth, viewModel.outputHeight, offset)
                                     if (edit == null) {
                                         scope.launch { snackbarHostState.showSnackbar("Hasil coretan belum bisa diedit titiknya") }
                                     } else {

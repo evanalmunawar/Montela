@@ -298,6 +298,14 @@ fn render_clip_frame(
     resolved.scale *= preview_scale;
     // Bagian yang sudah dikecilkan decoder tidak dikecilkan lagi.
     resolved.scale /= decoded_scale;
+    if clip.transform.center_pivot {
+        // Pusat frame yang sudah di-scale jadi titik putar; posisinya digeser
+        // setengah ukuran supaya `position_x/y` tetap berarti pojok kiri-atas.
+        resolved.anchor_x = 0.5;
+        resolved.anchor_y = 0.5;
+        resolved.position_x += with_effects.dimensions.width as f64 * resolved.scale / 2.0;
+        resolved.position_y += with_effects.dimensions.height as f64 * resolved.scale / 2.0;
+    }
     let (transformed, anchor_offset) = apply_transform(&with_effects, &resolved);
     Ok((transformed, resolved, anchor_offset))
 }

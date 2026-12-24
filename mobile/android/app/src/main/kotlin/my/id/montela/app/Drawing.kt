@@ -54,7 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -82,6 +82,8 @@ class Drawing(
     val original: UiShape? = null,
     /** Tebal garis bentuk yang diedit, dalam pixel output. */
     private val originalLine: Float = 0f,
+    /** Posisi klip yang diedit; titik disimpan di koordinat frame-nya. */
+    val view: Pose = Pose(),
 ) {
     val strokes = mutableStateListOf<List<Offset>>()
     var current by mutableStateOf<List<Offset>>(emptyList())
@@ -145,7 +147,15 @@ class Drawing(
     }
 
     /** Geser titik atau gagang terpilih. */
-    fun drag(delta: Offset) {
+    fun drag(screenDelta: Offset) {
+        // Geseran layar dibawa ke koordinat frame (balik putaran dan ukuran klip).
+        val angle = Math.toRadians(-view.rotation)
+        val cos = kotlin.math.cos(angle).toFloat()
+        val sin = kotlin.math.sin(angle).toFloat()
+        val delta = Offset(
+            screenDelta.x * cos - screenDelta.y * sin,
+            screenDelta.x * sin + screenDelta.y * cos,
+        ) / view.scale.toFloat()
         val (i, kind) = selected
         val node = nodes.getOrNull(i) ?: return
         nodes[i] = when (kind) {
@@ -282,25 +292,23 @@ class Drawing(
 }
 
 /**
- * Siapkan edit titik untuk klip bentuk: titiknya dipindah ke koordinat kanvas
- * persis seperti yang tampil. null kalau bentuknya tidak bisa diedit (coretan).
+ * Siapkan edit titik untuk klip bentuk, pada posisinya di [offsetUs]. null
+ * kalau bentuknya tidak bisa diedit (coretan).
  */
-fun editDrawing(clip: UiClip, width: Int, height: Int): Drawing? {
+fun editDrawing(clip: UiClip, width: Int, height: Int, offsetUs: Long): Drawing? {
     val shape = clip.shape ?: return null
     val box = shape.size * minOf(width, height)
-    val scale = clip.transformScale.toFloat()
     val angle = Math.toRadians(shape.rotation.toDouble())
     val cos = kotlin.math.cos(angle).toFloat()
     val sin = kotlin.math.sin(angle).toFloat()
-    val position = Offset(clip.transformPositionX.toFloat(), clip.transformPositionY.toFloat())
     val center = Offset(width / 2f, height / 2f)
     val parsed = parseNodes(shape.path) {
         val x = (it.x - 50f) * box * shape.stretch / 100f
         val y = (it.y - 50f) * box / 100f
-        position + (center + Offset(x * cos - y * sin, x * sin + y * cos)) * scale
+        center + Offset(x * cos - y * sin, x * sin + y * cos)
     } ?: return null
     if (parsed.first.size > 60) return null
-    return Drawing(true, width, height, clip.id, shape, shape.strokeWidth * box * scale).apply {
+    return Drawing(true, width, height, clip.id, shape, shape.strokeWidth * box, clip.poseAt(offsetUs)).apply {
         load(parsed.first, parsed.second)
         color = shape.fill ?: shape.stroke ?: color
     }
@@ -339,7 +347,14 @@ fun DrawingOverlay(drawing: Drawing, modifier: Modifier = Modifier) {
         val ratio = size.width / drawing.width
         val data = drawing.path { it }
         val original = drawing.original
-        scale(ratio, pivot = Offset.Zero) {
+        val view = drawing.view
+        val zoom = view.scale.toFloat()
+        withTransform({
+            scale(ratio, ratio, pivot = Offset.Zero)
+            translate(view.x.toFloat(), view.y.toFloat())
+            scale(zoom, zoom, pivot = Offset.Zero)
+            rotate(view.rotation.toFloat(), pivot = Offset(drawing.width / 2f, drawing.height / 2f))
+        }) {
             if (data.isNotEmpty()) {
                 val path = PathParser().parsePathString(data).toPath()
                 if (drawing.filled) drawPath(path, Color(original?.fill ?: drawing.color))
@@ -349,8 +364,8 @@ fun DrawingOverlay(drawing: Drawing, modifier: Modifier = Modifier) {
                 }
             }
             if (drawing.pen) {
-                val dot = 4.dp.toPx() / ratio
-                val thin = 1.5.dp.toPx() / ratio
+                val dot = 4.dp.toPx() / (ratio * zoom)
+                val thin = 1.5.dp.toPx() / (ratio * zoom)
                 drawing.nodes.forEach { drawCircle(Accent, dot, it.at) }
                 if (!drawing.adding) {
                     val (i, kind) = drawing.selected

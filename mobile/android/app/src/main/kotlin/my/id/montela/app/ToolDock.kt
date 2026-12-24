@@ -33,7 +33,8 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
@@ -103,15 +104,15 @@ fun ToolDock(
         if (visual) add(Tool(Icons.Filled.AutoFixHigh, "Efek") { onPanel("efek") })
         if (track.kind != MediaKind.AUDIO) {
             add(Tool(Icons.Filled.Animation, "Transisi") { onPanel("transisi") })
-            add(Tool(Icons.Filled.RestartAlt, "Posisi awal", clip.hasCustomTransform) {
-                viewModel.resetClipTransform(track.id, clip.id)
-            })
+            add(Tool(Icons.Filled.OpenWith, "Gerak") { onPanel("gerak") })
         }
+        add(Tool(Icons.Filled.ContentCopy, "Duplikat") { viewModel.duplicateClip(clip.id) })
     }
 
     // Panel yang tidak berlaku untuk klip ini tidak dibuka.
     val title = when {
         panel == "teks" && text != null -> "Gaya teks"
+        panel == "gerak" && track.kind != MediaKind.AUDIO -> "Gerak & posisi"
         panel == "bentuk" && shape != null -> "Bentuk"
         panel == "kecepatan" && timed -> "Kecepatan"
         panel == "volume" && timed -> "Suara"
@@ -146,6 +147,7 @@ fun ToolDock(
 
         when (if (title == null) null else panel) {
             "teks" -> if (text != null) TextStylePanel(text, onPickFont = onPickFont, onChange = viewModel::updateText)
+            "gerak" -> MotionPanel(viewModel, clip)
             "bentuk" -> if (shape != null) ShapePanel(shape, viewModel::updateShape)
             "kecepatan" -> SpeedPanel(clip, viewModel::setSpeed)
             "volume" -> VolumePanel(clip, viewModel::updateSelected)

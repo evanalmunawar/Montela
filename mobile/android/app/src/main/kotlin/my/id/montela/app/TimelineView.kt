@@ -47,6 +47,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -385,6 +387,18 @@ private fun ClipBlock(
             maxLines = 1,
         )
 
+        // Penanda animasi.
+        for (key in clip.keys) {
+            if (key.atUs !in 0L..clip.durationUs) continue
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(x = usToDp(key.atUs) - 4.dp, y = (-3).dp)
+                    .size(8.dp)
+                    .rotate(45f)
+                    .background(Color(0xFFFFCC00)),
+            )
+        }
     }
 
         if (!isSelected) return@Box
