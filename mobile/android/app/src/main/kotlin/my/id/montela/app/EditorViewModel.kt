@@ -378,8 +378,10 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         // GIF jadi gambar diam PNG, HEIC jadi JPEG: format yang pasti dibaca engine.
         val gif = original == "gif" || mimeType == "image/gif"
         val heic = original == "heic" || original == "heif" || mimeType == "image/heic" || mimeType == "image/heif"
+        // AVIF dibaca Android 12 ke atas; disimpan sebagai PNG (transparansi tetap).
+        val avif = original == "avif" || mimeType == "image/avif"
         val extension = when {
-            vector || gif -> "png"
+            vector || gif || avif -> "png"
             heic -> "jpg"
             else -> original
         }
@@ -392,10 +394,12 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         input.use { source ->
             when {
                 vector -> file.writeBytes(svgToPng(source.readBytes(), 2048u))
-                gif || heic -> {
+                gif || heic || avif -> {
                     val bitmap = android.graphics.BitmapFactory.decodeStream(source)
-                        ?: throw IllegalStateException("gambar tidak bisa dibaca")
-                    val format = if (gif) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                        ?: throw IllegalStateException(
+                            if (avif) "AVIF butuh Android 12 ke atas" else "gambar tidak bisa dibaca",
+                        )
+                    val format = if (heic) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
                     file.outputStream().use { bitmap.compress(format, 95, it) }
                 }
                 else -> file.outputStream().use { source.copyTo(it) }
@@ -516,7 +520,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     private fun kindFromExtension(extension: String): MediaKind = when (extension.lowercase()) {
-        "mp4", "mov", "webm", "mkv", "avi" -> MediaKind.VIDEO
+        "mp4", "mov", "webm", "mkv", "avi", "3gp" -> MediaKind.VIDEO
         "png", "jpg", "jpeg", "webp", "bmp" -> MediaKind.IMAGE
         "mp3", "wav", "aac", "m4a", "ogg", "flac" -> MediaKind.AUDIO
         else -> MediaKind.VIDEO

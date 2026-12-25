@@ -255,7 +255,7 @@ private fun queryMedia(context: Context, audio: Boolean): List<DeviceMedia> {
     val supported = if (audio) {
         setOf("mp3", "wav", "aac", "m4a", "ogg", "flac")
     } else {
-        setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif", "svg", "mp4", "mov", "mkv", "webm")
+        setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif", "avif", "svg", "mp4", "mov", "mkv", "webm", "avi", "3gp")
     }
     val columns = arrayOf(
         MediaStore.MediaColumns._ID,

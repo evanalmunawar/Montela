@@ -47,7 +47,7 @@ fn classify_extension(ext: &str) -> FileKind {
     match ext.to_ascii_lowercase().as_str() {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => FileKind::Image,
         "svg" => FileKind::Vector,
-        "mp4" | "mov" | "mkv" | "webm" => FileKind::Video,
+        "mp4" | "mov" | "mkv" | "webm" | "avi" | "3gp" => FileKind::Video,
         _ => FileKind::Unsupported,
     }
 }
@@ -500,8 +500,8 @@ mod tests {
 
     #[test]
     fn android_video_extensions_are_accepted() {
-        // Semua ekstensi video yang diterima impor Android (kecuali AVI).
-        for extension in ["mp4", "mov", "mkv", "webm", "WEBM"] {
+        // Semua ekstensi video yang diterima impor Android.
+        for extension in ["mp4", "mov", "mkv", "webm", "WEBM", "avi", "3gp"] {
             assert!(matches!(classify_extension(extension), FileKind::Video), "{extension}");
         }
     }
