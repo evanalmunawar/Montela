@@ -1,5 +1,7 @@
 package my.id.montela.app
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.activity.compose.setContent
@@ -118,7 +120,8 @@ fun TransitionPanel(
     onSetTransitionIn: (TransitionInKind?) -> Unit,
     onSetTransitionOut: (TransitionOutKind?) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState())
+        .padding(horizontal = 8.dp, vertical = 4.dp)) {
         Text("Transisi masuk", style = MaterialTheme.typography.labelSmall)
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -129,16 +132,21 @@ fun TransitionPanel(
                 label = { Text("Tanpa transisi") },
                 colors = chipColorsFor(selected = clip.transitionIn == null),
             )
-            AssistChip(
-                onClick = { onSetTransitionIn(TransitionInKind.Crossfade()) },
-                label = { Text("Crossfade") },
-                colors = chipColorsFor(selected = clip.transitionIn is TransitionInKind.Crossfade),
-            )
-            AssistChip(
-                onClick = { onSetTransitionIn(TransitionInKind.FadeFromBlack()) },
-                label = { Text("Fade dari hitam") },
-                colors = chipColorsFor(selected = clip.transitionIn is TransitionInKind.FadeFromBlack),
-            )
+            for (type in TransitionType.entries) {
+                AssistChip(
+                    onClick = {
+                        onSetTransitionIn(TransitionInKind(type, clip.transitionIn?.durationUs ?: 500_000L))
+                    },
+                    label = { Text(type.label) },
+                    colors = chipColorsFor(selected = clip.transitionIn?.type == type),
+                )
+            }
+        }
+        clip.transitionIn?.let { current ->
+            val seconds = current.durationUs / 1_000_000f
+            LabeledSlider("Durasi", seconds, 0.1f..2f, "%.1f dtk".format(seconds)) {
+                onSetTransitionIn(current.copy(durationUs = (it * 1_000_000L).toLong()))
+            }
         }
         Text("Transisi keluar", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
         Row(

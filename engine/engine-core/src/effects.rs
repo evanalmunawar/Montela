@@ -60,6 +60,19 @@ pub struct Effects {
     /// ekstrem membuat render satu frame jadi sangat lambat (biaya box blur
     /// per pixel tumbuh O(radius^2)).
     pub blur: AnimatedValue<f64>,
+    /// -1.0 (dingin/biru) .. 1.0 (hangat/jingga).
+    #[serde(default = "zero")]
+    pub temperature: AnimatedValue<f64>,
+    /// Angkat warna hitam (kesan film lama): 0.0..1.0.
+    #[serde(default = "zero")]
+    pub fade: AnimatedValue<f64>,
+    /// Gelapkan sudut frame: 0.0..1.0.
+    #[serde(default = "zero")]
+    pub vignette: AnimatedValue<f64>,
+}
+
+fn zero() -> AnimatedValue<f64> {
+    AnimatedValue::constant(0.0)
 }
 
 impl Effects {
@@ -73,6 +86,9 @@ impl Effects {
             saturation: AnimatedValue::constant(1.0),
             grayscale: AnimatedValue::constant(0.0),
             blur: AnimatedValue::constant(0.0),
+            temperature: zero(),
+            fade: zero(),
+            vignette: zero(),
         }
     }
 
@@ -86,6 +102,9 @@ impl Effects {
             saturation: self.saturation.split_at(split_at),
             grayscale: self.grayscale.split_at(split_at),
             blur: self.blur.split_at(split_at),
+            temperature: self.temperature.split_at(split_at),
+            fade: self.fade.split_at(split_at),
+            vignette: self.vignette.split_at(split_at),
         }
     }
 }
@@ -105,6 +124,9 @@ pub struct ResolvedEffects {
     pub saturation: f64,
     pub grayscale: f64,
     pub blur: f64,
+    pub temperature: f64,
+    pub fade: f64,
+    pub vignette: f64,
 }
 
 /// Evaluasi semua `AnimatedValue` di dalam `Effects` pada `relative_time`.
@@ -118,6 +140,9 @@ pub fn resolve_effects(effects: &Effects, relative_time: TimeUs) -> ResolvedEffe
         saturation: effects.saturation.value_at(relative_time).unwrap_or(1.0),
         grayscale: effects.grayscale.value_at(relative_time).unwrap_or(0.0),
         blur: effects.blur.value_at(relative_time).unwrap_or(0.0),
+        temperature: effects.temperature.value_at(relative_time).unwrap_or(0.0),
+        fade: effects.fade.value_at(relative_time).unwrap_or(0.0),
+        vignette: effects.vignette.value_at(relative_time).unwrap_or(0.0),
     }
 }
 
@@ -137,7 +162,10 @@ pub fn apply_effects(frame: &Frame, resolved: &ResolvedEffects) -> Frame {
         && resolved.contrast == 1.0
         && resolved.saturation == 1.0
         && resolved.grayscale == 0.0
-        && resolved.blur == 0.0;
+        && resolved.blur == 0.0
+        && resolved.temperature == 0.0
+        && resolved.fade == 0.0
+        && resolved.vignette == 0.0;
     if is_identity {
         return frame.clone();
     }
@@ -145,6 +173,10 @@ pub fn apply_effects(frame: &Frame, resolved: &ResolvedEffects) -> Frame {
     let mut rgba = frame.rgba.clone();
     for pixel in rgba.as_chunks_mut::<4>().0 {
         apply_per_pixel_effects(pixel, resolved);
+    }
+
+    if resolved.vignette > 0.0 {
+        apply_vignette(&mut rgba, frame.dimensions.width as usize, resolved.vignette.min(1.0));
     }
 
     let blur_radius = resolved.blur.clamp(0.0, MAX_BLUR_RADIUS_PX).round() as usize;
@@ -193,6 +225,16 @@ fn apply_per_pixel_effects(pixel: &mut [u8; 4], resolved: &ResolvedEffects) {
         }
     }
 
+    rgb[0] += 0.12 * resolved.temperature;
+    rgb[2] -= 0.12 * resolved.temperature;
+
+    if resolved.fade > 0.0 {
+        let lift = 0.25 * resolved.fade.min(1.0);
+        for c in rgb.iter_mut() {
+            *c = lift + c.clamp(0.0, 1.0) * (1.0 - lift);
+        }
+    }
+
     for (channel, value) in pixel.iter_mut().take(3).zip(rgb) {
         *channel = (value * 255.0).round().clamp(0.0, 255.0) as u8;
     }
@@ -200,6 +242,21 @@ fn apply_per_pixel_effects(pixel: &mut [u8; 4], resolved: &ResolvedEffects) {
 
 /// Luminance BT.601 (sama koefisien yang dipakai `mask.rs::Track` mode Luma
 /// -- konsisten satu formula luminance di seluruh engine).
+/// Jarak dari pusat relatif terhadap ukuran frame, jadi preview = export.
+fn apply_vignette(rgba: &mut [u8], width: usize, amount: f64) {
+    let width = width.max(1);
+    let height = (rgba.len() / 4 / width).max(1);
+    for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let dx = ((index % width) as f64 + 0.5) / width as f64 * 2.0 - 1.0;
+        let dy = ((index / width) as f64 + 0.5) / height as f64 * 2.0 - 1.0;
+        let edge = (((dx * dx + dy * dy) / 2.0 - 0.15) / 0.85).clamp(0.0, 1.0);
+        let keep = 1.0 - amount * edge;
+        for c in pixel.iter_mut().take(3) {
+            *c = (*c as f64 * keep).round() as u8;
+        }
+    }
+}
+
 fn bt601_luminance(rgb: [f64; 3]) -> f64 {
     0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
 }
@@ -264,7 +321,7 @@ mod tests {
     }
 
     fn identity() -> ResolvedEffects {
-        ResolvedEffects { brightness: 0.0, contrast: 1.0, saturation: 1.0, grayscale: 0.0, blur: 0.0 }
+        ResolvedEffects { brightness: 0.0, contrast: 1.0, saturation: 1.0, grayscale: 0.0, blur: 0.0, temperature: 0.0, fade: 0.0, vignette: 0.0 }
     }
 
     #[test]

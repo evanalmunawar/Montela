@@ -18,7 +18,7 @@
 //! `Track::muted` sengaja TIDAK dicek di `render_at` (hanya `Track::hidden`
 //! yang relevan untuk compositing visual).
 
-use crate::effects::{apply_effects, resolve_effects};
+use crate::effects::{apply_effects, resolve_effects, ResolvedEffects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::shape::render_shape_layer;
@@ -123,45 +123,69 @@ impl Compositor {
             let relative_time = clip.relative_time(position);
             let (mut transformed, resolved, anchor_offset) = render_clip_frame(clip, position, self.full_size, self.preview_scale, resolver)?;
 
-            // Transisi MASUK: selama `duration` pertama clip ini, blend
-            // dengan clip sebelumnya (Crossfade) atau fade dari hitam
-            // (FadeFromBlack) -- lihat `transition.rs` untuk kenapa ini
-            // tidak butuh clip-clip yang overlap di data timeline.
+            // Transisi MASUK: selama `duration` pertama clip ini. Clip
+            // sebelumnya digambar beku pada frame terakhirnya, jadi clip
+            // tidak perlu saling tumpang di data timeline.
+            let mut shift = (0.0, 0.0);
+            let mut wipe = 1.0;
             if let Some(transition) = &clip.transition_in {
                 let progress = transition_progress(relative_time, transition.duration());
-                match transition {
-                    TransitionIn::Crossfade { .. } => {
-                        if let Some(previous) = previous_clip_in_track(track.clips(), clip) {
-                            // Clip sebelumnya dirender pada posisi AKHIRNYA
-                            // (akhir durasinya sendiri) -- bukan posisi
-                            // waktu project saat ini, karena clip
-                            // sebelumnya sudah tidak aktif lagi di posisi
-                            // ini secara data timeline. Crossfade murni
-                            // efek visual transisi, bukan clip sebelumnya
-                            // benar-benar "masih berjalan".
-                            let (prev_transformed, prev_resolved, prev_anchor_offset) = render_clip_frame(
-                                previous,
-                                previous.end_at().saturating_sub(1).max(previous.start_at),
-                                self.full_size,
-                                self.preview_scale,
-                                resolver,
-                            )?;
-                            let prev_faded = multiply_opacity(prev_transformed, 1.0 - progress);
-                            blend_onto(
-                                &mut canvas,
-                                &prev_faded,
-                                prev_resolved.position_x - prev_anchor_offset.x,
-                                prev_resolved.position_y - prev_anchor_offset.y,
-                                previous.blend,
-                            );
+                if progress < 1.0 {
+                    let eased = progress * progress * (3.0 - 2.0 * progress);
+                    let (width, height) = (canvas.dimensions.width as f64, canvas.dimensions.height as f64);
+                    let blur = 0.03 * width.min(height);
+                    // Arah dorong: clip baru datang dari sisi ini.
+                    let push = match transition {
+                        TransitionIn::SlideLeft { .. } => (width, 0.0),
+                        TransitionIn::SlideRight { .. } => (-width, 0.0),
+                        TransitionIn::SlideUp { .. } => (0.0, height),
+                        _ => (0.0, 0.0),
+                    };
+                    let previous = previous_clip_in_track(track.clips(), clip)
+                        .filter(|_| !matches!(transition, TransitionIn::FadeFromBlack { .. }));
+                    if let Some(previous) = previous {
+                        let (mut frame, place, anchor) = render_clip_frame(
+                            previous,
+                            previous.end_at().saturating_sub(1).max(previous.start_at),
+                            self.full_size,
+                            self.preview_scale,
+                            resolver,
+                        )?;
+                        match transition {
+                            TransitionIn::Crossfade { .. } | TransitionIn::Zoom { .. } => {
+                                frame = multiply_opacity(frame, 1.0 - progress);
+                            }
+                            TransitionIn::Blur { .. } => {
+                                frame = multiply_opacity(blurred(&frame, blur * progress), 1.0 - progress);
+                            }
+                            _ => {}
                         }
-                        // Clip ini sendiri fade-in (progress 0 -> 1), baik
-                        // ada clip sebelumnya maupun tidak (fallback
-                        // FadeFromBlack kalau ini clip pertama di track).
-                        transformed = multiply_opacity(transformed, progress);
+                        blend_onto(
+                            &mut canvas,
+                            &frame,
+                            place.position_x - anchor.x - push.0 * eased,
+                            place.position_y - anchor.y - push.1 * eased,
+                            previous.blend,
+                        );
                     }
-                    TransitionIn::FadeFromBlack { .. } => {
-                        transformed = multiply_opacity(transformed, progress);
+                    shift = (push.0 * (1.0 - eased), push.1 * (1.0 - eased));
+                    match transition {
+                        TransitionIn::Crossfade { .. } | TransitionIn::FadeFromBlack { .. } => {
+                            transformed = multiply_opacity(transformed, progress);
+                        }
+                        TransitionIn::Zoom { .. } => {
+                            // Membesar dari 130% ke ukuran asli, pusat tetap.
+                            let factor = 1.0 + 0.3 * (1.0 - eased);
+                            let before = transformed.dimensions;
+                            transformed = multiply_opacity(scale_frame(&transformed, factor), progress);
+                            shift.0 = (before.width as f64 - transformed.dimensions.width as f64) / 2.0;
+                            shift.1 = (before.height as f64 - transformed.dimensions.height as f64) / 2.0;
+                        }
+                        TransitionIn::Blur { .. } => {
+                            transformed = multiply_opacity(blurred(&transformed, blur * (1.0 - progress)), progress);
+                        }
+                        TransitionIn::Wipe { .. } => wipe = eased,
+                        TransitionIn::SlideLeft { .. } | TransitionIn::SlideRight { .. } | TransitionIn::SlideUp { .. } => {}
                     }
                 }
             }
@@ -176,13 +200,12 @@ impl Compositor {
                 transformed = multiply_opacity(transformed, 1.0 - progress);
             }
 
-            blend_onto(
-                &mut canvas,
-                &transformed,
-                resolved.position_x - anchor_offset.x,
-                resolved.position_y - anchor_offset.y,
-                clip.blend,
-            );
+            let x = resolved.position_x - anchor_offset.x + shift.0;
+            let y = resolved.position_y - anchor_offset.y + shift.1;
+            if wipe < 1.0 {
+                wipe_from_left(&mut transformed, x, wipe * canvas.dimensions.width as f64);
+            }
+            blend_onto(&mut canvas, &transformed, x, y, clip.blend);
         }
 
         Ok(canvas)
@@ -589,6 +612,31 @@ fn blank_canvas(size: Dimensions) -> Frame {
     Frame {
         dimensions: size,
         rgba: vec![0u8; pixel_count * 4],
+    }
+}
+
+/// Blur memakai efek blur yang sudah ada.
+fn blurred(frame: &Frame, radius: f64) -> Frame {
+    let only_blur = ResolvedEffects {
+        brightness: 0.0,
+        contrast: 1.0,
+        saturation: 1.0,
+        grayscale: 0.0,
+        blur: radius,
+        temperature: 0.0,
+        fade: 0.0,
+        vignette: 0.0,
+    };
+    apply_effects(frame, &only_blur)
+}
+
+/// Sembunyikan piksel di kanan `edge` (koordinat kanvas).
+fn wipe_from_left(frame: &mut Frame, offset_x: f64, edge: f64) {
+    let width = (frame.dimensions.width as usize).max(1);
+    for (index, pixel) in frame.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        if offset_x + (index % width) as f64 >= edge {
+            pixel[3] = 0;
+        }
     }
 }
 
@@ -1636,5 +1684,14 @@ mod tests {
         let mut empty = pixel([0, 0, 0, 0]);
         blend_onto(&mut empty, &pixel([10, 20, 30, 255]), 0.0, 0.0, BlendMode::Multiply);
         assert_eq!(empty.rgba, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn wipe_hides_pixels_right_of_the_edge() {
+        let size = Dimensions { width: 4, height: 1 };
+        let mut frame = Frame { dimensions: size, rgba: vec![255; 16] };
+        wipe_from_left(&mut frame, 0.0, 2.0);
+        let alpha: Vec<u8> = frame.rgba.chunks(4).map(|p| p[3]).collect();
+        assert_eq!(alpha, [255, 255, 0, 0]);
     }
 }

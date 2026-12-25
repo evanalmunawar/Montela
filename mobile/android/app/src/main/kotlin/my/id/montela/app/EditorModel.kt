@@ -47,6 +47,9 @@ data class UiEffects(
     val contrast: Float = 1f,
     val saturation: Float = 1f,
     val blur: Float = 0f,
+    val temperature: Float = 0f,
+    val fade: Float = 0f,
+    val vignette: Float = 0f,
 )
 
 private fun constantValue(value: Double): org.json.JSONObject = animated(listOf(0L to value))
@@ -66,13 +69,19 @@ internal fun effectsToJson(e: UiEffects): org.json.JSONObject = org.json.JSONObj
     .put("saturation", constantValue(e.saturation.toDouble()))
     .put("grayscale", constantValue(0.0))
     .put("blur", constantValue(e.blur.toDouble()))
+    .put("temperature", constantValue(e.temperature.toDouble()))
+    .put("fade", constantValue(e.fade.toDouble()))
+    .put("vignette", constantValue(e.vignette.toDouble()))
 
 internal fun effectsFromJson(json: org.json.JSONObject?): UiEffects {
     if (json == null) return UiEffects()
     fun value(key: String, default: Float) =
         json.optJSONObject(key)?.optJSONArray("keyframes")?.optJSONObject(0)
             ?.optDouble("value", default.toDouble())?.toFloat() ?: default
-    return UiEffects(value("brightness", 0f), value("contrast", 1f), value("saturation", 1f), value("blur", 0f))
+    return UiEffects(
+        value("brightness", 0f), value("contrast", 1f), value("saturation", 1f), value("blur", 0f),
+        value("temperature", 0f), value("fade", 0f), value("vignette", 0f),
+    )
 }
 
 /** Volume + fade sebagai kurva `volume` engine. */
@@ -280,9 +289,18 @@ data class UiClip(
 /** Mirror `transition.rs::TransitionIn` -- [durationUs] default 500ms kalau
  * pengguna belum pernah menyesuaikan (nilai yang masuk akal untuk fade
  * singkat, sama seperti kebanyakan preset transisi di software lain). */
-sealed class TransitionInKind(val durationUs: Long) {
-    class Crossfade(durationUs: Long = 500_000L) : TransitionInKind(durationUs)
-    class FadeFromBlack(durationUs: Long = 500_000L) : TransitionInKind(durationUs)
+data class TransitionInKind(val type: TransitionType, val durationUs: Long = 500_000L)
+
+/** Nama varian `TransitionIn` di engine. */
+enum class TransitionType(val label: String) {
+    Crossfade("Crossfade"),
+    FadeFromBlack("Fade dari hitam"),
+    SlideLeft("Geser kiri"),
+    SlideRight("Geser kanan"),
+    SlideUp("Geser atas"),
+    Zoom("Zoom"),
+    Wipe("Sapu"),
+    Blur("Blur"),
 }
 
 /** Mirror `transition.rs::TransitionOut`. */
@@ -299,14 +317,8 @@ sealed class TransitionOutKind(val durationUs: Long) {
  * saja, karena format enum serde gampang salah tebak (adjacently-tagged vs
  * externally vs internally tagged semua terlihat masuk akal tanpa diverifikasi).
  */
-internal fun transitionInToJson(kind: TransitionInKind): org.json.JSONObject {
-    val variant = when (kind) {
-        is TransitionInKind.Crossfade -> "Crossfade"
-        is TransitionInKind.FadeFromBlack -> "FadeFromBlack"
-    }
-    val inner = org.json.JSONObject().put("duration", kind.durationUs)
-    return org.json.JSONObject().put(variant, inner)
-}
+internal fun transitionInToJson(kind: TransitionInKind): org.json.JSONObject =
+    org.json.JSONObject().put(kind.type.name, org.json.JSONObject().put("duration", kind.durationUs))
 
 internal fun transitionOutToJson(kind: TransitionOutKind): org.json.JSONObject {
     val variant = when (kind) {
@@ -318,8 +330,9 @@ internal fun transitionOutToJson(kind: TransitionOutKind): org.json.JSONObject {
 
 internal fun transitionInFromJson(json: org.json.JSONObject?): TransitionInKind? {
     if (json == null) return null
-    json.optJSONObject("Crossfade")?.let { return TransitionInKind.Crossfade(it.optLong("duration", 500_000L)) }
-    json.optJSONObject("FadeFromBlack")?.let { return TransitionInKind.FadeFromBlack(it.optLong("duration", 500_000L)) }
+    for (type in TransitionType.entries) {
+        json.optJSONObject(type.name)?.let { return TransitionInKind(type, it.optLong("duration", 500_000L)) }
+    }
     return null
 }
 

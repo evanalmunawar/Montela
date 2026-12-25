@@ -57,10 +57,16 @@ fun VolumePanel(clip: UiClip, onChange: ((UiClip) -> UiClip) -> Unit) {
 
 private val PRESETS = listOf(
     "Asli" to UiEffects(),
+    "Sinematik" to UiEffects(contrast = 1.15f, saturation = 0.85f, temperature = -0.2f, vignette = 0.45f),
+    "Hangat" to UiEffects(brightness = 0.02f, saturation = 1.1f, temperature = 0.5f),
+    "Dingin" to UiEffects(contrast = 1.05f, temperature = -0.5f),
+    "Vintage" to UiEffects(contrast = 0.92f, saturation = 0.7f, temperature = 0.35f, fade = 0.6f, vignette = 0.35f),
+    "Senja" to UiEffects(contrast = 1.1f, saturation = 1.25f, temperature = 0.75f, vignette = 0.2f),
     "Cerah" to UiEffects(brightness = 0.08f, contrast = 1.1f, saturation = 1.15f),
     "Tegas" to UiEffects(contrast = 1.3f, saturation = 1.1f),
     "Pudar" to UiEffects(brightness = 0.06f, contrast = 0.85f, saturation = 0.8f),
     "Hitam Putih" to UiEffects(contrast = 1.1f, saturation = 0f),
+    "Noir" to UiEffects(contrast = 1.35f, saturation = 0f, vignette = 0.6f),
 )
 
 @Composable
@@ -74,7 +80,12 @@ fun EffectsPanel(effects: UiEffects, onChange: (UiEffects) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             for ((name, preset) in PRESETS) {
-                AssistChip(onClick = { onChange(preset) }, label = { Text(name) })
+                // Blur diatur terpisah, jadi ganti filter tidak menghapusnya.
+                FilterChip(
+                    selected = effects.copy(blur = 0f) == preset,
+                    onClick = { onChange(preset.copy(blur = effects.blur)) },
+                    label = { Text(name) },
+                )
             }
         }
         LabeledSlider("Kecerahan", effects.brightness, -0.5f..0.5f, percent(effects.brightness)) {
@@ -85,6 +96,15 @@ fun EffectsPanel(effects: UiEffects, onChange: (UiEffects) -> Unit) {
         }
         LabeledSlider("Saturasi", effects.saturation, 0f..2f, percent(effects.saturation)) {
             onChange(effects.copy(saturation = it))
+        }
+        LabeledSlider("Suhu", effects.temperature, -1f..1f, "${(effects.temperature * 100).roundToInt()}") {
+            onChange(effects.copy(temperature = it))
+        }
+        LabeledSlider("Angkat hitam", effects.fade, 0f..1f, "${(effects.fade * 100).roundToInt()}%") {
+            onChange(effects.copy(fade = it))
+        }
+        LabeledSlider("Vinyet", effects.vignette, 0f..1f, "${(effects.vignette * 100).roundToInt()}%") {
+            onChange(effects.copy(vignette = it))
         }
         LabeledSlider("Blur", effects.blur, 0f..40f, effects.blur.roundToInt().toString()) {
             onChange(effects.copy(blur = it))

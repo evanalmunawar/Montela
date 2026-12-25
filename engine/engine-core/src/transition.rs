@@ -31,12 +31,26 @@ pub enum TransitionIn {
     /// Clip ini fade-in dari hitam (opacity 0 -> 1) selama `duration` di
     /// awal clip, tanpa melibatkan clip lain sama sekali.
     FadeFromBlack { duration: TimeUs },
+    SlideLeft { duration: TimeUs },
+    SlideRight { duration: TimeUs },
+    SlideUp { duration: TimeUs },
+    Zoom { duration: TimeUs },
+    Wipe { duration: TimeUs },
+    Blur { duration: TimeUs },
 }
 
 impl TransitionIn {
     pub fn duration(&self) -> TimeUs {
         match self {
-            TransitionIn::Crossfade { duration } | TransitionIn::FadeFromBlack { duration } => *duration,
+            TransitionIn::Crossfade { duration }
+            | TransitionIn::FadeFromBlack { duration }
+            | TransitionIn::SlideLeft { duration }
+            | TransitionIn::SlideRight { duration }
+            | TransitionIn::SlideUp { duration }
+            | TransitionIn::Zoom { duration }
+            | TransitionIn::Wipe { duration }
+            | TransitionIn::Blur { duration }
+            => *duration,
         }
     }
 }
