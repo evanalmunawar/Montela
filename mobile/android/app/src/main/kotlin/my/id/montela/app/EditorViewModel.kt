@@ -375,7 +375,14 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         val original = extensionFromNameOrMime(displayName, mimeType)
         // SVG disimpan sebagai PNG transparan.
         val vector = original == "svg" || mimeType == "image/svg+xml"
-        val extension = if (vector) "png" else original
+        // GIF jadi gambar diam PNG, HEIC jadi JPEG: format yang pasti dibaca engine.
+        val gif = original == "gif" || mimeType == "image/gif"
+        val heic = original == "heic" || original == "heif" || mimeType == "image/heic" || mimeType == "image/heif"
+        val extension = when {
+            vector || gif -> "png"
+            heic -> "jpg"
+            else -> original
+        }
         val kind = kindFromExtension(extension)
         val sourceId = "src-${UUID.randomUUID()}"
 
@@ -383,8 +390,16 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         val input = resolver.openInputStream(uri)
             ?: throw IllegalStateException("tidak bisa membuka stream untuk $uri")
         input.use { source ->
-            if (vector) file.writeBytes(svgToPng(source.readBytes(), 2048u))
-            else file.outputStream().use { source.copyTo(it) }
+            when {
+                vector -> file.writeBytes(svgToPng(source.readBytes(), 2048u))
+                gif || heic -> {
+                    val bitmap = android.graphics.BitmapFactory.decodeStream(source)
+                        ?: throw IllegalStateException("gambar tidak bisa dibaca")
+                    val format = if (gif) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                    file.outputStream().use { bitmap.compress(format, 95, it) }
+                }
+                else -> file.outputStream().use { source.copyTo(it) }
+            }
         }
 
         val durationUs = if (kind == MediaKind.IMAGE) 5_000_000L else probeDurationUs(uri)

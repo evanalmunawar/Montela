@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -44,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.montela_mobile.svgToPng
 
 private data class DeviceMedia(val uri: Uri, val name: String, val isVideo: Boolean)
 
@@ -76,6 +79,13 @@ private val PERMISSIONS: Array<String> = when {
     else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 }
 
+/** Android 14+: pengguna hanya memberi akses ke sebagian foto/video. */
+private fun Context.hasPartialAccess() = Build.VERSION.SDK_INT >= 34 &&
+    checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED &&
+    checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED
+
+private enum class MediaFilter(val label: String) { ALL("Semua"), VIDEO("Video"), IMAGE("Gambar") }
+
 private fun Context.hasMediaAccess() =
     PERMISSIONS.any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
@@ -91,9 +101,15 @@ fun MediaPanel(
     var audioTab by remember { mutableStateOf(false) }
     var granted by remember { mutableStateOf(context.hasMediaAccess()) }
     var denied by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf(MediaFilter.ALL) }
+    var partial by remember { mutableStateOf(context.hasPartialAccess()) }
+    // Naik setiap izin berubah supaya daftar dibaca ulang.
+    var reload by remember { mutableIntStateOf(0) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = context.hasMediaAccess()
         denied = !granted
+        partial = context.hasPartialAccess()
+        reload++
     }
     BackHandler(onBack = onClose)
 
@@ -131,11 +147,34 @@ fun MediaPanel(
             return@Column
         }
 
-        val items by produceState<List<DeviceMedia>?>(null, audioTab) {
+        if (!audioTab) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (option in MediaFilter.entries) {
+                    FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option.label) })
+                }
+            }
+            if (partial) {
+                Row(modifier = Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Hanya media yang kamu pilih yang tampil.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { request.launch(PERMISSIONS) }) { Text("Tambah") }
+                }
+            }
+        }
+
+        val items by produceState<List<DeviceMedia>?>(null, audioTab, reload) {
             value = null
             value = withContext(Dispatchers.IO) { queryMedia(context, audioTab) }
         }
-        val list = items
+        val list = items?.filter { item ->
+            audioTab || filter == MediaFilter.ALL || item.isVideo == (filter == MediaFilter.VIDEO)
+        }
         when {
             list == null -> Text("Memuat...", modifier = Modifier.padding(16.dp))
             list.isEmpty() -> Text("Tidak ada media.", modifier = Modifier.padding(16.dp))
@@ -184,6 +223,11 @@ private fun Thumbnail(item: DeviceMedia, onClick: () -> Unit) {
 private fun loadThumbnail(context: Context, item: DeviceMedia): Bitmap? = try {
     val resolver = context.contentResolver
     when {
+        // Android tidak bisa membaca SVG; engine yang menggambarnya.
+        item.name.endsWith(".svg", ignoreCase = true) -> resolver.openInputStream(item.uri)?.use {
+            val png = svgToPng(it.readBytes(), 240u)
+            BitmapFactory.decodeByteArray(png, 0, png.size)
+        }
         Build.VERSION.SDK_INT >= 29 -> resolver.loadThumbnail(item.uri, Size(240, 240), null)
         item.isVideo -> MediaMetadataRetriever().let { retriever ->
             try {
@@ -201,7 +245,7 @@ private fun loadThumbnail(context: Context, item: DeviceMedia): Bitmap? = try {
     null
 }
 
-/** Hanya format yang bisa dibaca engine. */
+/** Format yang bisa dibaca engine, langsung atau setelah diubah saat impor. */
 private fun queryMedia(context: Context, audio: Boolean): List<DeviceMedia> {
     val collections = if (audio) {
         listOf(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
@@ -211,7 +255,7 @@ private fun queryMedia(context: Context, audio: Boolean): List<DeviceMedia> {
     val supported = if (audio) {
         setOf("mp3", "wav", "aac", "m4a", "ogg", "flac")
     } else {
-        setOf("jpg", "jpeg", "png", "webp", "bmp", "mp4", "mov", "mkv")
+        setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif", "svg", "mp4", "mov", "mkv", "webm")
     }
     val columns = arrayOf(
         MediaStore.MediaColumns._ID,
