@@ -77,7 +77,6 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     var isBusy by mutableStateOf(false)
         private set
     val exportProgress: Float? get() = ExportJob.progress
-        private set
 
     /** Total durasi timeline saat ini (microseconds), dihitung dari engine
      * (bukan dihitung ulang manual di Kotlin) -- satu sumber kebenaran sama
