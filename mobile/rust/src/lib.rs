@@ -80,6 +80,13 @@ pub trait ExportProgressListener: Send + Sync {
     fn on_progress(&self, frame: u64, total_frames: u64) -> Result<(), MontelaError>;
 }
 
+/// SVG jadi PNG saat diimpor (Android tidak bisa membaca SVG sendiri).
+#[uniffi::export]
+pub fn svg_to_png(bytes: Vec<u8>, max_side: u32) -> Result<Vec<u8>, MontelaError> {
+    montela_engine_core::media::vector::svg_to_png(&bytes, max_side, Some("/system/fonts"))
+        .map_err(|e| MontelaError::RenderFailed { detail: format!("{e:?}") })
+}
+
 /// Satu sesi editing di Android: timeline (`Project`) + source media yang
 /// sudah didaftarkan (`SourceRegistry`), siap dirender ke frame RGBA kapan
 /// saja -- mirror `wasm_api::Engine` persis, lihat modul itu untuk

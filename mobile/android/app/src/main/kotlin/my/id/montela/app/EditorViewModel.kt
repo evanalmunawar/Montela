@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.montela_mobile.MontelaEngine
+import uniffi.montela_mobile.svgToPng
 
 private const val TAG = "MontelaEditor"
 
@@ -371,14 +372,20 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     private fun readAndRegisterMedia(uri: Uri): ImportedMedia {
         val resolver = appContext.contentResolver
         val (displayName, mimeType) = queryNameAndMime(resolver, uri)
-        val extension = extensionFromNameOrMime(displayName, mimeType)
+        val original = extensionFromNameOrMime(displayName, mimeType)
+        // SVG disimpan sebagai PNG transparan.
+        val vector = original == "svg" || mimeType == "image/svg+xml"
+        val extension = if (vector) "png" else original
         val kind = kindFromExtension(extension)
         val sourceId = "src-${UUID.randomUUID()}"
 
         val file = java.io.File(mediaDir, "$sourceId.$extension")
         val input = resolver.openInputStream(uri)
             ?: throw IllegalStateException("tidak bisa membuka stream untuk $uri")
-        input.use { source -> file.outputStream().use { source.copyTo(it) } }
+        input.use { source ->
+            if (vector) file.writeBytes(svgToPng(source.readBytes(), 2048u))
+            else file.outputStream().use { source.copyTo(it) }
+        }
 
         val durationUs = if (kind == MediaKind.IMAGE) 5_000_000L else probeDurationUs(uri)
         if (kind == MediaKind.IMAGE) applyPhotoOrientation(file, extension)

@@ -106,6 +106,31 @@ impl FrameDecoder for VectorDecoder {
     }
 }
 
+/// Rasterisasi SVG jadi PNG transparan dengan rasio aslinya; sisi terpanjang
+/// `max_side` pixel. `font_dir` dipakai untuk teks di dalam SVG.
+pub fn svg_to_png(bytes: &[u8], max_side: u32, font_dir: Option<&str>) -> Result<Vec<u8>, MediaError> {
+    let mut options = Options { font_family: "Roboto".to_string(), ..Options::default() };
+    if let Some(dir) = font_dir {
+        options.fontdb_mut().load_fonts_dir(dir);
+    }
+    let tree = Tree::from_data(bytes, &options).map_err(|e| MediaError::UnsupportedFormat(e.to_string()))?;
+    let size = tree.size();
+    let scale = max_side as f32 / size.width().max(size.height());
+    let side = |v: f32| ((v * scale).round() as u32).max(1);
+    let (width, height) = (side(size.width()), side(size.height()));
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)
+        .ok_or_else(|| MediaError::DecodeFailed("ukuran SVG tidak valid".to_string()))?;
+    resvg::render(&tree, Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+
+    let image = image::RgbaImage::from_raw(width, height, unpremultiply(pixmap.take()))
+        .ok_or_else(|| MediaError::DecodeFailed("buffer SVG tidak valid".to_string()))?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| MediaError::DecodeFailed(e.to_string()))?;
+    Ok(png.into_inner())
+}
+
 /// `tiny_skia::Pixmap` (dipakai resvg) menyimpan pixel dalam format
 /// *premultiplied alpha* — nilai RGB sudah dikalikan alpha-nya duluan
 /// (mis. merah solid dengan alpha 50% tersimpan sebagai R=127, bukan R=255).
@@ -230,5 +255,15 @@ mod tests {
 
         let transparent = vec![0, 0, 0, 0];
         assert_eq!(unpremultiply(transparent.clone()), transparent);
+    }
+
+    #[test]
+    fn svg_to_png_keeps_aspect_ratio() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>"##;
+        let png = svg_to_png(svg, 100, None).unwrap();
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(image.dimensions(), (100, 50));
+        assert_eq!(image.get_pixel(25, 25).0, [255, 0, 0, 255]);
+        assert_eq!(image.get_pixel(75, 25).0[3], 0);
     }
 }

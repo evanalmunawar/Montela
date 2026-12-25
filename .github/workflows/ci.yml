@@ -194,7 +194,7 @@ jobs:
           # Scaler (swscale, RGBA<->YUV420P) & resampler audio TIDAK kena
           # --disable-everything (keduanya library terpisah, bukan bagian
           # avcodec/avformat) -- tetap aktif seperti sebelumnya.
-          sed -i 's|CONFIGURE_POSTFIX+=" --enable-gpl"|CONFIGURE_POSTFIX+=" --disable-everything --enable-decoder=h264,hevc,aac,mp3,mp3float,flac,vorbis,opus,pcm_s16le,pcm_s24le,pcm_f32le --enable-encoder=libx264,aac --enable-parser=h264,hevc,aac,mpegaudio,flac,vorbis,opus --enable-demuxer=mov,matroska,mp3,wav,ogg,flac,aac --enable-muxer=mp4 --enable-protocol=file --enable-gpl"|' \
+          sed -i 's|CONFIGURE_POSTFIX+=" --enable-gpl"|CONFIGURE_POSTFIX+=" --disable-everything --enable-decoder=h264,hevc,aac,mp3,mp3float,flac,vorbis,opus,pcm_s16le,pcm_s24le,pcm_f32le,vp8,vp9 --enable-encoder=libx264,aac --enable-parser=h264,hevc,aac,mpegaudio,flac,vorbis,opus,vp8,vp9 --enable-demuxer=mov,matroska,mp3,wav,ogg,flac,aac --enable-muxer=mp4 --enable-protocol=file --enable-gpl"|' \
             /tmp/ffmpeg-kit/scripts/android/ffmpeg.sh
           grep -n "disable-everything" /tmp/ffmpeg-kit/scripts/android/ffmpeg.sh
           cd /tmp/ffmpeg-kit
