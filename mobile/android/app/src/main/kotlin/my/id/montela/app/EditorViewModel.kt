@@ -29,7 +29,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import uniffi.montela_mobile.ExportProgressListener
 import uniffi.montela_mobile.MontelaEngine
 
 private const val TAG = "MontelaEditor"
@@ -77,7 +76,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         private set
     var isBusy by mutableStateOf(false)
         private set
-    var exportProgress by mutableStateOf<Float?>(null)
+    val exportProgress: Float? get() = ExportJob.progress
         private set
 
     /** Total durasi timeline saat ini (microseconds), dihitung dari engine
@@ -88,11 +87,10 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         private set
 
     /** Hasil export terakhir, ditampilkan di halaman export. */
-    var exported by mutableStateOf<SavedVideo?>(null)
-        private set
+    val exported: SavedVideo? get() = ExportJob.result
 
     fun clearExported() {
-        exported = null
+        ExportJob.clearResult()
     }
 
     private val fontStore = FontStore(appContext)
@@ -1152,6 +1150,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             }
             audio.stop()
             isPlaying = false
+            renderAtPlayhead()
         }
     }
 
@@ -1161,9 +1160,12 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun pause() {
+        val wasPlaying = isPlaying
         playJob?.cancel()
         audio.stop()
         isPlaying = false
+        // Gambar ulang tajam begitu berhenti.
+        if (wasPlaying) renderAtPlayhead()
     }
 
     private fun resetHistory() {
@@ -1285,11 +1287,13 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 val positionUs = playheadUs
                 try {
                     val current = engine
-                    // Engine membulatkan setengah ukuran ke atas.
-                    val width = (outputWidth + 1) / 2
-                    val height = (outputHeight + 1) / 2
+                    // Saat diputar ukurannya lebih kecil; pembulatan sama dengan engine.
+                    val playing = isPlaying
+                    val scale = if (playing) 0.375 else 0.5
+                    val width = Math.round(outputWidth * scale).toInt()
+                    val height = Math.round(outputHeight * scale).toInt()
                     val frame = withContext(Dispatchers.Default) {
-                        val rgba = current.renderPreviewAt(positionUs)
+                        val rgba = if (playing) current.renderPlaybackAt(positionUs) else current.renderPreviewAt(positionUs)
                         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
                         bmp
@@ -1397,46 +1401,16 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             statusMessage = "Timeline masih kosong, tidak ada yang bisa di-export"
             return
         }
-        viewModelScope.launch {
-            pause()
-            isBusy = true
-            exportProgress = 0f
-            exported = null
-            statusMessage = null
-            try {
-                val savedTo = withContext(Dispatchers.IO) {
-                    val file = java.io.File(appContext.cacheDir, "montela-export-${System.currentTimeMillis()}.mp4")
-                    // `ExportProgressListener.onProgress` di-generate uniffi TANPA
-                    // return value (bukan `Result<Unit, _>`) -- lihat signature asli
-                    // di montela_mobile.kt hasil `uniffi-bindgen generate`: exception
-                    // yang dilempar di sini akan di-propagate balik ke pemanggil Rust
-                    // lewat mekanisme foreign-trait uniffi, BUKAN lewat return value,
-                    // jadi method ini harus `Unit` polos, tidak boleh mengembalikan apa pun.
-                    val listener = object : ExportProgressListener {
-                        override fun onProgress(frame: ULong, totalFrames: ULong) {
-                            // Dipanggil dari thread Rust (background), update state Compose
-                            // via viewModelScope.launch supaya aman cross-thread.
-                            viewModelScope.launch {
-                                exportProgress = if (totalFrames > 0UL) frame.toFloat() / totalFrames.toFloat() else null
-                            }
-                        }
-                    }
-                    engine.loadProjectJson(toProjectJson(withVideoAudio = true))
-                    try {
-                        engine.export(file.absolutePath, width.toUInt(), height.toUInt(), fps.toUInt(), listener)
-                    } finally {
-                        engine.loadProjectJson(toProjectJson())
-                    }
-                    saveVideoToGallery(appContext, file)
-                }
-                exported = savedTo
-            } catch (e: Exception) {
-                Log.e(TAG, "Export gagal", e)
-                statusMessage = "Export gagal: ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                isBusy = false
-                exportProgress = null
-            }
+        if (ExportJob.progress != null) return
+        pause()
+        isBusy = true
+        statusMessage = null
+        val current = engine
+        val json = toProjectJson(withVideoAudio = true)
+        ExportJob.start(appContext, current, json, width, height, fps) { error ->
+            current.loadProjectJson(toProjectJson())
+            isBusy = false
+            if (error != null) statusMessage = "Export gagal: $error"
         }
     }
 

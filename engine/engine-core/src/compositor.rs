@@ -18,6 +18,8 @@
 //! `Track::muted` sengaja TIDAK dicek di `render_at` (hanya `Track::hidden`
 //! yang relevan untuk compositing visual).
 
+use rayon::prelude::*;
+
 use crate::chroma::apply_chroma_key;
 use crate::effects::{apply_effects, resolve_effects, ResolvedEffects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
@@ -677,43 +679,49 @@ fn blend_onto(canvas: &mut Frame, overlay: &Frame, offset_x: f64, offset_y: f64,
     let offset_x = offset_x.round() as i64;
     let offset_y = offset_y.round() as i64;
 
-    for y in 0..oh {
-        let canvas_y = y + offset_y;
-        if canvas_y < 0 || canvas_y >= ch {
-            continue;
-        }
-        for x in 0..ow {
-            let canvas_x = x + offset_x;
-            if canvas_x < 0 || canvas_x >= cw {
-                continue;
-            }
-
-            let src_idx = (y as usize * ow as usize + x as usize) * 4;
-            let dst_idx = (canvas_y as usize * cw as usize + canvas_x as usize) * 4;
-
-            let src_a = overlay.rgba[src_idx + 3] as f32 / 255.0;
-            if src_a <= 0.0 {
-                continue;
-            }
-
-            let backdrop = canvas.rgba[dst_idx + 3] as f32 / 255.0;
-            for channel in 0..3 {
-                let mut src_c = overlay.rgba[src_idx + channel] as f32;
-                let dst_c = canvas.rgba[dst_idx + channel] as f32;
-                // Mode campur hanya berlaku sejauh ada lapisan di bawahnya.
-                if mode != BlendMode::Normal {
-                    let mixed = blend_channel(mode, src_c / 255.0, dst_c / 255.0) * 255.0;
-                    src_c += (mixed - src_c) * backdrop;
-                }
-                // source-over: out = src*a + dst*(1-a)
-                canvas.rgba[dst_idx + channel] = (src_c * src_a + dst_c * (1.0 - src_a)).round() as u8;
-            }
-
-            let dst_a = canvas.rgba[dst_idx + 3] as f32 / 255.0;
-            let out_a = src_a + dst_a * (1.0 - src_a);
-            canvas.rgba[dst_idx + 3] = (out_a * 255.0).round() as u8;
-        }
+    // Bagian overlay yang benar-benar jatuh di dalam canvas.
+    let (left, right) = ((-offset_x).max(0), (cw - offset_x).min(ow));
+    if left >= right || cw <= 0 || ch <= 0 {
+        return;
     }
+
+    canvas.rgba.par_chunks_mut(cw as usize * 4).enumerate().for_each(|(canvas_y, row)| {
+        let y = canvas_y as i64 - offset_y;
+        if y < 0 || y >= oh {
+            return;
+        }
+        let source = &overlay.rgba[(y * ow + left) as usize * 4..(y * ow + right) as usize * 4];
+        let target = &mut row[(left + offset_x) as usize * 4..(right + offset_x) as usize * 4];
+        for (src, dst) in source.as_chunks::<4>().0.iter().zip(target.as_chunks_mut::<4>().0) {
+            blend_pixel(dst, src, mode);
+        }
+    });
+}
+
+#[inline]
+fn blend_pixel(dst: &mut [u8; 4], src: &[u8; 4], mode: BlendMode) {
+    if src[3] == 0 {
+        return;
+    }
+    // Jalur cepat: piksel padat mode normal cukup disalin.
+    if src[3] == 255 && mode == BlendMode::Normal {
+        *dst = *src;
+        return;
+    }
+    let src_a = src[3] as f32 / 255.0;
+    let backdrop = dst[3] as f32 / 255.0;
+    for channel in 0..3 {
+        let mut src_c = src[channel] as f32;
+        let dst_c = dst[channel] as f32;
+        // Mode campur hanya berlaku sejauh ada lapisan di bawahnya.
+        if mode != BlendMode::Normal {
+            let mixed = blend_channel(mode, src_c / 255.0, dst_c / 255.0) * 255.0;
+            src_c += (mixed - src_c) * backdrop;
+        }
+        // source-over: out = src*a + dst*(1-a)
+        dst[channel] = (src_c * src_a + dst_c * (1.0 - src_a)).round() as u8;
+    }
+    dst[3] = ((src_a + backdrop * (1.0 - src_a)) * 255.0).round() as u8;
 }
 
 #[cfg(test)]

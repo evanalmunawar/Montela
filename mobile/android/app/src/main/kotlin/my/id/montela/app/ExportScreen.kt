@@ -1,6 +1,10 @@
 package my.id.montela.app
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -46,18 +49,19 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
     // Ukuran genap (syarat H.264), rasio sama dengan project.
     fun scaled(side: Int) = (side.toLong() * resolution / short).toInt() / 2 * 2
 
-    // Layar tetap menyala selama export.
-    val view = LocalView.current
-    view.keepScreenOn = exporting
+    // Ditolak pun ekspor tetap jalan, hanya tanpa notifikasi.
+    val askNotification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        viewModel.exportProject(scaled(width), scaled(height), fps)
+    }
 
-    BackHandler { if (!exporting) onBack() }
+    BackHandler { onBack() }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Export") },
                 navigationIcon = {
-                    IconButton(onClick = onBack, enabled = !exporting) {
+                    IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
                     }
                 },
@@ -99,10 +103,13 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
             val progress = viewModel.exportProgress
             if (progress != null) {
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                Text("Mengekspor ${(progress * 100).roundToInt()}%. Jangan tutup aplikasi.")
+                Text("Mengekspor ${(progress * 100).roundToInt()}%. Aplikasinya boleh ditinggal, progres ada di notifikasi.")
             } else {
                 Button(
-                    onClick = { viewModel.exportProject(scaled(width), scaled(height), fps) },
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= 33) askNotification.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else viewModel.exportProject(scaled(width), scaled(height), fps)
+                    },
                     enabled = !viewModel.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Mulai export") }

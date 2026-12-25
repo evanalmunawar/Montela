@@ -24,6 +24,7 @@
 //! pembacaan radius^2 pixel per output pixel), jadi dilakukan sekali di akhir
 //! atas hasil yang sudah final, bukan berulang kali di tengah pipeline.
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::keyframe::AnimatedValue;
@@ -171,9 +172,7 @@ pub fn apply_effects(frame: &Frame, resolved: &ResolvedEffects) -> Frame {
     }
 
     let mut rgba = frame.rgba.clone();
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        apply_per_pixel_effects(pixel, resolved);
-    }
+    rgba.as_chunks_mut::<4>().0.par_iter_mut().with_min_len(4096).for_each(|pixel| apply_per_pixel_effects(pixel, resolved));
 
     if resolved.vignette > 0.0 {
         apply_vignette(&mut rgba, frame.dimensions.width as usize, resolved.vignette.min(1.0));

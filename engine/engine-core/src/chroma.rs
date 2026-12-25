@@ -1,5 +1,6 @@
 //! Chroma key: buat warna latar (mis. green screen) jadi transparan.
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::media::source::Frame;
@@ -29,7 +30,7 @@ pub fn apply_chroma_key(frame: &mut Frame, key: &ChromaKey) {
     let spill = key.spill.clamp(0.0, 1.0) as f32;
     // Channel dominan warna latar, untuk menekan pantulannya.
     let dominant = (0..3).max_by_key(|&i| key.color[i]).unwrap_or(1);
-    for pixel in frame.rgba.as_chunks_mut::<4>().0 {
+    frame.rgba.as_chunks_mut::<4>().0.par_iter_mut().with_min_len(4096).for_each(|pixel| {
         let (cb, cr) = chroma([pixel[0], pixel[1], pixel[2]]);
         let distance = ((cb - kb).powi(2) + (cr - kr).powi(2)).sqrt();
         let t = ((distance - similarity) / smoothness).clamp(0.0, 1.0);
@@ -44,7 +45,7 @@ pub fn apply_chroma_key(frame: &mut Frame, key: &ChromaKey) {
                 pixel[dominant] -= excess.round() as u8;
             }
         }
-    }
+    });
 }
 
 #[cfg(test)]
