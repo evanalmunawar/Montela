@@ -18,6 +18,7 @@
 //! `Track::muted` sengaja TIDAK dicek di `render_at` (hanya `Track::hidden`
 //! yang relevan untuk compositing visual).
 
+use crate::chroma::apply_chroma_key;
 use crate::effects::{apply_effects, resolve_effects, ResolvedEffects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
@@ -281,6 +282,10 @@ fn render_clip_frame(
             .decode_at_scaled(source_position, wanted_scale)
             .map_err(CompositeError::Decode)?;
         decoded_scale = applied;
+        let mut frame = frame;
+        if let Some(key) = &clip.chroma {
+            apply_chroma_key(&mut frame, key);
+        }
         frame
     };
 

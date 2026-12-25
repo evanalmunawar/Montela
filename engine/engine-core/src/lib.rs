@@ -9,6 +9,7 @@
 use wasm_bindgen::prelude::*;
 
 pub mod audio_mixer;
+pub mod chroma;
 pub mod compositor;
 // Export project jadi file video (MP4 H.264+AAC) -- native only (butuh
 // filesystem + encoder FFmpeg), sama pola seperti project_file.rs.

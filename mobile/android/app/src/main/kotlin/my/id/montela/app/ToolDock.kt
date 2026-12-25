@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Animation
@@ -102,6 +103,7 @@ fun ToolDock(
         }
         if (visual && (kind == MediaKind.VIDEO || kind == MediaKind.IMAGE)) {
             add(Tool(Icons.Filled.Crop, "Bingkai") { onPanel("bingkai") })
+            add(Tool(Icons.Filled.Wallpaper, "Chroma") { onPanel("chroma") })
         }
         if (visual) add(Tool(Icons.Filled.AutoFixHigh, "Efek") { onPanel("efek") })
         if (track.kind != MediaKind.AUDIO) {
@@ -124,6 +126,7 @@ fun ToolDock(
         panel == "volume" && timed -> "Suara"
         panel == "bingkai" && visual && text == null && shape == null -> "Bingkai"
         panel == "efek" && visual -> "Efek"
+        panel == "chroma" && visual && text == null && shape == null -> "Chroma key"
         panel == "transisi" && track.kind != MediaKind.AUDIO -> "Transisi"
         else -> null
     }
@@ -160,6 +163,7 @@ fun ToolDock(
             "kecepatan" -> SpeedPanel(clip, viewModel::setSpeed)
             "volume" -> VolumePanel(clip, viewModel::updateSelected)
             "bingkai" -> FramePanel(clip.framing, viewModel::setFraming)
+            "chroma" -> ChromaPanel(clip.chroma) { value -> viewModel.updateSelected { it.copy(chroma = value) } }
             "efek" -> EffectsPanel(clip.effects) { effects -> viewModel.updateSelected { it.copy(effects = effects) } }
             "transisi" -> TransitionPanel(
                 clip = clip,

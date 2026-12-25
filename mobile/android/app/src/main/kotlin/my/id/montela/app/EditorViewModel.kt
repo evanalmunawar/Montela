@@ -1354,6 +1354,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                     clipJson.put("ui_keys", keysToJson(clip.keys))
                 }
                 if (clip.blend != "Normal") clipJson.put("blend", clip.blend)
+                clip.chroma?.let { clipJson.put("chroma", chromaToJson(it)) }
                 clip.text?.let { clipJson.put("text", textToJson(it)) }
                 clip.shape?.let { clipJson.put("shape", shapeToJson(it)) }
                 if (clip.effects != UiEffects()) clipJson.put("effects", effectsToJson(clip.effects))

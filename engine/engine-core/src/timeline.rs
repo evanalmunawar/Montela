@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::chroma::ChromaKey;
 use crate::keyframe::AnimatedValue;
 use crate::mask::Mask;
 
@@ -287,6 +288,9 @@ pub struct Clip {
     /// Cara klip ini dicampur dengan lapisan di bawahnya.
     #[serde(default)]
     pub blend: BlendMode,
+    /// Hapus latar berwarna (green screen).
+    #[serde(default)]
+    pub chroma: Option<ChromaKey>,
     pub id: Id,
     /// ID ke source media (file video/audio) yang direferensikan clip ini.
     pub source_id: Id,
@@ -435,6 +439,7 @@ impl Clip {
         }
         Ok(Self {
             blend: BlendMode::Normal,
+            chroma: None,
             id: id.into(),
             source_id: source_id.into(),
             start_at,
