@@ -161,7 +161,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 
     init {
         // Media sesi lama yang tidak disimpan sudah tidak dirujuk siapa pun.
-        mediaDir.deleteRecursively()
+        // Ekspor yang masih jalan (layar sempat ditutup) masih membaca media ini.
+        if (ExportJob.progress == null) mediaDir.deleteRecursively()
         mediaDir.mkdirs()
         refreshSavedProjects()
         // Font yang pernah diunduh didaftarkan lagi (registry engine hanya di memori).
@@ -344,6 +345,10 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     fun deleteSavedProject(projectId: String) {
+        if (ExportJob.progress != null && ExportJob.projectId == projectId) {
+            statusMessage = "Project ini sedang diekspor"
+            return
+        }
         if (currentProjectId == projectId) {
             autosaveJob?.cancel()
             resetProject("Montela Project", 1080, 1920)
@@ -1714,13 +1719,21 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         }
         if (ExportJob.progress != null) return
         pause()
-        isBusy = true
         statusMessage = null
-        val current = engine
+        // Salinan kondisi sekarang: editan sesudah ini tidak ikut ke video.
         val json = toProjectJson(withVideoAudio = true)
-        ExportJob.start(appContext, current, json, width, height, fps) { error ->
-            current.loadProjectJson(toProjectJson())
-            isBusy = false
+        val media = importedMedia
+        ExportJob.start(
+            appContext,
+            newEngine(outputWidth, outputHeight),
+            prepare = { next ->
+                for (item in media) item.localPath?.let { next.registerSourcePath(item.sourceId, it) }
+                next.loadProjectJson(json)
+            },
+            projectName = currentProjectName,
+            id = currentProjectId,
+            width, height, fps,
+        ) { error ->
             if (error != null) statusMessage = "Export gagal: $error"
         }
     }

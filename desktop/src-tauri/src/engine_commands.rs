@@ -224,6 +224,7 @@ pub async fn engine_export(
             "export-progress",
             ExportProgressPayload { handle, frame, total_frames },
         );
+        true
     };
 
     export::export(

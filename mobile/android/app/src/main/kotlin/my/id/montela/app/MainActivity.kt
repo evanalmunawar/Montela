@@ -268,6 +268,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                     )
                 },
                 actions = {
+                    ExportChip()
                     Button(onClick = { viewModel.pause(); viewModel.clearExported(); showExport = true }, enabled = !viewModel.isBusy && !viewModel.isRecording) {
                         Text("Export")
                     }

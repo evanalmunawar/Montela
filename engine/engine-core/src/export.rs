@@ -38,11 +38,14 @@ pub enum ExportError {
     Encode(String),
     /// Gagal menulis header/trailer/packet ke file output.
     Mux(String),
+    /// Callback progress mengembalikan `false`.
+    Cancelled,
 }
 
 impl std::fmt::Display for ExportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            ExportError::Cancelled => write!(f, "Ekspor dibatalkan"),
             ExportError::OutputSetup(m) => write!(f, "Gagal setup output: {m}"),
             ExportError::EncoderSetup(m) => write!(f, "Gagal setup encoder: {m}"),
             ExportError::Render(m) => write!(f, "Gagal render frame: {m}"),
@@ -65,10 +68,11 @@ pub struct ExportSettings {
 }
 
 /// Callback progress, dipanggil setelah tiap frame video selesai di-encode.
+/// Kembalikan `false` untuk membatalkan ekspor.
 /// Parameter: (frame_ke, total_frame). Dipakai nanti oleh command
 /// Tauri/mobile untuk report progress ke UI (item roadmap Fase 6
 /// berikutnya) -- di sini baru lewat sebagai closure sederhana.
-pub type ProgressCallback<'a> = dyn FnMut(u64, u64) + 'a;
+pub type ProgressCallback<'a> = dyn FnMut(u64, u64) -> bool + 'a;
 
 #[cfg(feature = "ffmpeg")]
 mod ffmpeg_export {
@@ -262,7 +266,9 @@ mod ffmpeg_export {
             drain_video_packets(&mut video_encoder, &mut octx, video_stream_index, video_time_base, video_ost_time_base)?;
 
             if let Some(cb) = on_progress.as_deref_mut() {
-                cb(frame_index + 1, total_frames);
+                if !cb(frame_index + 1, total_frames) {
+                    return Err(ExportError::Cancelled);
+                }
             }
         }
 

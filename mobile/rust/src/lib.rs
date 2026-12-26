@@ -26,6 +26,7 @@
 //! `.montela` portable lintas platform tanpa konversi, lihat
 //! `project_file.rs`/`projectFile.ts`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use montela_engine_core::compositor::Compositor;
@@ -100,6 +101,8 @@ pub fn svg_to_png(bytes: Vec<u8>, max_side: u32) -> Result<Vec<u8>, MontelaError
 #[derive(uniffi::Object)]
 pub struct MontelaEngine {
     inner: Mutex<EngineState>,
+    /// Di luar mutex: ekspor memegang `inner` sampai selesai.
+    cancelled: AtomicBool,
 }
 
 struct EngineState {
@@ -119,6 +122,7 @@ impl MontelaEngine {
             height: output_height,
         };
         MontelaEngine {
+            cancelled: AtomicBool::new(false),
             inner: Mutex::new(EngineState {
                 project: Project::new(&name),
                 registry: SourceRegistry::new(output_size),
@@ -283,6 +287,11 @@ impl MontelaEngine {
     /// `engine_commands.rs` mengabaikan kegagalan `app.emit(...)` -- hanya
     /// progress reporting yang berhenti, video yang sedang di-encode tetap
     /// diselesaikan sampai akhir.
+    /// Hentikan ekspor yang berjalan (atau yang akan dimulai) di engine ini.
+    pub fn cancel_export(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
     pub fn export(
         &self,
         output_path: String,
@@ -325,6 +334,7 @@ impl MontelaEngine {
 
         let mut on_progress = |frame: u64, total_frames: u64| {
             let _ = listener.on_progress(frame, total_frames);
+            !self.cancelled.load(Ordering::Relaxed)
         };
 
         let full_size = state.output_size;
@@ -535,4 +545,36 @@ mod tests {
 
         assert_eq!(engine.duration(), 1_000_000);
     }
+
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn cancel_export_stops_with_error() {
+        use montela_engine_core::timeline::{Clip, Track, TrackKind};
+
+        let engine = MontelaEngine::new("Test Export".to_string(), 16, 16);
+        engine.register_source("img1".to_string(), "png".to_string(), red_png_1x1());
+
+        let mut track = Track::new("v1", TrackKind::Video, "Video 1");
+        track.add_clip(Clip::new("c1", "img1", 0, 500_000).unwrap()).unwrap();
+        {
+            let mut state = engine.inner.lock().unwrap();
+            state.project.add_track(track);
+        }
+
+        let output_path = std::env::temp_dir().join("montela_mobile_test_cancel.mp4");
+        let _ = std::fs::remove_file(&output_path);
+
+        let listener = Arc::new(RecordingProgressListener { calls: Mutex::new(Vec::new()) });
+
+        engine.cancel_export();
+        let error = engine
+            .export(output_path.to_str().unwrap().to_string(), 16, 16, 10, listener.clone())
+            .expect_err("ekspor yang dibatalkan harus gagal");
+
+        assert!(error.to_string().contains("dibatalkan"));
+        assert_eq!(listener.calls.lock().unwrap().len(), 1, "berhenti sesudah frame pertama");
+
+        let _ = std::fs::remove_file(&output_path);
+    }
+
 }

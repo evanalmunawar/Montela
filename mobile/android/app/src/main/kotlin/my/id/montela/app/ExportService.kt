@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,8 +30,9 @@ import uniffi.montela_mobile.MontelaEngine
 private const val CHANNEL = "export"
 private const val PROGRESS_ID = 1
 private const val DONE_ID = 2
+private const val ACTION_CANCEL = "my.id.montela.app.CANCEL_EXPORT"
 
-private fun notification(context: Context, title: String, percent: Int? = null): Notification {
+private fun notification(context: Context, title: String, percent: Int? = null, eta: String? = null): Notification {
     val manager = context.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel(CHANNEL, "Ekspor video", NotificationManager.IMPORTANCE_LOW))
     val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
@@ -39,8 +41,18 @@ private fun notification(context: Context, title: String, percent: Int? = null):
         .setContentTitle(title)
         .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
         .setOnlyAlertOnce(true)
-    if (percent != null) builder.setProgress(100, percent, false).setContentText("$percent%").setOngoing(true)
-    else builder.setAutoCancel(true)
+    if (percent != null) {
+        val cancel = PendingIntent.getService(
+            context, 0, Intent(context, ExportService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE,
+        )
+        builder.setProgress(100, percent, false).setContentText(listOfNotNull("$percent%", eta).joinToString(" • "))
+            .setOngoing(true)
+            // Tanpa ini Android 12+ menunda notifikasi 10 detik.
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(0, "Batalkan", cancel)
+    } else {
+        builder.setAutoCancel(true)
+    }
     return builder.build()
 }
 
@@ -55,7 +67,35 @@ object ExportJob {
     var result by mutableStateOf<SavedVideo?>(null)
         private set
 
+    /** Nama dan id project yang sedang atau terakhir diekspor. */
+    var name by mutableStateOf("")
+        private set
+    var projectId: String? = null
+        private set
+    /** Perkiraan sisa waktu; null = belum bisa dihitung. */
+    var remainingSeconds by mutableStateOf<Long?>(null)
+        private set
+    var cancelling by mutableStateOf(false)
+        private set
+    private var engine: MontelaEngine? = null
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    fun remainingText(): String? {
+        if (cancelling) return "Membatalkan…"
+        val seconds = remainingSeconds ?: return null
+        return when {
+            seconds >= 90 -> "sisa ± ${(seconds + 30) / 60} menit"
+            seconds > 5 -> "sisa ± $seconds detik"
+            else -> "hampir selesai"
+        }
+    }
+
+    fun cancel() {
+        if (progress == null) return
+        cancelling = true
+        engine?.cancelExport()
+    }
 
     fun clearResult() {
         result = null
@@ -63,8 +103,11 @@ object ExportJob {
 
     fun start(
         context: Context,
+        /** Engine khusus ekspor, terpisah dari engine preview supaya editor tetap jalan. */
         engine: MontelaEngine,
-        projectJson: String,
+        prepare: (MontelaEngine) -> Unit,
+        projectName: String,
+        id: String?,
         width: Int,
         height: Int,
         fps: Int,
@@ -74,6 +117,13 @@ object ExportJob {
         val app = context.applicationContext
         progress = 0f
         result = null
+        name = projectName
+        projectId = id
+        remainingSeconds = null
+        cancelling = false
+        this.engine = engine
+        var startedAt = 0L
+        var startedFrom = 0f
         ContextCompat.startForegroundService(app, Intent(app, ExportService::class.java))
         scope.launch {
             var error: String? = null
@@ -86,30 +136,54 @@ object ExportJob {
                         scope.launch {
                             if (progress == null) return@launch
                             progress = done
+                            // Kecepatan diukur sejak frame pertama, tanpa waktu persiapan.
+                            val now = SystemClock.elapsedRealtime()
+                            if (startedAt == 0L) {
+                                startedAt = now
+                                startedFrom = done
+                            } else if (now - startedAt > 2000 && done > startedFrom) {
+                                remainingSeconds = ((now - startedAt) * (1 - done) / (done - startedFrom) / 1000).toLong()
+                            }
                             // Notifikasi cukup diperbarui tiap persen.
                             if ((done * 100).toInt() != percent) {
                                 percent = (done * 100).toInt()
                                 app.getSystemService(NotificationManager::class.java)
-                                    .notify(PROGRESS_ID, notification(app, "Mengekspor video", percent))
+                                    .notify(PROGRESS_ID, notification(app, "Mengekspor $name", percent, remainingText()))
                             }
                         }
                     }
                 }
                 result = withContext(Dispatchers.IO) {
                     val file = java.io.File(app.cacheDir, "montela-export-${System.currentTimeMillis()}.mp4")
-                    engine.loadProjectJson(projectJson)
-                    engine.export(file.absolutePath, width.toUInt(), height.toUInt(), fps.toUInt(), listener)
-                    saveVideoToGallery(app, file)
+                    try {
+                        prepare(engine)
+                        engine.export(file.absolutePath, width.toUInt(), height.toUInt(), fps.toUInt(), listener)
+                        saveVideoToGallery(app, file)
+                    } finally {
+                        // Sisa file (termasuk yang dibatalkan) dibuang.
+                        file.delete()
+                    }
                 }
             } catch (e: Exception) {
-                Log.e("Montela", "Export gagal", e)
-                error = e.message ?: e.javaClass.simpleName
+                if (!cancelling) {
+                    Log.e("Montela", "Export gagal", e)
+                    error = e.message ?: e.javaClass.simpleName
+                }
             } finally {
                 progress = null
+                this@ExportJob.engine = null
+                engine.close()
                 ExportService.stop()
                 app.getSystemService(NotificationManager::class.java).notify(
                     DONE_ID,
-                    notification(app, if (error == null) "Ekspor selesai, tersimpan di galeri" else "Ekspor gagal"),
+                    notification(
+                        app,
+                        when {
+                            error != null -> "Ekspor gagal"
+                            result != null -> "Ekspor selesai, tersimpan di galeri"
+                            else -> "Ekspor dibatalkan"
+                        },
+                    ),
                 )
                 onDone(error)
             }
@@ -124,6 +198,10 @@ class ExportService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CANCEL) {
+            ExportJob.cancel()
+            return START_NOT_STICKY
+        }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         ServiceCompat.startForeground(this, PROGRESS_ID, notification(this, "Mengekspor video", 0), type)
         // Ekspor bisa saja sudah selesai sebelum service sempat mulai.

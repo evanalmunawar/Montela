@@ -104,6 +104,7 @@ fun HomeScreen(viewModel: EditorViewModel) {
         topBar = {
             TopAppBar(
                 title = { Text("Montela") },
+                actions = { ExportChip() },
                 navigationIcon = {
                     IconButton(onClick = { scope.launch { drawer.open() } }) {
                         Icon(Icons.Filled.Menu, contentDescription = "Menu")

@@ -110,7 +110,17 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
             val progress = viewModel.exportProgress
             if (progress != null) {
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                Text("Mengekspor ${(progress * 100).roundToInt()}%. Aplikasinya boleh ditinggal, progres ada di notifikasi.")
+                Text(listOfNotNull("Mengekspor ${ExportJob.name} ${(progress * 100).roundToInt()}%", ExportJob.remainingText()).joinToString(" • "))
+                Text(
+                    "Boleh lanjut ngedit atau tinggalkan aplikasinya.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    enabled = !ExportJob.cancelling,
+                    onClick = { ExportJob.cancel() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Batalkan ekspor") }
             } else {
                 Button(
                     onClick = {
