@@ -154,8 +154,8 @@ object ExportJob {
                 }
                 result = withContext(Dispatchers.IO) {
                     prepare(engine)
-                    val safe = projectName.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifBlank { "project" }
-                    val base = "montela-$safe-${System.currentTimeMillis() / 1000}"
+                    val safe = projectName.replace(Regex("[^\\p{L}\\p{N} ._()-]"), "").trim('.', ' ').trim().ifBlank { "project" }
+                    val base = safe.take(80)
                     when (spec) {
                         is ExportSpec.Video -> {
                             val file = java.io.File(app.cacheDir, "$base.mp4")

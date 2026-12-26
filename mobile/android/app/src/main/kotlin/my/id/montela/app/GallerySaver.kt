@@ -21,7 +21,7 @@ fun saveVideoToGallery(context: Context, source: File): SavedVideo {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
             ?: throw IOException("Penyimpanan tidak tersedia")
-        val target = source.copyTo(File(dir, source.name), overwrite = true)
+        val target = source.copyTo(freeFile(dir, source.name))
         source.delete()
         return SavedVideo(target.absolutePath, null)
     }
@@ -46,7 +46,22 @@ fun saveVideoToGallery(context: Context, source: File): SavedVideo {
         throw e
     }
     source.delete()
-    return SavedVideo("Galeri > Movies/Montela", uri)
+    return SavedVideo("Galeri > Movies/Montela/${resolver.displayName(uri) ?: source.name}", uri)
+}
+
+/** Nama yang benar-benar dipakai; MediaStore menambah " (1)" kalau sudah ada. */
+private fun android.content.ContentResolver.displayName(uri: android.net.Uri): String? =
+    query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+
+/** [name] di [dir] tanpa menimpa hasil ekspor sebelumnya. */
+private fun freeFile(dir: File, name: String): File {
+    val stem = name.substringBeforeLast('.')
+    val extension = name.substringAfterLast('.')
+    return generateSequence(1) { it + 1 }
+        .map { File(dir, if (it == 1) name else "$stem ($it).$extension") }
+        .first { !it.exists() }
 }
 
 /** Hasil ekspor di penyimpanan umum: MP3 ke Music/Montela, ZIP ke Documents/Montela. */
@@ -59,7 +74,7 @@ class PublicFile(private val context: Context, val name: String, private val mim
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             // Android 8-9: folder milik app, tanpa izin penyimpanan.
             val dir = context.getExternalFilesDir(folder) ?: throw IOException("Penyimpanan tidak tersedia")
-            return File(dir, name).also { file = it }.outputStream()
+            return freeFile(dir, name).also { file = it }.outputStream()
         }
         val collection = if (mime.startsWith("audio/")) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         else MediaStore.Files.getContentUri("external")
@@ -77,7 +92,7 @@ class PublicFile(private val context: Context, val name: String, private val mim
     fun publish(): SavedVideo {
         val created = uri ?: return SavedVideo(file!!.absolutePath, null, mime)
         resolver.update(created, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-        return SavedVideo("$folder/Montela/$name", created, mime)
+        return SavedVideo("$folder/Montela/${resolver.displayName(created) ?: name}", created, mime)
     }
 
     /** Buang file setengah jadi. */
