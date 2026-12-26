@@ -208,6 +208,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
         val (shape, x, y) = result
         if (editing != null) viewModel.replaceShape(editing, shape, x, y) else viewModel.addShapeClip(shape, x, y)
     }
+    var showClipMenu by remember { mutableStateOf(false) }
+    if (showClipMenu) ClipMenu(viewModel, onDismiss = { showClipMenu = false })
     var showShapes by remember { mutableStateOf(false) }
     if (showShapes) {
         ShapePickerDialog(onDismiss = { showShapes = false }) {
@@ -242,6 +244,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
         when {
             viewModel.isRecording -> viewModel.stopVoiceOver()
             drawing != null -> drawing?.let { finishDrawing(it, null) }
+            viewModel.multiSelection.isNotEmpty() -> viewModel.clearSelection()
             showMedia -> showMedia = false
             panel != null && selectedClip != null -> panel = null
             else -> viewModel.goHome()
@@ -345,7 +348,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                     Text(" Stop rekaman  " + formatUs(viewModel.playheadUs))
                 }
             } else if (drawing == null) {
-                TransportBar(viewModel)
+                TransportBar(viewModel, onClipMenu = { showClipMenu = true })
             }
 
             Column(modifier = Modifier.fillMaxWidth().weight(1f - previewShare)) {
@@ -368,6 +371,9 @@ fun EditorScreen(viewModel: EditorViewModel) {
             TimelineView(
                 tracks = viewModel.tracks,
                 selectedClipId = selectedClipId,
+                markedIds = viewModel.multiSelection,
+                onMark = viewModel::toggleMulti,
+                onMoveMarked = viewModel::moveSelection,
                 playheadUs = viewModel.playheadUs,
                 durationUs = viewModel.durationUs,
                 onSelectClip = viewModel::selectClip,
@@ -381,7 +387,7 @@ fun EditorScreen(viewModel: EditorViewModel) {
                 modifier = Modifier.fillMaxSize(),
             )
 
-                        if (selectedClip == null && !viewModel.isRecording) {
+                        if (selectedClip == null && viewModel.multiSelection.isEmpty() && !viewModel.isRecording) {
                             AddMenu(
                                 onMedia = { viewModel.pause(); showMedia = true },
                                 onText = { viewModel.pause(); showAddText = true },
@@ -397,6 +403,15 @@ fun EditorScreen(viewModel: EditorViewModel) {
                                 },
                                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                             )
+                        }
+                    }
+                    if (viewModel.multiSelection.isNotEmpty()) {
+                        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("${viewModel.multiSelection.size} klip dipilih", modifier = Modifier.weight(1f))
+                                TextButton(onClick = { viewModel.clearSelection() }) { Text("Batal") }
+                                Button(onClick = { showClipMenu = true }) { Text("Aksi") }
+                            }
                         }
                     }
                     if (selectedTrack != null && selectedClip != null) {

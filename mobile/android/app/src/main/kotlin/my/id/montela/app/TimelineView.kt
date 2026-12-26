@@ -1,6 +1,8 @@
 package my.id.montela.app
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
@@ -80,6 +82,9 @@ private const val DEFAULT_PIXELS_PER_SECOND = 60f
 fun TimelineView(
     tracks: List<UiTrack>,
     selectedClipId: String?,
+    markedIds: Set<String>,
+    onMark: (String) -> Unit,
+    onMoveMarked: (clipId: String, newStartAtUs: Long, snapUs: Long) -> Unit,
     playheadUs: Long,
     durationUs: Long,
     onSelectClip: (String?) -> Unit,
@@ -185,6 +190,10 @@ fun TimelineView(
                         track, selectedClipId, ::screenX, ::usToDp, ::pxToUs, onSelectClip, onMoveClip, onTrimClip,
                         onMoveRows, onGestureEnd,
                         onMoveTrack = if (movable) { rows -> onMoveTrack(track.id, rows) } else null,
+                        markedIds = markedIds,
+                        onMark = onMark,
+                        onMoveMarked = onMoveMarked,
+                        playheadUs = playheadUs,
                     )
                 }
             }
@@ -227,6 +236,10 @@ private fun TrackRow(
     onMoveRows: (clipId: String, rows: Int) -> Unit,
     onGestureEnd: () -> Unit,
     onMoveTrack: ((rows: Int) -> Unit)?,
+    markedIds: Set<String>,
+    onMark: (String) -> Unit,
+    onMoveMarked: (clipId: String, newStartAtUs: Long, snapUs: Long) -> Unit,
+    playheadUs: Long,
 ) {
     val rowHeightPx = with(LocalDensity.current) { TRACK_HEIGHT.toPx() }
     val moveTrack by rememberUpdatedState(onMoveTrack)
@@ -235,6 +248,7 @@ private fun TrackRow(
 
     // Baris yang klipnya sedang diseret digambar paling depan.
     var dragging by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
     Box(
         modifier = Modifier
@@ -246,6 +260,7 @@ private fun TrackRow(
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
     ) {
         for (clip in track.clips) {
+            val marked = clip.id in markedIds
             ClipBlock(
                 track = track,
                 clip = clip,
@@ -254,11 +269,33 @@ private fun TrackRow(
                 usToDp = usToDp,
                 dpPxToUs = dpPxToUs,
                 onSelect = { onSelectClip(clip.id) },
-                onMove = { startUs -> onMoveClip(track.id, clip.id, startUs, dpPxToUs(snapPx)) },
+                marked = marked,
+                onMove = { startUs ->
+                    if (marked) onMoveMarked(clip.id, startUs, dpPxToUs(snapPx))
+                    else onMoveClip(track.id, clip.id, startUs, dpPxToUs(snapPx))
+                },
                 onTrim = { left, edgeUs -> onTrimClip(track.id, clip.id, left, edgeUs, dpPxToUs(snapPx)) },
                 onDragging = { dragging = it },
-                onMoveRows = { rows -> onMoveRows(clip.id, rows) },
+                // Rombongan hanya digeser menyamping.
+                onMoveRows = { rows -> if (!marked) onMoveRows(clip.id, rows) },
                 onGestureEnd = onGestureEnd,
+            )
+        }
+        // Penanda di tepi kiri: untuk klip di bawah playhead, atau yang terdekat.
+        fun distance(clip: UiClip) = when {
+            playheadUs < clip.startAtUs -> clip.startAtUs - playheadUs
+            playheadUs >= clip.startAtUs + clip.durationUs -> playheadUs - clip.startAtUs - clip.durationUs + 1
+            else -> 0L
+        }
+        track.clips.minByOrNull { distance(it) }?.let { target ->
+            Bookmark(
+                marked = target.id in markedIds || target.id == selectedClipId,
+                onTap = { onSelectClip(target.id) },
+                onLongPress = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onMark(target.id)
+                },
+                modifier = Modifier.align(Alignment.CenterStart).zIndex(2f),
             )
         }
         if (onMoveTrack != null) {
@@ -288,11 +325,39 @@ private fun TrackRow(
     }
 }
 
+/** Pita pembatas buku: ketuk memilih, tahan lama menandai untuk pilih banyak. */
+@Composable
+private fun Bookmark(marked: Boolean, onTap: () -> Unit, onLongPress: () -> Unit, modifier: Modifier) {
+    val tap by rememberUpdatedState(onTap)
+    val longPress by rememberUpdatedState(onLongPress)
+    val color = if (marked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    Box(
+        modifier = modifier
+            .width(28.dp)
+            .fillMaxHeight()
+            .pointerInput(Unit) { detectTapGestures(onTap = { tap() }, onLongPress = { longPress() }) },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Canvas(Modifier.width(18.dp).height(26.dp)) {
+            val ribbon = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(size.width, 0f)
+                lineTo(size.width * 0.65f, size.height / 2)
+                lineTo(size.width, size.height)
+                lineTo(0f, size.height)
+                close()
+            }
+            drawPath(ribbon, color)
+        }
+    }
+}
+
 @Composable
 private fun ClipBlock(
     track: UiTrack,
     clip: UiClip,
     isSelected: Boolean,
+    marked: Boolean,
     x: Int,
     usToDp: (Long) -> Dp,
     dpPxToUs: (Float) -> Long,
@@ -324,7 +389,7 @@ private fun ClipBlock(
         MediaKind.TEXT -> Color(0xFF8B5CF6)
         MediaKind.SHAPE -> Color(0xFF3B82F6)
     }
-    val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+    val borderColor = if (isSelected || marked) MaterialTheme.colorScheme.primary else Color.Transparent
     val clipWidthDp = usToDp(clip.durationUs)
     // Gagang trim berada di LUAR klip, supaya bagian dalam aman untuk menggeser.
     val handle = if (isSelected) TRIM_HANDLE_WIDTH else 0.dp

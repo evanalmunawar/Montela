@@ -1,5 +1,6 @@
 package my.id.montela.app
 
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -70,7 +71,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
 /** Kontrol pemutaran: awal, play/pause, akhir, dan waktu. */
 @Composable
-fun TransportBar(viewModel: EditorViewModel) {
+fun TransportBar(viewModel: EditorViewModel, onClipMenu: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -105,6 +106,9 @@ fun TransportBar(viewModel: EditorViewModel) {
                     Icons.AutoMirrored.Filled.KeyboardTab,
                     contentDescription = if (selected) "Akhir klip ke playhead" else "Potongan berikutnya",
                 )
+            }
+            IconButton(onClick = onClipMenu, enabled = !viewModel.isBusy) {
+                Icon(Icons.Filled.ContentCopy, contentDescription = "Salin, tempel, dan pilih")
             }
         }
         Text(

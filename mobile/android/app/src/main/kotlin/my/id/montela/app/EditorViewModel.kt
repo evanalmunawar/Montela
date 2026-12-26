@@ -829,7 +829,176 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 
     fun selectClip(clipId: String?) {
         if (isRecording) return
+        // Saat pilih banyak, ketuk klip menambah/mengurangi; ketuk kosong membatalkan.
+        if (multiSelection.isNotEmpty()) {
+            if (clipId == null) clearSelection() else toggleMulti(clipId)
+            return
+        }
         selectedClipId = clipId
+    }
+
+    /** Klip yang dipilih sekaligus; kosong = mode biasa (satu klip). */
+    var multiSelection by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    private class Copied(val clip: UiClip, val track: UiTrack)
+
+    private var clipboard by mutableStateOf<List<Copied>>(emptyList())
+    val clipboardSize: Int get() = clipboard.size
+
+    fun targetIds(): Set<String> = multiSelection.ifEmpty { setOfNotNull(selectedClipId) }
+
+    fun toggleMulti(clipId: String) {
+        if (isRecording) return
+        val current = targetIds()
+        // Ketuk pertama pada klip yang sudah terpilih tetap menandainya.
+        multiSelection = if (multiSelection.isNotEmpty() && clipId in current) current - clipId else current + clipId
+        selectedClipId = null
+    }
+
+    fun selectAll() {
+        multiSelection = clipIds(tracks).toSet()
+        selectedClipId = null
+    }
+
+    fun clearSelection() {
+        multiSelection = emptySet()
+        selectedClipId = null
+    }
+
+    private fun gather(ids: Set<String>): List<Copied> =
+        tracks.flatMap { track -> track.clips.filter { it.id in ids }.map { Copied(it, track) } }
+
+    fun copySelection() {
+        val items = gather(targetIds())
+        if (items.isEmpty()) return
+        clipboard = items
+        statusMessage = "${items.size} klip disalin"
+    }
+
+    fun paste() {
+        val first = clipboard.minOfOrNull { it.clip.startAtUs } ?: return
+        insert(clipboard, playheadUs - first)
+    }
+
+    /** Salinan diletakkan tepat sesudah rombongan aslinya. */
+    fun duplicateSelection() {
+        val items = gather(targetIds())
+        if (items.isEmpty()) return
+        val span = items.maxOf { it.clip.startAtUs + it.clip.durationUs } - items.minOf { it.clip.startAtUs }
+        insert(items, span)
+    }
+
+    /** Masuk ke baris asal kalau kosong di waktu itu, kalau tidak ke baris sejenis atau baris baru. */
+    private fun insert(items: List<Copied>, offsetUs: Long) {
+        if (isBusy || isRecording) return
+        pause()
+        val added = mutableListOf<String>()
+        var next = tracks
+        for (group in items.groupBy { it.track.id }.values) {
+            val origin = group.first().track
+            val copies = group.map { item ->
+                val id = "clip-${UUID.randomUUID()}"
+                val clip = item.clip
+                val sourceId = if (clip.text != null) "text:$id" else if (clip.shape != null) "shape:$id" else clip.sourceId
+                added += id
+                clip.copy(id = id, sourceId = sourceId, startAtUs = clip.startAtUs + offsetUs, transitionIn = null)
+            }
+            fun free(track: UiTrack) = track.kind == origin.kind && copies.all { copy ->
+                track.clips.none {
+                    copy.startAtUs < it.startAtUs + it.durationUs && it.startAtUs < copy.startAtUs + copy.durationUs
+                }
+            }
+            val target = next.find { it.id == origin.id && free(it) } ?: next.find { free(it) }
+            next = if (target != null) {
+                next.map { if (it.id == target.id) it.copy(clips = it.clips + copies) else it }
+            } else {
+                val row = UiTrack("track-${UUID.randomUUID()}", origin.kind, origin.name, copies)
+                val at = next.indexOfFirst { it.id == origin.id }
+                if (at < 0) next + row else next.take(at + 1) + row + next.drop(at + 1)
+            }
+        }
+        lastEditMs = 0L
+        tracks = next
+        if (added.size == 1 && multiSelection.isEmpty()) {
+            selectedClipId = added.first()
+        } else {
+            multiSelection = added.toSet()
+            selectedClipId = null
+        }
+        syncEngineAndRender()
+    }
+
+    fun deleteSelection() {
+        if (isBusy || isRecording) return
+        val ids = targetIds()
+        if (ids.isEmpty()) return
+        pause()
+        lastEditMs = 0L
+        tracks = tracks.map { track ->
+            var clips = track.clips
+            for (id in ids) {
+                val clip = clips.find { it.id == id } ?: continue
+                clips = replaceAndClose(clips, clip, emptyList())
+            }
+            track.copy(clips = clips)
+        }.filterNot { it.clips.isEmpty() }
+        clearSelection()
+        syncEngineAndRender()
+    }
+
+    /** Bagian gaya klip pertama yang disalin dan cocok untuk klip terpilih. */
+    fun pasteableStyles(): List<StylePart> {
+        val source = clipboard.firstOrNull() ?: return emptyList()
+        val targets = gather(targetIds())
+        return StylePart.entries.filter { part ->
+            part.fits(source.clip, source.track.kind) && targets.any { part.fits(it.clip, it.track.kind) }
+        }
+    }
+
+    fun pasteStyle(parts: Set<StylePart>) {
+        if (isBusy || isRecording) return
+        val source = clipboard.firstOrNull()?.clip ?: return
+        val ids = targetIds()
+        lastEditMs = 0L
+        tracks = tracks.map { track ->
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id !in ids) clip
+                else parts.fold(clip) { done, part -> if (part.fits(done, track.kind)) part.apply(source, done) else done }
+            })
+        }
+        syncEngineAndRender()
+    }
+
+    /** Geser semua klip terpilih bersama-sama; jarak antar klip tetap. */
+    fun moveSelection(anchorId: String, desiredStartUs: Long, snapUs: Long) {
+        val ids = multiSelection
+        val moving = tracks.flatMap { it.clips }.filter { it.id in ids }
+        val anchor = moving.find { it.id == anchorId } ?: return
+        val still = tracks.flatMap { it.clips }.filter { it.id !in ids }
+        val edges = still.flatMap { listOf(it.startAtUs, it.startAtUs + it.durationUs) } + 0L + playheadUs
+        val wanted = desiredStartUs - anchor.startAtUs
+        val points = moving.flatMap { listOf(it.startAtUs + wanted, it.startAtUs + it.durationUs + wanted) }
+        val snap = snapDelta(points, edges, snapUs)
+
+        // Batas geser: awal timeline dan klip tak terpilih di baris yang sama.
+        var low = -moving.minOf { it.startAtUs }
+        var high = Long.MAX_VALUE
+        for (track in tracks) {
+            val (selected, others) = track.clips.partition { it.id in ids }
+            for (clip in selected) for (other in others) {
+                if (other.startAtUs < clip.startAtUs) low = maxOf(low, other.startAtUs + other.durationUs - clip.startAtUs)
+                else high = minOf(high, other.startAtUs - clip.startAtUs - clip.durationUs)
+            }
+        }
+        val asked = wanted + (snap?.first ?: 0L)
+        val delta = asked.coerceIn(minOf(low, 0L), maxOf(high, 0L))
+        snapGuideUs = snap?.second?.takeIf { delta == asked }
+        if (delta == 0L) return
+        tracks = tracks.map { track ->
+            track.copy(clips = track.clips.map { if (it.id in ids) it.copy(startAtUs = it.startAtUs + delta) else it })
+        }
+        syncEngineAndRender()
     }
 
     /** Garis bantu magnet saat menggeser/trim klip. */
@@ -1210,6 +1379,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     private fun resetHistory() {
+        // Sumber media project lain tidak berlaku lagi.
+        clipboard = emptyList()
+        multiSelection = emptySet()
         undoStack.clear()
         redoStack.clear()
         committed = tracks
@@ -1248,6 +1420,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         canUndo = undoStack.isNotEmpty()
         canRedo = redoStack.isNotEmpty()
         if (selectedClipId !in clipIds(tracks)) selectedClipId = null
+        multiSelection = multiSelection.intersect(clipIds(tracks).toSet())
         syncEngineAndRender()
     }
 
