@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +39,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 private const val RELEASE = "https://github.com/evanalmunawar/Montela/releases/download/develop"
+
+private var updateRequest by mutableIntStateOf(0)
+
+/** Cek update manual dari sidebar. */
+fun requestUpdateCheck() {
+    updateRequest++
+}
 
 private class Update(val build: Int, val changes: List<String>)
 
@@ -118,6 +127,18 @@ fun UpdatePrompt() {
     var message by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { if (!dismissed) update = checkUpdate() }
+
+    LaunchedEffect(updateRequest) {
+        if (updateRequest == 0) return@LaunchedEffect
+        val latest = checkUpdate()
+        if (latest == null) {
+            Toast.makeText(context, "Tidak ada update (atau sedang offline)", Toast.LENGTH_SHORT).show()
+        } else {
+            update = latest
+            dismissed = false
+        }
+        updateRequest = 0
+    }
 
     val found = update ?: return
     if (dismissed) return

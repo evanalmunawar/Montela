@@ -1,5 +1,12 @@
 package my.id.montela.app
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.mutableIntStateOf
@@ -84,8 +91,26 @@ fun HomeScreen(viewModel: EditorViewModel) {
         }
     }
 
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        // Isi dibuat saat dibuka supaya ukuran cache selalu terbaru.
+        drawerContent = { if (drawer.isOpen || drawer.targetValue == DrawerValue.Open) Sidebar() else Box(Modifier) },
+    ) {
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Montela") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Montela") },
+                navigationIcon = {
+                    IconButton(onClick = { scope.launch { drawer.open() } }) {
+                        Icon(Icons.Filled.Menu, contentDescription = "Menu")
+                    }
+                },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = { showNew = true }) {
@@ -111,6 +136,7 @@ fun HomeScreen(viewModel: EditorViewModel) {
                 }
             }
         }
+    }
     }
 
     if (showNew) {
@@ -181,11 +207,12 @@ private fun NewProjectDialog(
     val context = LocalContext.current
     val best = remember { context.maxResolution() }
     var name by remember { mutableStateOf("") }
-    var ratio by remember { mutableStateOf(RATIOS[1]) }
-    var resolution by remember { mutableIntStateOf(1080) }
-    var background by remember { mutableStateOf(BACKGROUNDS[0].second) }
-    var customWidth by remember { mutableStateOf("1080") }
-    var customHeight by remember { mutableStateOf("1920") }
+    val prefs = remember { context.settings }
+    var ratio by remember { mutableStateOf(RATIOS.find { it.first == prefs.getString("newRatio", null) } ?: RATIOS[1]) }
+    var resolution by remember { mutableIntStateOf(prefs.getInt("newResolution", 1080).coerceAtMost(best)) }
+    var background by remember { mutableStateOf(prefs.getString("newBackground", null) ?: BACKGROUNDS[0].second) }
+    var customWidth by remember { mutableStateOf(prefs.getString("newWidth", null) ?: "1080") }
+    var customHeight by remember { mutableStateOf(prefs.getString("newHeight", null) ?: "1920") }
 
     val custom = ratio.first == "Custom"
     // HP kurang kuat dibatasi 1920 px di sisi terpanjang.
@@ -250,7 +277,18 @@ private fun NewProjectDialog(
         confirmButton = {
             TextButton(
                 enabled = size != null,
-                onClick = { size?.let { (w, h) -> onCreate(name, w, h, background) } },
+                onClick = {
+                    size?.let { (w, h) ->
+                        prefs.edit()
+                            .putString("newRatio", ratio.first)
+                            .putInt("newResolution", resolution)
+                            .putString("newBackground", background)
+                            .putString("newWidth", customWidth)
+                            .putString("newHeight", customHeight)
+                            .apply()
+                        onCreate(name, w, h, background)
+                    }
+                },
             ) { Text("Buat") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },

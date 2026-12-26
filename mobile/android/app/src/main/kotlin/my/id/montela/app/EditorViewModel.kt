@@ -418,7 +418,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             }
         }
 
-        val durationUs = if (kind == MediaKind.IMAGE) 5_000_000L else probeDurationUs(uri)
+        val durationUs = if (kind == MediaKind.IMAGE) appContext.imageDurationUs else probeDurationUs(uri)
         if (kind == MediaKind.IMAGE) applyPhotoOrientation(file, extension)
         engine.registerSourcePath(sourceId, file.absolutePath)
         val (width, height) = probeSize(file.absolutePath, kind)
@@ -602,7 +602,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         if (isBusy || content.isBlank()) return
         pause()
         val start = playheadUs
-        val duration = 3_000_000L
+        val duration = appContext.textDurationUs
         val free = tracks.find { track ->
             track.kind == MediaKind.TEXT &&
                 track.clips.none { start < it.startAtUs + it.durationUs && it.startAtUs < start + duration }
@@ -630,7 +630,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         if (isBusy) return
         pause()
         val start = playheadUs
-        val duration = 3_000_000L
+        val duration = appContext.textDurationUs
         val free = tracks.find { track ->
             track.kind == MediaKind.SHAPE &&
                 track.clips.none { start < it.startAtUs + it.durationUs && it.startAtUs < start + duration }
@@ -1332,7 +1332,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                     val playing = isPlaying
                     // Sisi pendek preview dibatasi, jadi project kecil tetap tajam.
                     val short = minOf(outputWidth, outputHeight)
-                    val scale = minOf(1.0, (if (playing) 405.0 else 540.0) / short)
+                    val target = if (playing) 405.0 else 540.0
+                    val scale = minOf(1.0, (if (appContext.lightPreview) target * 2 / 3 else target) / short)
                     val width = Math.round(outputWidth * scale).toInt()
                     val height = Math.round(outputHeight * scale).toInt()
                     val frame = withContext(Dispatchers.Default) {
