@@ -258,6 +258,7 @@ data class UiClip(
     /** Animasi sekali ketuk di awal dan akhir klip. */
     val animIn: UiAnim? = null,
     val animOut: UiAnim? = null,
+    val animLoop: UiAnim? = null,
     /** Nama `BlendMode` di engine. */
     val blend: String = "Normal",
     /** Hapus latar berwarna; null = mati. */
@@ -285,7 +286,7 @@ data class UiClip(
      * field `transform` perlu ditulis sama sekali ke JSON. */
     val hasCustomTransform: Boolean
         get() = transformPositionX != 0.0 || transformPositionY != 0.0 || transformScale != 1.0 ||
-            rotation != 0.0 || opacity != 1.0 || keys.isNotEmpty() || animIn != null || animOut != null
+            rotation != 0.0 || opacity != 1.0 || keys.isNotEmpty() || animIn != null || animOut != null || animLoop != null
 }
 
 /** Mirror `transition.rs::TransitionIn` -- [durationUs] default 500ms kalau

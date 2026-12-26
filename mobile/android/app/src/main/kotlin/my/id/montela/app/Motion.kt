@@ -14,15 +14,18 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** Penanda yang jaraknya sedekat ini dianggap di posisi yang sama. */
 const val KEY_SNAP_US = 50_000L
@@ -212,7 +215,16 @@ fun MotionPanel(viewModel: EditorViewModel, clip: UiClip) {
     }
 }
 
-enum class AnimType(val label: String) {
+/**
+ * [loop]: berulang selama klip tampil, durasinya jadi satu putaran.
+ * [anchors]: titik (0..1) yang jadi penanda saat animasi masuk/keluar dipecah.
+ */
+enum class AnimType(
+    val label: String,
+    val loop: Boolean = false,
+    val defaultUs: Long = 500_000L,
+    val anchors: List<Double> = listOf(0.0, 0.25, 0.5, 1.0),
+) {
     FADE("Pudar"),
     LEFT("Geser kiri"),
     RIGHT("Geser kanan"),
@@ -222,6 +234,12 @@ enum class AnimType(val label: String) {
     ZOOM_OUT("Zoom kecil"),
     SPIN("Putar"),
     BOUNCE("Pantul"),
+    POP("Pop", defaultUs = 800_000L, anchors = listOf(0.0, 0.15, 0.3, 0.45, 0.6, 1.0)),
+    DROP("Jatuh pantul", defaultUs = 1_000_000L, anchors = listOf(0.0, 0.364, 0.545, 0.727, 0.818, 0.909, 1.0)),
+    SLIDE("Geser halus"),
+    PULSE("Denyut", loop = true, defaultUs = 1_000_000L),
+    SHAKE("Goyang", loop = true, defaultUs = 300_000L),
+    FLOAT("Melayang", loop = true, defaultUs = 2_000_000L),
 }
 
 data class UiAnim(val type: AnimType, val durationUs: Long = 500_000L)
@@ -237,6 +255,27 @@ internal fun animFromJson(json: JSONObject?): UiAnim? {
 fun UiClip.animLength(anim: UiAnim): Long = anim.durationUs.coerceIn(1L, maxOf(1L, durationUs / 2))
 
 private const val ANIM_STEP_US = 33_333L
+
+private fun bounceOut(p: Double): Double {
+    val n = 7.5625
+    return when {
+        p < 1 / 2.75 -> n * p * p
+        p < 2 / 2.75 -> (p - 1.5 / 2.75).let { n * it * it + 0.75 }
+        p < 2.5 / 2.75 -> (p - 2.25 / 2.75).let { n * it * it + 0.9375 }
+        else -> (p - 2.625 / 2.75).let { n * it * it + 0.984375 }
+    }
+}
+
+/** Pose pada [atUs] dari animasi berulang dengan satu putaran [periodUs]. */
+private fun Pose.looped(type: AnimType, atUs: Long, periodUs: Long, width: Double, height: Double, outH: Double): Pose {
+    val wave = sin(2 * PI * atUs / periodUs)
+    return when (type) {
+        AnimType.PULSE -> scaled(scale * (1 + 0.08 * wave), width, height)
+        AnimType.SHAKE -> copy(rotation = rotation + 5 * wave)
+        AnimType.FLOAT -> copy(y = y + 0.02 * outH * wave)
+        else -> this
+    }
+}
 
 /** [p] 0 = keadaan tersembunyi, 1 = posisi asli klip. */
 private fun Pose.animated(type: AnimType, p: Double, width: Double, height: Double, outW: Double, outH: Double): Pose {
@@ -254,6 +293,13 @@ private fun Pose.animated(type: AnimType, p: Double, width: Double, height: Doub
         AnimType.ZOOM_IN -> sized(0.3 + 0.7 * e).copy(opacity = opacity * appear)
         AnimType.ZOOM_OUT -> sized(1.7 - 0.7 * e).copy(opacity = opacity * appear)
         AnimType.SPIN -> sized(0.5 + 0.5 * e).copy(rotation = rotation - rest * 180, opacity = opacity * appear)
+        AnimType.POP -> {
+            val elastic = if (p <= 0.0) 0.0 else 2.0.pow(-10 * p) * sin((p * 10 - 0.75) * 2 * PI / 3) + 1
+            sized(elastic).copy(opacity = opacity * (p * 4).coerceIn(0.0, 1.0))
+        }
+        AnimType.DROP -> copy(y = y - (1 - bounceOut(p)) * outH * 0.6, opacity = opacity * (p * 4).coerceIn(0.0, 1.0))
+        AnimType.SLIDE -> copy(x = x - rest * outW * 0.15, opacity = opacity * p)
+        AnimType.PULSE, AnimType.SHAKE, AnimType.FLOAT -> this
         AnimType.BOUNCE -> {
             val t = p - 1
             sized(1 + 2.70158 * t * t * t + 1.70158 * t * t).copy(opacity = opacity * (p * 3).coerceIn(0.0, 1.0))
@@ -262,13 +308,21 @@ private fun Pose.animated(type: AnimType, p: Double, width: Double, height: Doub
 }
 
 /**
- * Klip dengan animasi masuk/keluar dilebur jadi penanda. Animasinya menumpang
- * di atas posisi (dan penanda buatan pengguna) yang sudah ada.
+ * Klip dengan animasi dilebur jadi penanda. Animasinya menumpang di atas posisi
+ * (dan penanda buatan pengguna) yang sudah ada. [editable]: penanda sedikit dan
+ * halus supaya enak diatur ulang; kalau tidak, dicuplik rapat seperti aslinya.
  */
-fun UiClip.baked(width: Double, height: Double, outW: Double, outH: Double): UiClip {
+fun UiClip.baked(
+    width: Double,
+    height: Double,
+    outW: Double,
+    outH: Double,
+    editable: Boolean = false,
+): UiClip {
     val enter = animIn?.let { it.type to animLength(it) }
     val exit = animOut?.let { it.type to animLength(it) }
-    if (enter == null && exit == null) return this
+    val loop = animLoop
+    if (enter == null && exit == null && loop == null) return this
     val times = sortedSetOf<Long>()
     fun sample(from: Long, to: Long) {
         var t = from
@@ -278,13 +332,30 @@ fun UiClip.baked(width: Double, height: Double, outW: Double, outH: Double): UiC
         }
         times.add(to)
     }
-    enter?.let { sample(0L, it.second) }
-    exit?.let { sample(durationUs - it.second, durationUs) }
+    if (editable) {
+        times.add(0L)
+        times.add(durationUs)
+        enter?.let { (type, length) -> type.anchors.forEach { times.add((it * length).toLong()) } }
+        exit?.let { (type, length) -> type.anchors.forEach { times.add(durationUs - (it * length).toLong()) } }
+        loop?.let {
+            // Penanda di tiap puncak gelombang.
+            var t = it.durationUs / 4
+            while (t < durationUs) {
+                times.add(t)
+                t += maxOf(it.durationUs / 2, ANIM_STEP_US)
+            }
+        }
+    } else {
+        if (loop != null) sample(0L, durationUs)
+        enter?.let { sample(0L, it.second) }
+        exit?.let { sample(durationUs - it.second, durationUs) }
+        // Penanda halus dicuplik rapat supaya lengkung geraknya tidak berubah.
+        keys.zipWithNext().forEach { (a, b) -> if (a.smooth && a.pose != b.pose) sample(a.atUs, b.atUs) }
+    }
     keys.forEach { times.add(it.atUs) }
-    // Penanda halus dicuplik rapat supaya lengkung geraknya tidak berubah.
-    keys.zipWithNext().forEach { (a, b) -> if (a.smooth && a.pose != b.pose) sample(a.atUs, b.atUs) }
     val result = times.map { t ->
         var pose = poseAt(t)
+        loop?.let { pose = pose.looped(it.type, t, it.durationUs, width, height, outH) }
         enter?.let { (type, length) ->
             if (t < length) pose = pose.animated(type, t.coerceAtLeast(0L).toDouble() / length, width, height, outW, outH)
         }
@@ -292,20 +363,26 @@ fun UiClip.baked(width: Double, height: Double, outW: Double, outH: Double): UiC
             val left = durationUs - t
             if (left < length) pose = pose.animated(type, left.coerceAtLeast(0L).toDouble() / length, width, height, outW, outH)
         }
-        UiKey(t, pose, smooth = false)
+        UiKey(t, pose, smooth = editable)
     }
-    return copy(keys = result, animIn = null, animOut = null)
+    return copy(keys = result, animIn = null, animOut = null, animLoop = null)
 }
 
 /** Panel animasi sekali ketuk. */
 @Composable
 fun AnimPanel(viewModel: EditorViewModel, clip: UiClip) {
-    var entering by remember { mutableStateOf(true) }
-    val current = if (entering) clip.animIn else clip.animOut
+    // 0 = masuk, 1 = keluar, 2 = berulang.
+    var tab by remember { mutableIntStateOf(0) }
+    val current = when (tab) {
+        0 -> clip.animIn
+        1 -> clip.animOut
+        else -> clip.animLoop
+    }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = entering, onClick = { entering = true }, label = { Text("Masuk") })
-            FilterChip(selected = !entering, onClick = { entering = false }, label = { Text("Keluar") })
+            listOf("Masuk", "Keluar", "Berulang").forEachIndexed { index, label ->
+                FilterChip(selected = tab == index, onClick = { tab = index }, label = { Text(label) })
+            }
         }
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -313,14 +390,16 @@ fun AnimPanel(viewModel: EditorViewModel, clip: UiClip) {
         ) {
             FilterChip(
                 selected = current == null,
-                onClick = { viewModel.setAnim(clip.id, entering, null) },
+                onClick = { viewModel.setAnim(clip.id, tab, null) },
                 label = { Text("Tanpa") },
             )
-            for (type in AnimType.entries) {
+            for (type in AnimType.entries.filter { it.loop == (tab == 2) }) {
                 FilterChip(
                     selected = current?.type == type,
                     onClick = {
-                        viewModel.setAnim(clip.id, entering, UiAnim(type, current?.durationUs ?: 500_000L))
+                        // Ganti jenis memakai durasi bawaannya.
+                        val duration = if (current?.type == type) current.durationUs else type.defaultUs
+                        viewModel.setAnim(clip.id, tab, UiAnim(type, duration))
                     },
                     label = { Text(type.label) },
                 )
@@ -328,9 +407,12 @@ fun AnimPanel(viewModel: EditorViewModel, clip: UiClip) {
         }
         if (current != null) {
             val seconds = current.durationUs / 1_000_000f
-            LabeledSlider("Durasi", seconds, 0.1f..2f, "%.1f dtk".format(seconds)) { v ->
-                viewModel.setAnimDuration(clip.id, entering, (v * 1_000_000L).toLong())
+            val range = if (tab == 2) 0.2f..4f else 0.1f..2f
+            LabeledSlider(if (tab == 2) "Tiap" else "Durasi", seconds, range, "%.1f dtk".format(seconds)) { v ->
+                viewModel.setAnimDuration(clip.id, tab, (v * 1_000_000L).toLong())
             }
+        }
+        if (clip.animIn != null || clip.animOut != null || clip.animLoop != null) {
             AssistChip(onClick = { viewModel.bakeAnim(clip.id) }, label = { Text("Jadikan penanda") })
         }
     }

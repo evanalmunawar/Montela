@@ -713,20 +713,29 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         clip.withPose(offset, change(clip.poseAt(offset)))
     }
 
-    /** Pasang animasi masuk/keluar lalu putar bagian itu sebagai contoh. */
-    fun setAnim(clipId: String, entering: Boolean, anim: UiAnim?) {
+    /** Pasang animasi ([slot] 0 masuk, 1 keluar, 2 berulang) lalu putar sebagai contoh. */
+    fun setAnim(clipId: String, slot: Int, anim: UiAnim?) {
         pause()
-        updateClip(clipId) { if (entering) it.copy(animIn = anim) else it.copy(animOut = anim) }
+        updateClip(clipId) { it.withAnim(slot, anim) }
         val clip = tracks.flatMap { it.clips }.find { it.id == clipId } ?: return
         if (anim == null) return
-        val length = clip.animLength(anim)
-        seekTo(clip.startAtUs + if (entering) 0L else clip.durationUs - length)
+        seekTo(clip.startAtUs + if (slot == 1) clip.durationUs - clip.animLength(anim) else 0L)
         togglePlay()
     }
 
-    fun setAnimDuration(clipId: String, entering: Boolean, durationUs: Long) = updateClip(clipId) {
-        if (entering) it.copy(animIn = it.animIn?.copy(durationUs = durationUs))
-        else it.copy(animOut = it.animOut?.copy(durationUs = durationUs))
+    fun setAnimDuration(clipId: String, slot: Int, durationUs: Long) = updateClip(clipId) {
+        val current = when (slot) {
+            0 -> it.animIn
+            1 -> it.animOut
+            else -> it.animLoop
+        }
+        it.withAnim(slot, current?.copy(durationUs = durationUs))
+    }
+
+    private fun UiClip.withAnim(slot: Int, anim: UiAnim?) = when (slot) {
+        0 -> copy(animIn = anim)
+        1 -> copy(animOut = anim)
+        else -> copy(animLoop = anim)
     }
 
     /** Ubah animasi jadi penanda biasa supaya bisa diedit satu per satu. */
@@ -734,7 +743,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         lastEditMs = 0L
         updateClip(clipId) { clip ->
             val (w, h) = frameSize(clip)
-            clip.baked(w, h, outputWidth.toDouble(), outputHeight.toDouble())
+            clip.baked(w, h, outputWidth.toDouble(), outputHeight.toDouble(), editable = true)
         }
     }
 
@@ -1262,7 +1271,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     fun resetClipTransform(clipId: String) {
         lastEditMs = 0L
         updateClip(clipId) { clip ->
-            val still = clip.copy(keys = emptyList(), rotation = 0.0, opacity = 1.0, animIn = null, animOut = null)
+            val still = clip.copy(keys = emptyList(), rotation = 0.0, opacity = 1.0, animIn = null, animOut = null, animLoop = null)
             fitToCanvas(still, importedMedia.find { it.sourceId == clip.sourceId })
         }
     }
@@ -1669,6 +1678,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                     clipJson.put("ui_scale", clip.transformScale)
                     clip.animIn?.let { clipJson.put("ui_anim_in", animToJson(it)) }
                     clip.animOut?.let { clipJson.put("ui_anim_out", animToJson(it)) }
+                    clip.animLoop?.let { clipJson.put("ui_anim_loop", animToJson(it)) }
                     clipJson.put("ui_rotation", clip.rotation)
                     clipJson.put("ui_opacity", clip.opacity)
                     clipJson.put("ui_keys", keysToJson(clip.keys))

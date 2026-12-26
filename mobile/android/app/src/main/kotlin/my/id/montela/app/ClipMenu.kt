@@ -60,6 +60,7 @@ enum class StylePart(val label: String) {
             keys = from.keys.filter { it.atUs <= to.durationUs },
             animIn = from.animIn,
             animOut = from.animOut,
+            animLoop = from.animLoop,
         )
         EFFECTS -> to.copy(effects = from.effects)
         BLEND -> to.copy(blend = from.blend)

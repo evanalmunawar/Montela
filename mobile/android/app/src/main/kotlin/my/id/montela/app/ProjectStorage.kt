@@ -268,6 +268,7 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
                     transformScale = c.optDouble("ui_scale", scale),
                     animIn = animFromJson(c.optJSONObject("ui_anim_in")),
                     animOut = animFromJson(c.optJSONObject("ui_anim_out")),
+                    animLoop = animFromJson(c.optJSONObject("ui_anim_loop")),
                     blend = c.optString("blend", "Normal"),
                     chroma = chromaFromJson(c.optJSONObject("chroma")),
                 )
