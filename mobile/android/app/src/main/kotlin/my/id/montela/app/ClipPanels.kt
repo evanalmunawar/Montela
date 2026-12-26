@@ -1,5 +1,31 @@
 package my.id.montela.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.Gradient
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.Vignette
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,45 +95,104 @@ private val PRESETS = listOf(
     "Noir" to UiEffects(contrast = 1.35f, saturation = 0f, vignette = 0.6f),
 )
 
+/** Satu pengaturan manual: kartu di halaman efek, slidernya dibuka satu per satu. */
+private class Adjustment(
+    val label: String,
+    val icon: ImageVector,
+    val range: ClosedFloatingPointRange<Float>,
+    val get: (UiEffects) -> Float,
+    val set: (UiEffects, Float) -> UiEffects,
+    val shown: (Float) -> String,
+)
+
+private val ADJUSTMENTS = listOf(
+    Adjustment("Kecerahan", Icons.Filled.LightMode, -0.5f..0.5f, { it.brightness }, { e, v -> e.copy(brightness = v) }, ::percent),
+    Adjustment("Kontras", Icons.Filled.Contrast, 0.5f..1.5f, { it.contrast }, { e, v -> e.copy(contrast = v) }, ::percent),
+    Adjustment("Saturasi", Icons.Filled.Palette, 0f..2f, { it.saturation }, { e, v -> e.copy(saturation = v) }, ::percent),
+    Adjustment("Suhu", Icons.Filled.Thermostat, -1f..1f, { it.temperature }, { e, v -> e.copy(temperature = v) }) {
+        "${(it * 100).roundToInt()}"
+    },
+    Adjustment("Angkat hitam", Icons.Filled.Gradient, 0f..1f, { it.fade }, { e, v -> e.copy(fade = v) }, ::percent),
+    Adjustment("Vinyet", Icons.Filled.Vignette, 0f..1f, { it.vignette }, { e, v -> e.copy(vignette = v) }, ::percent),
+    Adjustment("Blur", Icons.Filled.BlurOn, 0f..40f, { it.blur }, { e, v -> e.copy(blur = v) }) {
+        it.roundToInt().toString()
+    },
+)
+
+/** Warna khas kartu filter (belum thumbnail dari klip). */
+private val PRESET_COLORS = listOf(
+    0xFF5A5F6E, 0xFF1F4E66, 0xFFB5652B, 0xFF2D6CA8, 0xFF8A6B45, 0xFFB0475A,
+    0xFF2E9C8F, 0xFF4B3F8F, 0xFF8C8F9C, 0xFF3A3A3A, 0xFF141414,
+)
+
 @Composable
 fun EffectsPanel(effects: UiEffects, onChange: (UiEffects) -> Unit) {
+    var open by remember { mutableStateOf<Adjustment?>(null) }
+    val adjustment = open
     Column(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())
+        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for ((name, preset) in PRESETS) {
-                // Blur diatur terpisah, jadi ganti filter tidak menghapusnya.
-                FilterChip(
-                    selected = effects.copy(blur = 0f) == preset,
-                    onClick = { onChange(preset.copy(blur = effects.blur)) },
-                    label = { Text(name) },
-                )
+        if (adjustment != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { open = null }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali ke daftar efek")
+                }
+                Text(adjustment.label, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onChange(adjustment.set(effects, adjustment.get(UiEffects()))) }) { Text("Reset") }
+            }
+            val value = adjustment.get(effects)
+            LabeledSlider(adjustment.label, value, adjustment.range, adjustment.shown(value)) {
+                onChange(adjustment.set(effects, it))
+            }
+            return@Column
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Filter", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            TextButton(enabled = effects != UiEffects(), onClick = { onChange(UiEffects()) }) { Text("Reset semua") }
+        }
+        Grid(PRESETS.size) { index ->
+            val (name, preset) = PRESETS[index]
+            // Blur diatur terpisah, jadi ganti filter tidak menghapusnya.
+            val selected = effects.copy(blur = 0f) == preset
+            Box(
+                modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(12.dp))
+                    .background(Color(PRESET_COLORS[index % PRESET_COLORS.size]))
+                    .border(2.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
+                    .clickable { onChange(preset.copy(blur = effects.blur)) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(name, color = Color.White, style = MaterialTheme.typography.labelMedium)
             }
         }
-        LabeledSlider("Kecerahan", effects.brightness, -0.5f..0.5f, percent(effects.brightness)) {
-            onChange(effects.copy(brightness = it))
+        Text("Atur manual", style = MaterialTheme.typography.labelLarge)
+        Grid(ADJUSTMENTS.size) { index ->
+            val item = ADJUSTMENTS[index]
+            val changed = item.get(effects) != item.get(UiEffects())
+            val tint = if (changed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            Column(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { open = item }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(item.icon, contentDescription = null, tint = tint)
+                Text(if (changed) "${item.label} •" else item.label, color = tint, style = MaterialTheme.typography.labelSmall)
+            }
         }
-        LabeledSlider("Kontras", effects.contrast, 0.5f..1.5f, percent(effects.contrast)) {
-            onChange(effects.copy(contrast = it))
-        }
-        LabeledSlider("Saturasi", effects.saturation, 0f..2f, percent(effects.saturation)) {
-            onChange(effects.copy(saturation = it))
-        }
-        LabeledSlider("Suhu", effects.temperature, -1f..1f, "${(effects.temperature * 100).roundToInt()}") {
-            onChange(effects.copy(temperature = it))
-        }
-        LabeledSlider("Angkat hitam", effects.fade, 0f..1f, "${(effects.fade * 100).roundToInt()}%") {
-            onChange(effects.copy(fade = it))
-        }
-        LabeledSlider("Vinyet", effects.vignette, 0f..1f, "${(effects.vignette * 100).roundToInt()}%") {
-            onChange(effects.copy(vignette = it))
-        }
-        LabeledSlider("Blur", effects.blur, 0f..40f, effects.blur.roundToInt().toString()) {
-            onChange(effects.copy(blur = it))
+    }
+}
+
+/** Grid tiga kolom di dalam kolom yang sudah bisa digulir. */
+@Composable
+private fun Grid(count: Int, cell: @Composable (Int) -> Unit) {
+    for (row in (0 until count).chunked(3)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (index in row) Box(Modifier.weight(1f)) { cell(index) }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
