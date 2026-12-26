@@ -751,27 +751,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     /** Salinan klip tepat sesudahnya; kalau di situ terisi, di baris baru. */
-    fun duplicateClip(clipId: String) {
-        if (isBusy) return
-        pause()
-        val track = tracks.find { t -> t.clips.any { it.id == clipId } } ?: return
-        val clip = track.clips.first { it.id == clipId }
-        val id = "clip-${UUID.randomUUID()}"
-        val start = clip.startAtUs + clip.durationUs
-        val sourceId = if (clip.text != null) "text:$id" else if (clip.shape != null) "shape:$id" else clip.sourceId
-        val copy = clip.copy(id = id, sourceId = sourceId, startAtUs = start, transitionIn = null)
-        val free = track.clips.none { start < it.startAtUs + it.durationUs && it.startAtUs < start + clip.durationUs }
-        lastEditMs = 0L
-        tracks = tracks.flatMap { t ->
-            when {
-                t.id != track.id -> listOf(t)
-                free -> listOf(t.copy(clips = t.clips + copy))
-                else -> listOf(t, UiTrack("track-${UUID.randomUUID()}", t.kind, t.name, listOf(copy)))
-            }
-        }
-        selectedClipId = id
-        syncEngineAndRender()
-    }
+    fun duplicateClip(clipId: String) = insert(gather(setOf(clipId)), 0L, newRow = true)
 
     fun updateShape(change: (UiShape) -> UiShape) {
         updateSelected { clip -> clip.shape?.let { clip.copy(shape = change(it)) } ?: clip }
@@ -881,17 +861,12 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         insert(clipboard, playheadUs - first)
     }
 
-    /** Salinan diletakkan tepat sesudah rombongan aslinya. */
-    fun duplicateSelection() {
-        val items = gather(targetIds())
-        if (items.isEmpty()) return
-        val span = items.maxOf { it.clip.startAtUs + it.clip.durationUs } - items.minOf { it.clip.startAtUs }
-        insert(items, span)
-    }
+    /** Salinan muncul di baris baru tepat di bawah aslinya, di waktu yang sama. */
+    fun duplicateSelection() = insert(gather(targetIds()), 0L, newRow = true)
 
-    /** Masuk ke baris asal kalau kosong di waktu itu, kalau tidak ke baris sejenis atau baris baru. */
-    private fun insert(items: List<Copied>, offsetUs: Long) {
-        if (isBusy || isRecording) return
+    /** Masuk ke baris asal kalau kosong di waktu itu (kecuali [newRow]), kalau tidak baris baru di bawahnya. */
+    private fun insert(items: List<Copied>, offsetUs: Long, newRow: Boolean = false) {
+        if (items.isEmpty() || isBusy || isRecording) return
         pause()
         val added = mutableListOf<String>()
         var next = tracks
@@ -909,13 +884,15 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                     copy.startAtUs < it.startAtUs + it.durationUs && it.startAtUs < copy.startAtUs + copy.durationUs
                 }
             }
-            val target = next.find { it.id == origin.id && free(it) } ?: next.find { free(it) }
+            val target = if (newRow) null else next.find { it.id == origin.id && free(it) }
             next = if (target != null) {
                 next.map { if (it.id == target.id) it.copy(clips = it.clips + copies) else it }
             } else {
                 val row = UiTrack("track-${UUID.randomUUID()}", origin.kind, origin.name, copies)
                 val at = next.indexOfFirst { it.id == origin.id }
-                if (at < 0) next + row else next.take(at + 1) + row + next.drop(at + 1)
+                // Baris visual ditampilkan terbalik (lihat displayTracks), audio tidak.
+                val index = if (origin.kind == MediaKind.AUDIO) at + 1 else at
+                if (at < 0) next + row else next.take(index) + row + next.drop(index)
             }
         }
         lastEditMs = 0L
