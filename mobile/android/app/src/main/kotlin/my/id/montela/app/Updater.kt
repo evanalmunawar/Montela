@@ -1,5 +1,14 @@
 package my.id.montela.app
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.pm.PackageInstaller
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,22 +105,88 @@ private suspend fun download(context: Context, build: Int, onProgress: (Float) -
     target
 }
 
-/** Buka pemasang Android; false kalau izin memasang belum diberikan (pengaturannya dibuka). */
-private fun install(context: Context, apk: File): Boolean {
-    if (!context.packageManager.canRequestPackageInstalls()) {
-        context.startActivity(
-            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        return false
-    }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
+private const val INSTALL_STATUS = "my.id.montela.app.INSTALL_STATUS"
+private const val CHANNEL = "update"
+
+/** Hasil pemasangan dari [UpdateReceiver] yang perlu dilihat pop-up. */
+private var installMessage by mutableStateOf<String?>(null)
+
+private fun allowed(context: Context): Boolean {
+    if (context.packageManager.canRequestPackageInstalls()) return true
     context.startActivity(
-        Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
-    return true
+    return false
+}
+
+/** Pasang lewat sesi PackageInstaller; di Android 12+ memperbarui diri sendiri bisa tanpa konfirmasi. */
+private suspend fun install(context: Context, apk: File) = withContext(Dispatchers.IO) {
+    val installer = context.packageManager.packageInstaller
+    // Sesi lama yang tertinggal dibuang.
+    installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
+    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+        setAppPackageName(context.packageName)
+        setSize(apk.length())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+    }
+    val id = installer.createSession(params)
+    installer.openSession(id).use { session ->
+        apk.inputStream().use { input ->
+            session.openWrite("base.apk", 0, apk.length()).use { output ->
+                input.copyTo(output)
+                session.fsync(output)
+            }
+        }
+        // Harus mutable: sistem menambahkan status ke dalam intent.
+        val mutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val status = Intent(context, UpdateReceiver::class.java).setAction(INSTALL_STATUS)
+        session.commit(
+            PendingIntent.getBroadcast(context, id, status, PendingIntent.FLAG_UPDATE_CURRENT or mutable).intentSender,
+        )
+    }
+}
+
+class UpdateReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            notifyUpdated(context)
+            return
+        }
+        if (intent.action != INSTALL_STATUS) return
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                // HP ini tetap minta konfirmasi.
+                @Suppress("DEPRECATION")
+                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                installMessage = "Konfirmasi pemasangan di layar Android."
+            }
+            PackageInstaller.STATUS_SUCCESS -> Unit
+            else -> installMessage = "Gagal memasang. Coba lagi."
+        }
+    }
+
+    /** Aplikasi tertutup sesudah dipasang; notifikasi ini untuk membukanya lagi. */
+    private fun notifyUpdated(context: Context) {
+        if (!BuildConfig.UPDATE_ENABLED) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Update", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        manager.notify(
+            42,
+            Notification.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Montela sudah diperbarui (build ${BuildConfig.VERSION_CODE})")
+                .setContentText("Ketuk untuk membuka")
+                .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
 }
 
 /** Pop-up "ada versi baru" saat aplikasi dibuka. */
@@ -127,6 +201,15 @@ fun UpdatePrompt() {
     var message by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { if (!dismissed) update = checkUpdate() }
+    LaunchedEffect(installMessage) {
+        installMessage?.let {
+            message = it
+            busy = false
+            installMessage = null
+        }
+    }
+    // Izin notifikasi untuk pemberitahuan "sudah diperbarui"; ditolak pun update tetap jalan.
+    val askNotification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     LaunchedEffect(updateRequest) {
         if (updateRequest == 0) return@LaunchedEffect
@@ -158,17 +241,25 @@ fun UpdatePrompt() {
             TextButton(
                 enabled = !busy,
                 onClick = {
-                    busy = true
                     message = null
+                    if (!allowed(context)) {
+                        message = "Izinkan Montela memasang aplikasi, lalu tekan Update lagi."
+                        return@TextButton
+                    }
+                    if (Build.VERSION.SDK_INT >= 33) askNotification.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    busy = true
                     scope.launch {
                         runCatching {
                             val apk = download(context, found.build) { progress = it }
-                            if (!install(context, apk)) message = "Izinkan Montela memasang aplikasi, lalu tekan Update lagi."
-                        }.onFailure { message = "Gagal mengunduh atau memasang. Coba lagi." }
-                        busy = false
+                            message = "Memasang… Aplikasi akan tertutup sendiri."
+                            install(context, apk)
+                        }.onFailure {
+                            message = "Gagal mengunduh atau memasang. Coba lagi."
+                            busy = false
+                        }
                     }
                 },
-            ) { Text(if (busy) "Mengunduh…" else "Update") }
+            ) { Text(if (busy) "Proses…" else "Update") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = { dismissed = true }) { Text("Nanti") } },
     )
