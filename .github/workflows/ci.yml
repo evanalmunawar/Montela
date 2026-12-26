@@ -152,7 +152,7 @@ jobs:
       # tidak butuh -- makanya ke-2 ABI arm sukses tanpa ini sebelumnya,
       # baru ketahuan pas giliran x86_64: "(*) nasm command not found").
       - name: Install nasm (dibutuhkan x264 untuk assembly x86_64)
-        run: sudo apt-get update && sudo apt-get install -y nasm autoconf automake libtool pkg-config gettext
+        run: sudo apt-get update && sudo apt-get install -y nasm autoconf automake libtool pkg-config gettext autopoint gperf
 
       - name: Clone ffmpeg-kit & build FFmpeg native (3 ABI)
         env:
