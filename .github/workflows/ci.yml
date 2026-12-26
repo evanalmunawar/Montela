@@ -152,7 +152,7 @@ jobs:
       # tidak butuh -- makanya ke-2 ABI arm sukses tanpa ini sebelumnya,
       # baru ketahuan pas giliran x86_64: "(*) nasm command not found").
       - name: Install nasm (dibutuhkan x264 untuk assembly x86_64)
-        run: sudo apt-get update && sudo apt-get install -y nasm
+        run: sudo apt-get update && sudo apt-get install -y nasm autoconf automake libtool pkg-config gettext
 
       - name: Clone ffmpeg-kit & build FFmpeg native (3 ABI)
         env:
@@ -194,7 +194,7 @@ jobs:
           # Scaler (swscale, RGBA<->YUV420P) & resampler audio TIDAK kena
           # --disable-everything (keduanya library terpisah, bukan bagian
           # avcodec/avformat) -- tetap aktif seperti sebelumnya.
-          sed -i 's|CONFIGURE_POSTFIX+=" --enable-gpl"|CONFIGURE_POSTFIX+=" --disable-everything --enable-decoder=h264,hevc,aac,mp3,mp3float,flac,vorbis,opus,pcm_s16le,pcm_s24le,pcm_f32le,vp8,vp9,mpeg4,h263,mjpeg,msmpeg4v3,mp2,ac3,amrnb,amrwb,adpcm_ima_wav,adpcm_ms,pcm_u8 --enable-encoder=libx264,aac --enable-parser=h264,hevc,aac,mpegaudio,flac,vorbis,opus,vp8,vp9,mpeg4video,h263,mjpeg,ac3 --enable-demuxer=avi,mov,matroska,mp3,wav,ogg,flac,aac --enable-muxer=mp4 --enable-protocol=file --enable-gpl"|' \
+          sed -i 's|CONFIGURE_POSTFIX+=" --enable-gpl"|CONFIGURE_POSTFIX+=" --disable-everything --enable-decoder=h264,hevc,aac,mp3,mp3float,flac,vorbis,opus,pcm_s16le,pcm_s24le,pcm_f32le,vp8,vp9,mpeg4,h263,mjpeg,msmpeg4v3,mp2,ac3,amrnb,amrwb,adpcm_ima_wav,adpcm_ms,pcm_u8 --enable-encoder=libx264,aac,libmp3lame --enable-parser=h264,hevc,aac,mpegaudio,flac,vorbis,opus,vp8,vp9,mpeg4video,h263,mjpeg,ac3 --enable-demuxer=avi,mov,matroska,mp3,wav,ogg,flac,aac --enable-muxer=mp4,mp3 --enable-protocol=file --enable-gpl"|' \
             /tmp/ffmpeg-kit/scripts/android/ffmpeg.sh
           grep -n "disable-everything" /tmp/ffmpeg-kit/scripts/android/ffmpeg.sh
           cd /tmp/ffmpeg-kit
@@ -211,6 +211,7 @@ jobs:
           ./android.sh \
             --enable-gpl \
             --enable-x264 \
+            --enable-lame \
             --disable-arm-v7a --disable-x86 \
           || echo "android.sh keluar non-zero (kemungkinan gagal di tahap Gradle/AAR yang tidak kita perlukan) -- lanjut cek apakah prebuilt FFmpeg-nya tetap lengkap"
           echo "--- Validasi 3 direktori prebuilt FFmpeg ada ---"

@@ -1712,7 +1712,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
      * export baru ada di cache dir internal app, bisa dibagikan lewat
      * share sheet sebagai langkah lanjutan nanti).
      */
-    fun exportProject(width: Int, height: Int, fps: Int) {
+    fun exportProject(spec: ExportSpec) {
         if (tracks.none { it.clips.isNotEmpty() }) {
             statusMessage = "Timeline masih kosong, tidak ada yang bisa di-export"
             return
@@ -1732,7 +1732,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
             },
             projectName = currentProjectName,
             id = currentProjectId,
-            width, height, fps,
+            spec,
         ) { error ->
             if (error != null) statusMessage = "Export gagal: $error"
         }

@@ -1,5 +1,8 @@
 package my.id.montela.app
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.RangeSlider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import android.Manifest
@@ -46,6 +49,11 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
     val short = minOf(width, height)
     var resolution by remember { mutableIntStateOf(short) }
     var fps by remember { mutableIntStateOf(30) }
+    var mode by remember { mutableIntStateOf(0) }
+    var png by remember { mutableStateOf(false) }
+    var kbps by remember { mutableIntStateOf(192) }
+    val totalSeconds = (viewModel.durationUs / 1_000_000f).coerceAtLeast(0.1f)
+    var range by remember { mutableStateOf(0f..totalSeconds) }
     val deviceContext = LocalContext.current
     val best = remember { deviceContext.maxResolution() }
     val exporting = viewModel.exportProgress != null
@@ -53,9 +61,27 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
     // Ukuran genap (syarat H.264), rasio sama dengan project.
     fun scaled(side: Int) = Math.round(side.toDouble() * resolution / short / 2).toInt() * 2
 
+    // Gambar dirender seperti preview, jadi tidak bisa lebih besar dari project.
+    val frameScale = minOf(1.0, resolution.toDouble() / short)
+    fun frames() = ExportSpec.Frames(
+        fps = fps,
+        scale = frameScale,
+        width = Math.round(width * frameScale).toInt(),
+        height = Math.round(height * frameScale).toInt(),
+        startUs = (range.start * 1_000_000L).toLong(),
+        endUs = minOf(viewModel.durationUs, (range.endInclusive * 1_000_000L).toLong()),
+        png = png,
+    )
+
+    fun spec(): ExportSpec = when (mode) {
+        1 -> frames()
+        2 -> ExportSpec.Audio(kbps)
+        else -> ExportSpec.Video(scaled(width), scaled(height), fps)
+    }
+
     // Ditolak pun ekspor tetap jalan, hanya tanpa notifikasi.
     val askNotification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        viewModel.exportProject(scaled(width), scaled(height), fps)
+        viewModel.exportProject(spec())
     }
 
     BackHandler { onBack() }
@@ -73,39 +99,40 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
         },
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Resolusi", style = MaterialTheme.typography.labelLarge)
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (option in RESOLUTIONS.filter { it <= maxOf(best, short) }) {
-                    FilterChip(
-                        selected = resolution == option,
-                        enabled = !exporting,
-                        onClick = { resolution = option },
-                        label = { Text("${option}p") },
-                    )
-                }
+            Choices(listOf("Video", "Gambar (ZIP)", "Audio (MP3)"), mode, !exporting) { mode = it }
+            if (mode != 2) {
+                Text("Resolusi", style = MaterialTheme.typography.labelLarge)
+                val options = RESOLUTIONS.filter { it <= if (mode == 1) short else maxOf(best, short) }
+                Choices(options.map { "${it}p" }, options.indexOf(resolution), !exporting) { resolution = options[it] }
+                Text("FPS", style = MaterialTheme.typography.labelLarge)
+                val rates = listOf(24, 30, 60)
+                Choices(rates.map { "$it" }, rates.indexOf(fps), !exporting) { fps = rates[it] }
             }
-            Text("FPS", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in listOf(24, 30, 60)) {
-                    FilterChip(
-                        selected = fps == option,
-                        enabled = !exporting,
-                        onClick = { fps = option },
-                        label = { Text("$option") },
+            when (mode) {
+                1 -> {
+                    Text("Format", style = MaterialTheme.typography.labelLarge)
+                    Choices(listOf("JPG", "PNG"), if (png) 1 else 0, !exporting) { png = it == 1 }
+                    Text(
+                        "Rentang %.1f – %.1f dtk".format(range.start, range.endInclusive),
+                        style = MaterialTheme.typography.labelLarge,
                     )
+                    RangeSlider(value = range, onValueChange = { range = it }, valueRange = 0f..totalSeconds, enabled = !exporting)
+                    val spec = frames()
+                    // Perkiraan kasar: JPG ~0,2 byte per pixel, PNG ~1,5.
+                    val megabytes = spec.count.toLong() * spec.width * spec.height * (if (png) 15 else 2) / 10 / 1_000_000
+                    Hint("${spec.count} gambar ${spec.width}×${spec.height} • kira-kira $megabytes MB\nDisimpan di Documents/Montela")
                 }
+                2 -> {
+                    Text("Kualitas", style = MaterialTheme.typography.labelLarge)
+                    val rates = listOf(128, 192, 320)
+                    Choices(rates.map { "$it kbps" }, rates.indexOf(kbps), !exporting) { kbps = rates[it] }
+                    Hint("${formatUs(viewModel.durationUs)} • disimpan di Music/Montela")
+                }
+                else -> Hint("${scaled(width)}×${scaled(height)} • ${formatUs(viewModel.durationUs)}")
             }
-            Text(
-                "${scaled(width)}×${scaled(height)} • ${formatUs(viewModel.durationUs)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
 
             val progress = viewModel.exportProgress
             if (progress != null) {
@@ -125,7 +152,7 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
                 Button(
                     onClick = {
                         if (Build.VERSION.SDK_INT >= 33) askNotification.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        else viewModel.exportProject(scaled(width), scaled(height), fps)
+                        else viewModel.exportProject(spec())
                     },
                     enabled = !viewModel.isBusy,
                     modifier = Modifier.fillMaxWidth(),
@@ -138,10 +165,10 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
                     OutlinedButton(
                         onClick = {
                             val send = Intent(Intent.ACTION_SEND)
-                                .setType("video/mp4")
+                                .setType(result.mime)
                                 .putExtra(Intent.EXTRA_STREAM, uri)
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            context.startActivity(Intent.createChooser(send, "Bagikan video"))
+                            context.startActivity(Intent.createChooser(send, "Bagikan hasil ekspor"))
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Bagikan") }
@@ -152,3 +179,19 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun Choices(labels: List<String>, selected: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            FilterChip(selected = index == selected, enabled = enabled, onClick = { onSelect(index) }, label = { Text(label) })
+        }
+    }
+}
+
+@Composable
+private fun Hint(text: String) =
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

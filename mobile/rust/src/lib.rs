@@ -292,6 +292,16 @@ impl MontelaEngine {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 
+    /// Ekspor suara timeline saja sebagai MP3.
+    pub fn export_audio(
+        &self,
+        output_path: String,
+        bitrate_kbps: u32,
+        listener: Arc<dyn ExportProgressListener>,
+    ) -> Result<(), MontelaError> {
+        self.export_audio_impl(output_path, bitrate_kbps, listener)
+    }
+
     pub fn export(
         &self,
         output_path: String,
@@ -313,6 +323,39 @@ impl MontelaEngine {
 // tidak masalah kalau keduanya berada di `impl` polos tanpa atribut uniffi
 // sama sekali, seperti di sini.
 impl MontelaEngine {
+    #[cfg(feature = "ffmpeg")]
+    fn export_audio_impl(
+        &self,
+        output_path: String,
+        bitrate_kbps: u32,
+        listener: Arc<dyn ExportProgressListener>,
+    ) -> Result<(), MontelaError> {
+        let state = self.inner.lock().unwrap();
+        let mut audio_registry = state.registry.fork_for_audio();
+        let mut on_progress = |done: u64, total: u64| {
+            let _ = listener.on_progress(done, total);
+            !self.cancelled.load(Ordering::Relaxed)
+        };
+        montela_engine_core::export::export_mp3(
+            &state.project,
+            std::path::Path::new(&output_path),
+            bitrate_kbps,
+            &mut audio_registry,
+            Some(&mut on_progress),
+        )
+        .map_err(|e| MontelaError::ExportFailed { detail: e.to_string() })
+    }
+
+    #[cfg(not(feature = "ffmpeg"))]
+    fn export_audio_impl(
+        &self,
+        _output_path: String,
+        _bitrate_kbps: u32,
+        _listener: Arc<dyn ExportProgressListener>,
+    ) -> Result<(), MontelaError> {
+        Err(MontelaError::ExportFailed { detail: "fitur ffmpeg tidak aktif di build ini".to_string() })
+    }
+
     #[cfg(feature = "ffmpeg")]
     fn export_impl(
         &self,
@@ -577,4 +620,41 @@ mod tests {
         let _ = std::fs::remove_file(&output_path);
     }
 
+
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn export_audio_writes_mp3() {
+        use montela_engine_core::timeline::{Clip, Track, TrackKind};
+
+        // WAV mono 48 kHz, 0,5 detik.
+        let samples = 24_000u32;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        for value in [16u32, 0x0001_0001, 48_000, 96_000, 0x0010_0002] {
+            wav.extend_from_slice(&value.to_le_bytes());
+        }
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(samples * 2).to_le_bytes());
+        for i in 0..samples {
+            wav.extend_from_slice(&(((i % 100) as i16 - 50) * 200).to_le_bytes());
+        }
+
+        let engine = MontelaEngine::new("Test MP3".to_string(), 16, 16);
+        let input = std::env::temp_dir().join("montela_mobile_test_audio.wav");
+        std::fs::write(&input, wav).unwrap();
+        engine.register_source_path("a1".to_string(), input.to_str().unwrap().to_string());
+        let mut track = Track::new("a", TrackKind::Audio, "Audio 1");
+        track.add_clip(Clip::new("c1", "a1", 0, 500_000).unwrap()).unwrap();
+        engine.inner.lock().unwrap().project.add_track(track);
+
+        let output = std::env::temp_dir().join("montela_mobile_test_audio.mp3");
+        let listener = Arc::new(RecordingProgressListener { calls: Mutex::new(Vec::new()) });
+        engine
+            .export_audio(output.to_str().unwrap().to_string(), 128, listener)
+            .expect("ekspor MP3 harus berhasil");
+        assert!(std::fs::metadata(&output).unwrap().len() > 4_000);
+        let _ = std::fs::remove_file(&output);
+    }
 }

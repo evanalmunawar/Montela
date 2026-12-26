@@ -280,6 +280,29 @@ mod ffmpeg_export {
         // --- Mixdown & encode audio (satu kali, seluruh durasi) ---
         let audio_data = mixdown(project, duration_us, audio_resolver);
         if let Some(audio_data) = audio_data {
+            encode_audio(&audio_data, &mut audio_encoder, &mut octx, audio_stream_index, audio_ost_time_base, &mut |_, _| true)?;
+        }
+
+        audio_encoder
+            .send_eof()
+            .map_err(|e| ExportError::Encode(format!("Gagal flush audio encoder: {e}")))?;
+        drain_audio_packets(&mut audio_encoder, &mut octx, audio_stream_index, audio_time_base, audio_ost_time_base)?;
+
+        octx.write_trailer().map_err(|e| ExportError::Mux(format!("Gagal tulis trailer: {e}")))?;
+        Ok(())
+    }
+
+    /// Encode seluruh hasil mixdown (tanpa flush). `on_chunk(selesai, total)`
+    /// mengembalikan `false` untuk membatalkan.
+    fn encode_audio(
+        audio_data: &crate::media::audio::AudioData,
+        audio_encoder: &mut encoder::Audio,
+        octx: &mut format::context::Output,
+        stream_index: usize,
+        ost_time_base: Rational,
+        on_chunk: &mut dyn FnMut(usize, usize) -> bool,
+    ) -> Result<(), ExportError> {
+        let time_base = Rational(1, audio_encoder.rate() as i32);
             let frame_size = audio_encoder.frame_size().max(1) as usize;
             let total_samples_per_channel = audio_data.samples.len() / audio_data.channels as usize;
 
@@ -288,9 +311,9 @@ mod ffmpeg_export {
                 SampleFormat::F32(SampleType::Packed),
                 src_channel_layout,
                 audio_data.sample_rate,
-                audio_sample_format,
-                audio_channel_layout,
-                AUDIO_SAMPLE_RATE,
+                audio_encoder.format(),
+                audio_encoder.channel_layout(),
+                audio_encoder.rate(),
             )
             .map_err(|e| ExportError::Encode(format!("Gagal setup resampler audio: {e}")))?;
 
@@ -324,17 +347,58 @@ mod ffmpeg_export {
                 audio_encoder
                     .send_frame(&dst_frame)
                     .map_err(|e| ExportError::Encode(format!("Gagal kirim frame ke audio encoder: {e}")))?;
-                drain_audio_packets(&mut audio_encoder, &mut octx, audio_stream_index, audio_time_base, audio_ost_time_base)?;
+                drain_audio_packets(audio_encoder, octx, stream_index, time_base, ost_time_base)?;
 
                 sample_offset += chunk_samples;
+                if !on_chunk(sample_offset, total_samples_per_channel) {
+                    return Err(ExportError::Cancelled);
+                }
             }
-        }
+        Ok(())
+    }
 
-        audio_encoder
-            .send_eof()
-            .map_err(|e| ExportError::Encode(format!("Gagal flush audio encoder: {e}")))?;
-        drain_audio_packets(&mut audio_encoder, &mut octx, audio_stream_index, audio_time_base, audio_ost_time_base)?;
+    /// Mixdown seluruh timeline jadi satu file MP3.
+    pub fn export_mp3(
+        project: &Project,
+        output_path: &std::path::Path,
+        bitrate_kbps: u32,
+        audio_resolver: &mut dyn AudioSourceResolver,
+        mut on_progress: Option<&mut ProgressCallback<'_>>,
+    ) -> Result<(), ExportError> {
+        ensure_ffmpeg_initialized()?;
+        let audio_data = mixdown(project, project.duration(), audio_resolver)
+            .ok_or_else(|| ExportError::Render("Timeline tidak punya suara".to_string()))?;
 
+        let mut octx = format::output(&output_path)
+            .map_err(|e| ExportError::OutputSetup(format!("Gagal buat file output: {e}")))?;
+        let codec = encoder::find(codec::Id::MP3)
+            .ok_or_else(|| ExportError::EncoderSetup("Encoder MP3 (LAME) tidak ditemukan".to_string()))?;
+        let mut ost = octx
+            .add_stream(codec)
+            .map_err(|e| ExportError::EncoderSetup(format!("Gagal tambah audio stream: {e}")))?;
+        let stream_index = ost.index();
+        let mut context = codec::context::Context::new_with_codec(codec)
+            .encoder()
+            .audio()
+            .map_err(|e| ExportError::EncoderSetup(format!("Gagal setup audio encoder: {e}")))?;
+        context.set_rate(48_000);
+        context.set_channel_layout(ChannelLayout::default(2));
+        context.set_format(SampleFormat::F32(SampleType::Planar));
+        context.set_bit_rate(bitrate_kbps as usize * 1000);
+        context.set_time_base(Rational(1, 48_000));
+        let mut mp3 = context
+            .open_as(codec)
+            .map_err(|e| ExportError::EncoderSetup(format!("Gagal buka encoder MP3: {e}")))?;
+        ost.set_parameters(&mp3);
+        ost.set_time_base(Rational(1, 48_000));
+
+        octx.write_header().map_err(|e| ExportError::Mux(format!("Gagal tulis header: {e}")))?;
+        let ost_time_base = octx.stream(stream_index).unwrap().time_base();
+        encode_audio(&audio_data, &mut mp3, &mut octx, stream_index, ost_time_base, &mut |done, total| {
+            on_progress.as_deref_mut().map(|cb| cb(done as u64, total as u64)).unwrap_or(true)
+        })?;
+        mp3.send_eof().map_err(|e| ExportError::Encode(format!("Gagal flush encoder MP3: {e}")))?;
+        drain_audio_packets(&mut mp3, &mut octx, stream_index, Rational(1, 48_000), ost_time_base)?;
         octx.write_trailer().map_err(|e| ExportError::Mux(format!("Gagal tulis trailer: {e}")))?;
         Ok(())
     }
@@ -386,6 +450,9 @@ pub fn export(
 ) -> Result<(), ExportError> {
     ffmpeg_export::export(project, settings.output_size, settings, resolver, audio_resolver, on_progress)
 }
+
+#[cfg(feature = "ffmpeg")]
+pub use ffmpeg_export::export_mp3;
 
 /// Seperti [`export`], tapi project dikomposisi di `full_size` lalu dirender ke
 /// `settings.output_size` (rasio sama).

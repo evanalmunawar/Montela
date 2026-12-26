@@ -57,10 +57,10 @@ private fun ExportStatusDialog(onDismiss: () -> Unit) {
             if (progress == null && uri != null) {
                 TextButton(onClick = {
                     val send = Intent(Intent.ACTION_SEND)
-                        .setType("video/mp4")
+                        .setType(result?.mime)
                         .putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    context.startActivity(Intent.createChooser(send, "Bagikan video"))
+                    context.startActivity(Intent.createChooser(send, "Bagikan hasil ekspor"))
                 }) { Text("Bagikan") }
             }
             if (progress != null) {

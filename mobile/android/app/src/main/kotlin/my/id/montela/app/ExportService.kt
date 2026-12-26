@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Environment
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
@@ -108,9 +109,7 @@ object ExportJob {
         prepare: (MontelaEngine) -> Unit,
         projectName: String,
         id: String?,
-        width: Int,
-        height: Int,
-        fps: Int,
+        spec: ExportSpec,
         onDone: (error: String?) -> Unit,
     ) {
         if (progress != null) return
@@ -154,14 +153,48 @@ object ExportJob {
                     }
                 }
                 result = withContext(Dispatchers.IO) {
-                    val file = java.io.File(app.cacheDir, "montela-export-${System.currentTimeMillis()}.mp4")
-                    try {
-                        prepare(engine)
-                        engine.export(file.absolutePath, width.toUInt(), height.toUInt(), fps.toUInt(), listener)
-                        saveVideoToGallery(app, file)
-                    } finally {
-                        // Sisa file (termasuk yang dibatalkan) dibuang.
-                        file.delete()
+                    prepare(engine)
+                    val safe = projectName.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifBlank { "project" }
+                    val base = "montela-$safe-${System.currentTimeMillis() / 1000}"
+                    when (spec) {
+                        is ExportSpec.Video -> {
+                            val file = java.io.File(app.cacheDir, "$base.mp4")
+                            try {
+                                engine.export(
+                                    file.absolutePath, spec.width.toUInt(), spec.height.toUInt(), spec.fps.toUInt(), listener,
+                                )
+                                saveVideoToGallery(app, file)
+                            } finally {
+                                // Sisa file (termasuk yang dibatalkan) dibuang.
+                                file.delete()
+                            }
+                        }
+                        is ExportSpec.Audio -> {
+                            val file = java.io.File(app.cacheDir, "$base.mp3")
+                            val target = PublicFile(app, file.name, "audio/mpeg", Environment.DIRECTORY_MUSIC)
+                            try {
+                                engine.exportAudio(file.absolutePath, spec.kbps.toUInt(), listener)
+                                target.open().use { out -> file.inputStream().use { it.copyTo(out) } }
+                                target.publish()
+                            } catch (e: Exception) {
+                                target.discard()
+                                throw e
+                            } finally {
+                                file.delete()
+                            }
+                        }
+                        is ExportSpec.Frames -> {
+                            val target = PublicFile(app, "$base.zip", "application/zip", Environment.DIRECTORY_DOCUMENTS)
+                            try {
+                                val finished = writeFrameZip(engine, spec, target.open(), { cancelling }) { done, total ->
+                                    listener.onProgress(done.toULong(), total.toULong())
+                                }
+                                if (finished) target.publish() else null.also { target.discard() }
+                            } catch (e: Throwable) {
+                                target.discard()
+                                throw e
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -180,7 +213,7 @@ object ExportJob {
                         app,
                         when {
                             error != null -> "Ekspor gagal"
-                            result != null -> "Ekspor selesai, tersimpan di galeri"
+                            result != null -> "Ekspor selesai: ${result?.location}"
                             else -> "Ekspor dibatalkan"
                         },
                     ),
@@ -203,7 +236,7 @@ class ExportService : Service() {
             return START_NOT_STICKY
         }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        ServiceCompat.startForeground(this, PROGRESS_ID, notification(this, "Mengekspor video", 0), type)
+        ServiceCompat.startForeground(this, PROGRESS_ID, notification(this, "Mengekspor ${ExportJob.name}", 0), type)
         // Ekspor bisa saja sudah selesai sebelum service sempat mulai.
         if (ExportJob.progress == null) {
             stopSelf()

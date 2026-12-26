@@ -9,7 +9,7 @@ import java.io.File
 import java.io.IOException
 
 /** [uri] null berarti tidak bisa dibagikan (Android 8-9). */
-data class SavedVideo(val location: String, val uri: android.net.Uri?)
+data class SavedVideo(val location: String, val uri: android.net.Uri?, val mime: String = "video/mp4")
 
 /**
  * Pindahkan hasil export dari cache ke tempat yang bisa diakses user.
@@ -47,4 +47,42 @@ fun saveVideoToGallery(context: Context, source: File): SavedVideo {
     }
     source.delete()
     return SavedVideo("Galeri > Movies/Montela", uri)
+}
+
+/** Hasil ekspor di penyimpanan umum: MP3 ke Music/Montela, ZIP ke Documents/Montela. */
+class PublicFile(private val context: Context, val name: String, private val mime: String, private val folder: String) {
+    private val resolver = context.contentResolver
+    private var uri: android.net.Uri? = null
+    private var file: File? = null
+
+    fun open(): java.io.OutputStream {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            // Android 8-9: folder milik app, tanpa izin penyimpanan.
+            val dir = context.getExternalFilesDir(folder) ?: throw IOException("Penyimpanan tidak tersedia")
+            return File(dir, name).also { file = it }.outputStream()
+        }
+        val collection = if (mime.startsWith("audio/")) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        else MediaStore.Files.getContentUri("external")
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Montela")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val created = resolver.insert(collection, values) ?: throw IOException("Gagal membuat file")
+        uri = created
+        return resolver.openOutputStream(created) ?: throw IOException("Gagal menulis file")
+    }
+
+    fun publish(): SavedVideo {
+        val created = uri ?: return SavedVideo(file!!.absolutePath, null, mime)
+        resolver.update(created, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        return SavedVideo("$folder/Montela/$name", created, mime)
+    }
+
+    /** Buang file setengah jadi. */
+    fun discard() {
+        uri?.let { resolver.delete(it, null, null) }
+        file?.delete()
+    }
 }
