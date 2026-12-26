@@ -1,5 +1,6 @@
 package my.id.montela.app
 
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -100,6 +101,7 @@ fun ToolDock(
         }
         if (visual && kind == MediaKind.VIDEO) {
             add(Tool(Icons.Filled.MusicNote, "Pisah suara", clip.volume > 0f) { viewModel.detachAudio(clip.id) })
+            add(Tool(Icons.Filled.AcUnit, "Bekukan") { viewModel.freezeFrame(clip.id) })
         }
         if (visual && (kind == MediaKind.VIDEO || kind == MediaKind.IMAGE)) {
             add(Tool(Icons.Filled.Crop, "Bingkai") { onPanel("bingkai") })

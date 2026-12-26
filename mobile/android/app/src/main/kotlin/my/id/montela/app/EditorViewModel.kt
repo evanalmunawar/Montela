@@ -271,6 +271,8 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 outputHeight = loaded.height
                 previewBitmap = null
                 tracks = parseTracksFromProjectJson(loaded.projectJson)
+                markers = JSONObject(loaded.projectJson).optJSONArray("markers")
+                    ?.let { list -> List(list.length()) { list.getLong(it) } }.orEmpty()
                 // Ukuran video dibaca ulang: project lama menyimpan ukuran sebelum diputar.
                 importedMedia = loaded.importedMedia.map { media ->
                     val path = media.localPath
@@ -332,6 +334,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         previewBitmap = null
         tracks = emptyList()
         importedMedia = emptyList()
+        markers = emptyList()
         selectedClipId = null
         currentProjectId = null
         currentProjectName = name
@@ -953,7 +956,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         val moving = tracks.flatMap { it.clips }.filter { it.id in ids }
         val anchor = moving.find { it.id == anchorId } ?: return
         val still = tracks.flatMap { it.clips }.filter { it.id !in ids }
-        val edges = still.flatMap { listOf(it.startAtUs, it.startAtUs + it.durationUs) } + 0L + playheadUs
+        val edges = still.flatMap { listOf(it.startAtUs, it.startAtUs + it.durationUs) } + markers + 0L + playheadUs
         val wanted = desiredStartUs - anchor.startAtUs
         val points = moving.flatMap { listOf(it.startAtUs + wanted, it.startAtUs + it.durationUs + wanted) }
         val snap = snapDelta(points, edges, snapUs)
@@ -989,7 +992,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     /** Tepi semua klip di semua baris (kecuali [clipId]), titik 0, dan playhead. */
     private fun snapEdges(clipId: String): List<Long> =
         tracks.flatMap { it.clips }.filter { it.id != clipId }
-            .flatMap { listOf(it.startAtUs, it.startAtUs + it.durationUs) } + 0L + playheadUs
+            .flatMap { listOf(it.startAtUs, it.startAtUs + it.durationUs) } + markers + 0L + playheadUs
 
     /** Geser klip: tidak bisa menimpa klip sebaris, menempel (magnet) ke tepi di baris mana pun. */
     fun moveClip(trackId: String, clipId: String, desiredStartUs: Long, snapUs: Long) {
@@ -1426,6 +1429,118 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         cut(ripple = true) { clip, offset -> listOf(clip.copy(durationUs = offset, animOut = null)) }
     }
 
+    /** Penanda beat di timeline, urut waktu. */
+    var markers by mutableStateOf<List<Long>>(emptyList())
+        private set
+
+    /** Taruh penanda di playhead; kalau sudah ada di situ, dibuang. Bisa sambil memutar. */
+    fun toggleMarker() {
+        val at = playheadUs
+        val near = markers.find { kotlin.math.abs(it - at) <= 150_000L }
+        // Saat memutar hanya menambah, supaya ketukan cepat tidak saling menghapus.
+        markers = when {
+            near == null -> (markers + at).sorted()
+            isPlaying -> markers
+            else -> markers - near
+        }
+        scheduleAutosave()
+    }
+
+    /** Sisipkan frame di playhead sebagai klip gambar; klip sesudahnya di baris itu mundur. */
+    fun freezeFrame(clipId: String) {
+        if (isBusy || isRecording) return
+        pause()
+        val track = tracks.find { t -> t.clips.any { it.id == clipId } } ?: return
+        val clip = track.clips.first { it.id == clipId }
+        val media = importedMedia.find { it.sourceId == clip.sourceId } ?: return
+        val path = media.localPath ?: return
+        if (playheadUs < clip.startAtUs || playheadUs > clip.startAtUs + clip.durationUs) {
+            statusMessage = "Taruh playhead di dalam klip dulu"
+            return
+        }
+        // Terlalu dekat ujung: disisipkan di ujungnya, klip tidak dibelah.
+        val raw = playheadUs - clip.startAtUs
+        val offset = when {
+            raw <= MIN_CLIP_US -> 0L
+            raw >= clip.durationUs - MIN_CLIP_US -> clip.durationUs
+            else -> raw
+        }
+        val frameAt = clip.sourceInUs + clip.toSourceUs(minOf(offset, clip.durationUs - 33_000L).coerceAtLeast(0L))
+        isBusy = true
+        viewModelScope.launch {
+            try {
+                val frozen = withContext(Dispatchers.IO) { saveFrame(path, frameAt, media) }
+                importedMedia = importedMedia + frozen
+                val at = clip.startAtUs + offset
+                val length = frozen.durationUs
+                val still = UiClip(
+                    id = "clip-${UUID.randomUUID()}",
+                    sourceId = frozen.sourceId,
+                    startAtUs = at,
+                    durationUs = length,
+                    transformPositionX = clip.transformPositionX,
+                    transformPositionY = clip.transformPositionY,
+                    transformScale = clip.transformScale,
+                    rotation = clip.rotation,
+                    opacity = clip.opacity,
+                    keys = if (clip.keys.isEmpty()) emptyList() else listOf(UiKey(0L, clip.poseAt(offset))),
+                    effects = clip.effects,
+                    framing = clip.framing,
+                    blend = clip.blend,
+                    chroma = clip.chroma,
+                )
+                val parts = when (offset) {
+                    0L -> listOf(still, clip.copy(startAtUs = at + length))
+                    clip.durationUs -> listOf(clip, still)
+                    else -> listOf(
+                        clip.copy(durationUs = offset, transitionOut = null, fadeOutUs = 0L, animOut = null),
+                        still,
+                        rightPart(clip, offset).copy(
+                            id = "clip-${UUID.randomUUID()}", startAtUs = at + length, transitionIn = null, fadeInUs = 0L,
+                        ),
+                    )
+                }
+                val others = track.clips.filter { it.id != clip.id }
+                    .map { if (it.startAtUs >= at) it.copy(startAtUs = it.startAtUs + length) else it }
+                lastEditMs = 0L
+                tracks = tracks.map { if (it.id == track.id) it.copy(clips = others + parts) else it }
+                selectedClipId = still.id
+                syncEngineAndRender()
+            } catch (e: Exception) {
+                Log.e(TAG, "Gagal membekukan frame", e)
+                statusMessage = "Frame tidak bisa diambil dari video ini"
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    private fun saveFrame(path: String, atUs: Long, video: ImportedMedia): ImportedMedia {
+        val retriever = MediaMetadataRetriever()
+        var frame = try {
+            retriever.setDataSource(path)
+            checkNotNull(retriever.getFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST))
+        } finally {
+            retriever.release()
+        }
+        // Ukuran disamakan dengan videonya supaya posisi dan skala klip tetap pas.
+        if (video.width > 0 && video.height > 0) frame = Bitmap.createScaledBitmap(frame, video.width, video.height, true)
+        val sourceId = "src-${UUID.randomUUID()}"
+        val file = java.io.File(mediaDir, "$sourceId.jpg")
+        file.outputStream().use { frame.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        engine.registerSourcePath(sourceId, file.absolutePath)
+        return ImportedMedia(
+            sourceId = sourceId,
+            displayName = "Freeze.jpg",
+            extension = "jpg",
+            durationUs = appContext.imageDurationUs,
+            kind = MediaKind.IMAGE,
+            localPath = file.absolutePath,
+            width = frame.width,
+            height = frame.height,
+        )
+    }
+
     private fun rightPart(clip: UiClip, offset: Long) = clip.copy(
         startAtUs = clip.startAtUs + offset,
         durationUs = clip.durationUs - offset,
@@ -1515,6 +1630,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         val root = JSONObject()
         root.put("name", "Montela Project")
         root.put("background", projectBackground)
+        root.put("markers", JSONArray(markers))
         val tracksJson = JSONArray()
         val mirrored = if (withVideoAudio) {
             tracks.filter { it.kind == MediaKind.VIDEO }

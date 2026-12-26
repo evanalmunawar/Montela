@@ -371,6 +371,8 @@ fun EditorScreen(viewModel: EditorViewModel) {
             TimelineView(
                 tracks = viewModel.tracks,
                 selectedClipId = selectedClipId,
+                markers = viewModel.markers,
+                onToggleMarker = viewModel::toggleMarker,
                 markedIds = viewModel.multiSelection,
                 onMark = viewModel::toggleMulti,
                 onMoveMarked = viewModel::moveSelection,

@@ -2,6 +2,8 @@ package my.id.montela.app
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -82,6 +84,8 @@ private const val DEFAULT_PIXELS_PER_SECOND = 60f
 fun TimelineView(
     tracks: List<UiTrack>,
     selectedClipId: String?,
+    markers: List<Long>,
+    onToggleMarker: () -> Unit,
     markedIds: Set<String>,
     onMark: (String) -> Unit,
     onMoveMarked: (clipId: String, newStartAtUs: Long, snapUs: Long) -> Unit,
@@ -108,6 +112,7 @@ fun TimelineView(
 
     val haptic = LocalHapticFeedback.current
     val tracksNow by rememberUpdatedState(tracks)
+    val markersNow by rememberUpdatedState(markers)
     val durationNow by rememberUpdatedState(durationUs)
     val scrub = remember { Scrub() }
     val scroll = rememberScrollState()
@@ -126,6 +131,7 @@ fun TimelineView(
         val edge = tracksNow.asSequence()
             .flatMap { it.clips.asSequence() }
             .flatMap { sequenceOf(it.startAtUs, it.startAtUs + it.durationUs) }
+            .plus(markersNow.asSequence())
             .minByOrNull { abs(it - scrub.raw) }
             ?.takeIf { abs(it - scrub.raw) <= pxToUs(snapPx) }
         val target = edge ?: scrub.raw
@@ -199,6 +205,28 @@ fun TimelineView(
             }
             // Ruang supaya baris terbawah bisa digulir ke atas tombol tambah.
             Spacer(Modifier.height(80.dp))
+        }
+
+        // Penanda beat: titik di penggaris dan garis tipis.
+        val markerColor = Color(0xFFFF9F0A)
+        for (marker in markers) {
+            val x = screenX(marker)
+            if (x < 0 || x > constraints.maxWidth) continue
+            Box(Modifier.offset { IntOffset(x, 0) }.padding(top = RULER_HEIGHT).width(1.dp).fillMaxHeight().background(markerColor.copy(alpha = 0.35f)))
+            Box(
+                Modifier.offset { IntOffset(x - 4.dp.roundToPx(), RULER_HEIGHT.roundToPx() - 8.dp.roundToPx()) }
+                    .size(8.dp).rotate(45f).background(markerColor),
+            )
+        }
+        // Tombol penanda menempel di kiri atas.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(bottomEnd = 10.dp))
+                .clickable(onClick = onToggleMarker)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text("+ beat", style = MaterialTheme.typography.labelSmall, color = markerColor)
         }
 
         // Garis bantu magnet.
