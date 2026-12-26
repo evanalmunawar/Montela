@@ -738,6 +738,22 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         else -> copy(animLoop = anim)
     }
 
+    /** Pasang animasi per huruf lalu putar sebagai contoh. */
+    fun setTextAnim(clipId: String, anim: UiTextAnim?) {
+        pause()
+        updateClip(clipId) { it.copy(textAnim = anim) }
+        val clip = tracks.flatMap { it.clips }.find { it.id == clipId } ?: return
+        if (anim == null) return
+        seekTo(clip.startAtUs)
+        togglePlay()
+    }
+
+    /** Ubah durasi/penandanya tanpa memutar. */
+    fun setTextAnimValue(clipId: String, anim: UiTextAnim) {
+        pause()
+        updateClip(clipId) { it.copy(textAnim = anim) }
+    }
+
     /** Ubah animasi jadi penanda biasa supaya bisa diedit satu per satu. */
     fun bakeAnim(clipId: String) {
         lastEditMs = 0L
@@ -1561,6 +1577,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         sourceInUs = clip.sourceInUs + clip.toSourceUs(offset),
         keys = clip.keys.shifted(offset),
         animIn = null,
+        textAnim = clip.textAnim?.shifted(offset, clip.durationUs),
     )
 
     /** [ripple]: klip yang menempel di belakang ikut maju menutup celah. */
@@ -1685,7 +1702,14 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 }
                 if (clip.blend != "Normal") clipJson.put("blend", clip.blend)
                 clip.chroma?.let { clipJson.put("chroma", chromaToJson(it)) }
-                clip.text?.let { clipJson.put("text", textToJson(it)) }
+                clip.text?.let { text ->
+                    val json = textToJson(text)
+                    clip.textAnim?.let {
+                        json.put("reveal", revealToJson(it, clip.durationUs))
+                        clipJson.put("ui_text_anim", textAnimToJson(it))
+                    }
+                    clipJson.put("text", json)
+                }
                 clip.shape?.let { clipJson.put("shape", shapeToJson(it)) }
                 if (clip.effects != UiEffects()) clipJson.put("effects", effectsToJson(clip.effects))
                 if (clip.speed != 1f) clipJson.put("speed", speedToJson(clip.speed))

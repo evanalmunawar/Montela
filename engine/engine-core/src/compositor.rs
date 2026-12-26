@@ -25,7 +25,7 @@ use crate::effects::{apply_effects, resolve_effects, ResolvedEffects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::shape::render_shape_layer;
-use crate::media::text::render_text_layer;
+use crate::media::text::render_text_layer_at;
 use crate::timeline::{Background, BlendMode, Framing, Clip, Project, TimeUs, Transform};
 use crate::transition::{transition_progress, TransitionIn};
 
@@ -254,9 +254,9 @@ fn render_clip_frame(
             let mut small = text_layer.clone();
             small.font_size *= preview_scale;
             decoded_scale = preview_scale;
-            render_text_layer(&small, size).map_err(CompositeError::Decode)?
+            render_text_layer_at(&small, size, clip.relative_time(position)).map_err(CompositeError::Decode)?
         } else {
-            render_text_layer(text_layer, output_size).map_err(CompositeError::Decode)?
+            render_text_layer_at(text_layer, output_size, clip.relative_time(position)).map_err(CompositeError::Decode)?
         }
     } else if let Some(shape) = &clip.shape {
         // Semua ukuran bentuk relatif terhadap kanvas, jadi preview tinggal digambar kecil.
@@ -1573,6 +1573,7 @@ mod tests {
             background: None,
             letter_spacing: 0.0,
             block: false,
+            reveal: None,
         };
         track
             .add_clip(Clip::new_text("c1", 0, 1_000, text).unwrap())
@@ -1616,6 +1617,7 @@ mod tests {
             background: None,
             letter_spacing: 0.0,
             block: false,
+            reveal: None,
         };
         top.add_clip(Clip::new_text("c2", 0, 1_000, text).unwrap()).unwrap();
         project.add_track(top);

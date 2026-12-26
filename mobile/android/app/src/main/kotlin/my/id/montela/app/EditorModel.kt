@@ -259,6 +259,7 @@ data class UiClip(
     val animIn: UiAnim? = null,
     val animOut: UiAnim? = null,
     val animLoop: UiAnim? = null,
+    val textAnim: UiTextAnim? = null,
     /** Nama `BlendMode` di engine. */
     val blend: String = "Normal",
     /** Hapus latar berwarna; null = mati. */

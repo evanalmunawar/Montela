@@ -210,6 +210,32 @@ pub struct TextLayer {
     /// ke tepi kanvas.
     #[serde(default)]
     pub block: bool,
+    /// Animasi per huruf / per kata.
+    #[serde(default)]
+    pub reveal: Option<TextReveal>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RevealKind {
+    /// Huruf muncul satu per satu.
+    Typewriter,
+    /// Huruf naik dari bawah bergiliran sambil memudar masuk.
+    Rise,
+    /// Huruf bergoyang naik-turun terus-menerus.
+    Wave,
+    /// Kata muncul satu per satu.
+    Words,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextReveal {
+    pub kind: RevealKind,
+    /// 0 = belum tampil, 1 = tampil penuh. Waktunya relatif ke awal klip.
+    #[serde(default)]
+    pub progress: AnimatedValue<f64>,
+    /// Lama satu gelombang (hanya `Wave`).
+    #[serde(default)]
+    pub period: TimeUs,
 }
 
 /// Garis tepi. `width` fraksi dari ukuran huruf atau ukuran bentuk.
@@ -263,6 +289,7 @@ impl TextLayer {
             background: None,
             letter_spacing: 0.0,
             block: false,
+            reveal: None,
         }
     }
 }

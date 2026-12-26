@@ -61,6 +61,7 @@ enum class StylePart(val label: String) {
             animIn = from.animIn,
             animOut = from.animOut,
             animLoop = from.animLoop,
+            textAnim = if (to.text != null) from.textAnim else null,
         )
         EFFECTS -> to.copy(effects = from.effects)
         BLEND -> to.copy(blend = from.blend)

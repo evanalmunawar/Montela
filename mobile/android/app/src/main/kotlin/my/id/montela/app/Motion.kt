@@ -368,21 +368,161 @@ fun UiClip.baked(
     return copy(keys = result, animIn = null, animOut = null, animLoop = null)
 }
 
+/** Animasi per huruf; [engine] = nama `RevealKind` di Rust. */
+enum class TextAnimType(val label: String, val engine: String, val defaultUs: Long, val loop: Boolean = false) {
+    TYPEWRITER("Mesin ketik", "Typewriter", 1_500_000L),
+    RISE("Huruf naik", "Rise", 1_200_000L),
+    WAVE("Gelombang", "Wave", 1_000_000L, loop = true),
+    WORDS("Kata per kata", "Words", 1_500_000L),
+}
+
+data class ProgressKey(val atUs: Long, val value: Float)
+
+/**
+ * [durationUs]: lama sampai teks tampil penuh, atau satu gelombang.
+ * [keys]: penanda Progres buatan pengguna; kosong = naik rata 0..1 otomatis.
+ */
+data class UiTextAnim(
+    val type: TextAnimType,
+    val durationUs: Long = type.defaultUs,
+    val keys: List<ProgressKey> = emptyList(),
+) {
+    fun effectiveKeys(clipUs: Long): List<ProgressKey> = keys.ifEmpty {
+        listOf(ProgressKey(0L, 0f), ProgressKey(minOf(durationUs, clipUs).coerceAtLeast(1L), 1f))
+    }
+
+    fun progressAt(atUs: Long, clipUs: Long): Float {
+        val list = effectiveKeys(clipUs)
+        val next = list.indexOfFirst { it.atUs > atUs }
+        if (next == 0) return list.first().value
+        if (next < 0) return list.last().value
+        val a = list[next - 1]
+        val b = list[next]
+        return a.value + (b.value - a.value) * (atUs - a.atUs) / (b.atUs - a.atUs).toFloat()
+    }
+
+    fun withKey(atUs: Long, value: Float, clipUs: Long): UiTextAnim {
+        val others = effectiveKeys(clipUs).filter { abs(it.atUs - atUs) > KEY_SNAP_US }
+        return copy(keys = (others + ProgressKey(atUs, value)).sortedBy { it.atUs })
+    }
+
+    /** Untuk bagian kanan klip yang dipotong di [offsetUs]. */
+    fun shifted(offsetUs: Long, clipUs: Long): UiTextAnim? {
+        if (type.loop) return this
+        if (keys.isEmpty()) return null
+        val start = ProgressKey(0L, progressAt(offsetUs, clipUs))
+        return copy(keys = listOf(start) + keys.filter { it.atUs > offsetUs }.map { it.copy(atUs = it.atUs - offsetUs) })
+    }
+}
+
+/** Disimpan di proyek supaya bisa diedit lagi. */
+internal fun textAnimToJson(anim: UiTextAnim): JSONObject = JSONObject()
+    .put("type", anim.type.name)
+    .put("duration", anim.durationUs)
+    .put("keys", JSONArray().also { array -> anim.keys.forEach { array.put(JSONObject().put("at", it.atUs).put("value", it.value.toDouble())) } })
+
+internal fun textAnimFromJson(json: JSONObject?): UiTextAnim? {
+    if (json == null) return null
+    val type = TextAnimType.entries.find { it.name == json.optString("type") } ?: return null
+    val array = json.optJSONArray("keys")
+    val keys = List(array?.length() ?: 0) { i ->
+        val k = array!!.getJSONObject(i)
+        ProgressKey(k.getLong("at"), k.getDouble("value").toFloat())
+    }
+    return UiTextAnim(type, json.optLong("duration", type.defaultUs), keys)
+}
+
+/** Bentuk yang dibaca engine (`TextReveal`). */
+internal fun revealToJson(anim: UiTextAnim, clipUs: Long): JSONObject {
+    val frames = JSONArray()
+    anim.effectiveKeys(clipUs).forEach {
+        frames.put(JSONObject().put("at", it.atUs).put("value", it.value.toDouble()).put("easing", "Linear"))
+    }
+    return JSONObject().put("kind", anim.type.engine)
+        .put("progress", JSONObject().put("keyframes", frames))
+        .put("period", anim.durationUs)
+}
+
+@Composable
+private fun TextAnimPanel(viewModel: EditorViewModel, clip: UiClip) {
+    val anim = clip.textAnim
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(selected = anim == null, onClick = { viewModel.setTextAnim(clip.id, null) }, label = { Text("Tanpa") })
+        for (type in TextAnimType.entries) {
+            FilterChip(
+                selected = anim?.type == type,
+                onClick = {
+                    val next = if (anim?.type == type) anim else UiTextAnim(type, keys = emptyList())
+                    viewModel.setTextAnim(clip.id, next)
+                },
+                label = { Text(type.label) },
+            )
+        }
+    }
+    if (anim == null) return
+    val seconds = anim.durationUs / 1_000_000f
+    if (anim.type.loop) {
+        LabeledSlider("Tiap", seconds, 0.3f..4f, "%.1f dtk".format(seconds)) { v ->
+            viewModel.setTextAnimValue(clip.id, anim.copy(durationUs = (v * 1_000_000L).toLong()))
+        }
+        return
+    }
+    if (anim.keys.isEmpty()) {
+        LabeledSlider("Durasi", seconds, 0.3f..5f, "%.1f dtk".format(seconds)) { v ->
+            viewModel.setTextAnimValue(clip.id, anim.copy(durationUs = (v * 1_000_000L).toLong()))
+        }
+    }
+    val offset = viewModel.playheadUs - clip.startAtUs
+    val local = offset.coerceIn(0L, clip.durationUs)
+    val progress = anim.progressAt(local, clip.durationUs)
+    // Menggeser slider menaruh penanda di posisi playhead.
+    LabeledSlider("Progres", progress, 0f..1f, "${(progress * 100).roundToInt()}%") { v ->
+        if (offset in 0L..clip.durationUs) {
+            viewModel.setTextAnimValue(clip.id, anim.withKey(local, v, clip.durationUs))
+        }
+    }
+    if (anim.keys.isEmpty()) {
+        Text("Geser Progres untuk menaruh penanda di playhead.")
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("◆ ${anim.keys.size} penanda")
+            AssistChip(
+                onClick = { viewModel.setTextAnimValue(clip.id, anim.copy(keys = emptyList())) },
+                label = { Text("Hapus penanda") },
+            )
+        }
+    }
+}
+
 /** Panel animasi sekali ketuk. */
 @Composable
 fun AnimPanel(viewModel: EditorViewModel, clip: UiClip) {
-    // 0 = masuk, 1 = keluar, 2 = berulang.
+    // 0 = masuk, 1 = keluar, 2 = berulang, 3 = per huruf (khusus teks).
     var tab by remember { mutableIntStateOf(0) }
     val current = when (tab) {
         0 -> clip.animIn
         1 -> clip.animOut
         else -> clip.animLoop
     }
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Masuk", "Keluar", "Berulang").forEachIndexed { index, label ->
+    Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 230.dp).verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val tabs = listOf("Masuk", "Keluar", "Berulang") + if (clip.text != null) listOf("Huruf") else emptyList()
+            tabs.forEachIndexed { index, label ->
                 FilterChip(selected = tab == index, onClick = { tab = index }, label = { Text(label) })
             }
+        }
+        if (tab == 3 && clip.text != null) {
+            TextAnimPanel(viewModel, clip)
+            return@Column
         }
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
