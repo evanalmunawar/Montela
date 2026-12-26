@@ -231,22 +231,11 @@ impl MontelaEngine {
         Ok(frame.rgba)
     }
 
-    /// Sama seperti `render_at`, tapi di setengah resolusi supaya preview
-    /// ringan. Ukuran buffer: (lebar / 2) x (tinggi / 2), dibulatkan.
-    pub fn render_preview_at(&self, position_us: i64) -> Result<Vec<u8>, MontelaError> {
+    /// Sama seperti `render_at`, tapi diperkecil `scale` kali supaya preview
+    /// ringan. Ukuran buffer: lebar x tinggi dikali `scale`, dibulatkan.
+    pub fn render_preview_at(&self, position_us: i64, scale: f64) -> Result<Vec<u8>, MontelaError> {
         let mut state = self.inner.lock().unwrap();
-        let compositor = Compositor::preview(state.output_size, 0.5);
-        let EngineState { project, registry, .. } = &mut *state;
-        let frame = compositor
-            .render_at(project, position_us, registry)
-            .map_err(|e| MontelaError::RenderFailed { detail: format!("{e:?}") })?;
-        Ok(frame.rgba)
-    }
-
-    /// Preview saat video diputar: 3/8 resolusi supaya tetap lancar.
-    pub fn render_playback_at(&self, position_us: i64) -> Result<Vec<u8>, MontelaError> {
-        let mut state = self.inner.lock().unwrap();
-        let compositor = Compositor::preview(state.output_size, 0.375);
+        let compositor = Compositor::preview(state.output_size, scale.clamp(0.05, 1.0));
         let EngineState { project, registry, .. } = &mut *state;
         let frame = compositor
             .render_at(project, position_us, registry)

@@ -1,5 +1,13 @@
 package my.id.montela.app
 
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -50,8 +58,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-private val RATIOS = listOf("9:16" to (9 to 16), "16:9" to (16 to 9), "1:1" to (1 to 1), "4:5" to (4 to 5))
-private val RESOLUTIONS = listOf("720p" to 720, "1080p" to 1080)
+private val RATIOS = listOf(
+    "16:9" to (16 to 9), "9:16" to (9 to 16), "4:5" to (4 to 5), "1:1" to (1 to 1), "4:3" to (4 to 3),
+    "Custom" to (0 to 0),
+)
+
+/** Label dan nama varian `Background` di engine. */
+private val BACKGROUNDS = listOf(
+    "Hitam" to "Black", "Putih" to "White", "Abu muda" to "LightGray",
+    "Hijau" to "Green", "Biru" to "Blue", "Transparan" to "Checker",
+)
 
 /** Beranda: daftar project tersimpan + tombol project baru. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,10 +115,11 @@ fun HomeScreen(viewModel: EditorViewModel) {
 
     if (showNew) {
         NewProjectDialog(
+            defaultName = viewModel.nextProjectName(),
             onDismiss = { showNew = false },
-            onCreate = { name, width, height ->
+            onCreate = { name, width, height, background ->
                 showNew = false
-                viewModel.newProject(name, width, height)
+                viewModel.newProject(name, width, height, background)
             },
         )
     }
@@ -154,43 +171,100 @@ private fun ProjectCard(info: SavedProjectInfo, onOpen: () -> Unit, onDelete: ()
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NewProjectDialog(onDismiss: () -> Unit, onCreate: (String, Int, Int) -> Unit) {
+private fun NewProjectDialog(
+    defaultName: String,
+    onDismiss: () -> Unit,
+    onCreate: (String, Int, Int, String) -> Unit,
+) {
+    val context = LocalContext.current
+    val best = remember { context.maxResolution() }
     var name by remember { mutableStateOf("") }
-    var ratio by remember { mutableStateOf(RATIOS[0]) }
-    var resolution by remember { mutableStateOf(RESOLUTIONS[1]) }
+    var ratio by remember { mutableStateOf(RATIOS[1]) }
+    var resolution by remember { mutableIntStateOf(1080) }
+    var background by remember { mutableStateOf(BACKGROUNDS[0].second) }
+    var customWidth by remember { mutableStateOf("1080") }
+    var customHeight by remember { mutableStateOf("1920") }
+
+    val custom = ratio.first == "Custom"
+    // HP kurang kuat dibatasi 1920 px di sisi terpanjang.
+    val longest = if (best > 1080) 2560 else 1920
+    fun side(text: String) = text.toIntOrNull()?.takeIf { it in 64..longest }?.let { it / 2 * 2 }
+    val size: Pair<Int, Int>? = if (custom) {
+        side(customWidth)?.let { w -> side(customHeight)?.let { h -> w to h } }
+    } else {
+        sizeFor(ratio.second.first, ratio.second.second, resolution)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Project baru") },
+        // Judulnya sekaligus kolom nama.
+        title = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = { Text(defaultName) },
+                trailingIcon = { Icon(Icons.Filled.Edit, contentDescription = "Nama project") },
+                singleLine = true,
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama") }, singleLine = true)
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Text("Rasio", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (option in RATIOS) {
                         FilterChip(selected = ratio == option, onClick = { ratio = option }, label = { Text(option.first) })
                     }
                 }
-                Text("Resolusi", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (option in RESOLUTIONS) {
-                        FilterChip(selected = resolution == option, onClick = { resolution = option }, label = { Text(option.first) })
+                if (custom) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SizeField("Lebar (px)", customWidth, Modifier.weight(1f)) { customWidth = it }
+                        SizeField("Tinggi (px)", customHeight, Modifier.weight(1f)) { customHeight = it }
+                    }
+                    if (size == null) Text("Isi 64 sampai $longest px.", color = MaterialTheme.colorScheme.error)
+                } else {
+                    Text("Resolusi", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (option in RESOLUTIONS.filter { it <= best }) {
+                            FilterChip(
+                                selected = resolution == option,
+                                onClick = { resolution = option },
+                                label = { Text("${option}p") },
+                            )
+                        }
                     }
                 }
+                Text("Latar belakang", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((label, value) in BACKGROUNDS) {
+                        FilterChip(selected = background == value, onClick = { background = value }, label = { Text(label) })
+                    }
+                }
+                size?.let { (w, h) -> Text("$w×$h px", style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                // Resolusi = panjang sisi terpendek.
-                val (w, h) = ratio.second
-                val unit = resolution.second / minOf(w, h)
-                onCreate(name, w * unit, h * unit)
-            }) { Text("Buat") }
+            TextButton(
+                enabled = size != null,
+                onClick = { size?.let { (w, h) -> onCreate(name, w, h, background) } },
+            ) { Text("Buat") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+    )
+}
+
+@Composable
+private fun SizeField(label: String, value: String, modifier: Modifier, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onChange(it.filter(Char::isDigit).take(4)) },
+        label = { Text(label) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        modifier = modifier,
     )
 }

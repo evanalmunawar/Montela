@@ -55,6 +55,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         private set
 
     private var engine = newEngine(1080, 1920)
+    private var projectBackground = "Empty"
 
     private fun newEngine(width: Int, height: Int) =
         MontelaEngine("Montela Project", width.toUInt(), height.toUInt())
@@ -265,6 +266,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 }
                 next.loadProjectJson(loaded.projectJson)
                 engine = next
+                projectBackground = JSONObject(loaded.projectJson).optString("background", "Empty")
                 outputWidth = loaded.width
                 outputHeight = loaded.height
                 previewBitmap = null
@@ -302,10 +304,20 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         showHome = true
     }
 
-    fun newProject(name: String, width: Int, height: Int) {
+    /** Nomor terkecil yang belum dipakai sebagai nama project. */
+    fun nextProjectName(): String {
+        val used = savedProjects.map { it.name }.toSet()
+        return generateSequence(1) { it + 1 }.map { it.toString() }.first { it !in used }
+    }
+
+    /** [background]: nama varian `Background` di engine. */
+    fun newProject(name: String, width: Int, height: Int, background: String) {
         if (isBusy) return
         flushAutosave()
-        resetProject(name.ifBlank { "Montela Project" }, width, height)
+        val title = name.trim().ifBlank { nextProjectName() }
+        resetProject(title, width, height)
+        projectBackground = background
+        engine.loadProjectJson(toProjectJson())
         showHome = false
         renderAtPlayhead()
         // Langsung tersimpan supaya muncul di beranda.
@@ -582,6 +594,10 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     /** Tambah klip teks 3 detik di playhead, pada track teks yang masih kosong di situ. */
+    /** Batas ukuran teks mengikuti ukuran project. */
+    val textSizeRange: ClosedFloatingPointRange<Float>
+        get() = minOf(outputWidth, outputHeight).let { it * 0.02f..it * 0.4f }
+
     fun addText(content: String) {
         if (isBusy || content.isBlank()) return
         pause()
@@ -1079,7 +1095,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         val clip = tracks.flatMap { it.clips }.find { it.id == clipId } ?: return
         // Teks/bentuk yang belum beranimasi: ukuran huruf/bentuknya yang diubah, supaya tetap tajam.
         if (clip.keys.isEmpty() && clip.text != null) {
-            updateText { it.copy(size = (it.size * scaleFactor.toFloat()).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)) }
+            updateText { it.copy(size = (it.size * scaleFactor.toFloat()).coerceIn(textSizeRange.start, textSizeRange.endInclusive)) }
         } else if (clip.keys.isEmpty() && clip.shape != null) {
             updateShape { it.copy(size = (it.size * scaleFactor.toFloat()).coerceIn(0.03f, 3f)) }
         } else {
@@ -1314,11 +1330,13 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                     val current = engine
                     // Saat diputar ukurannya lebih kecil; pembulatan sama dengan engine.
                     val playing = isPlaying
-                    val scale = if (playing) 0.375 else 0.5
+                    // Sisi pendek preview dibatasi, jadi project kecil tetap tajam.
+                    val short = minOf(outputWidth, outputHeight)
+                    val scale = minOf(1.0, (if (playing) 405.0 else 540.0) / short)
                     val width = Math.round(outputWidth * scale).toInt()
                     val height = Math.round(outputHeight * scale).toInt()
                     val frame = withContext(Dispatchers.Default) {
-                        val rgba = if (playing) current.renderPlaybackAt(positionUs) else current.renderPreviewAt(positionUs)
+                        val rgba = current.renderPreviewAt(positionUs, scale)
                         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
                         bmp
@@ -1345,6 +1363,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     private fun toProjectJson(withVideoAudio: Boolean = false): String {
         val root = JSONObject()
         root.put("name", "Montela Project")
+        root.put("background", projectBackground)
         val tracksJson = JSONArray()
         val mirrored = if (withVideoAudio) {
             tracks.filter { it.kind == MediaKind.VIDEO }
@@ -1445,5 +1464,3 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 }
 
 private const val MIN_CLIP_US = 100_000L
-const val MIN_TEXT_SIZE = 24f
-const val MAX_TEXT_SIZE = 400f

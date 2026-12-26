@@ -26,7 +26,7 @@ use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::shape::render_shape_layer;
 use crate::media::text::render_text_layer;
-use crate::timeline::{BlendMode, Framing, Clip, Project, TimeUs, Transform};
+use crate::timeline::{Background, BlendMode, Framing, Clip, Project, TimeUs, Transform};
 use crate::transition::{transition_progress, TransitionIn};
 
 /// Menyediakan akses ke `FrameDecoder` berdasarkan `source_id` sebuah clip.
@@ -89,6 +89,7 @@ impl Compositor {
         resolver: &mut dyn SourceResolver,
     ) -> Result<Frame, CompositeError> {
         let mut canvas = blank_canvas(self.output_size);
+        fill_background(&mut canvas, project.background);
 
         for track in project.tracks() {
             // Track disembunyikan (`hidden`): di-skip seluruhnya dari
@@ -619,6 +620,25 @@ fn blank_canvas(size: Dimensions) -> Frame {
     Frame {
         dimensions: size,
         rgba: vec![0u8; pixel_count * 4],
+    }
+}
+
+fn fill_background(canvas: &mut Frame, background: Background) {
+    let color = match background {
+        Background::Empty => return,
+        Background::Black => [0, 0, 0],
+        Background::White | Background::Checker => [255, 255, 255],
+        Background::LightGray => [211, 211, 211],
+        Background::Green => [0, 177, 64],
+        Background::Blue => [0, 71, 187],
+    };
+    let width = (canvas.dimensions.width as usize).max(1);
+    // Ukuran kotak relatif terhadap kanvas, jadi preview sama dengan export.
+    let cell = (canvas.dimensions.width.min(canvas.dimensions.height) as usize / 24).max(1);
+    for (index, pixel) in canvas.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let dark = background == Background::Checker && (index % width / cell + index / width / cell) % 2 == 1;
+        let [r, g, b] = if dark { [204, 204, 204] } else { color };
+        *pixel = [r, g, b, 255];
     }
 }
 
@@ -1706,5 +1726,16 @@ mod tests {
         wipe_from_left(&mut frame, 0.0, 2.0);
         let alpha: Vec<u8> = frame.rgba.chunks(4).map(|p| p[3]).collect();
         assert_eq!(alpha, [255, 255, 0, 0]);
+    }
+
+    #[test]
+    fn background_fills_canvas_and_checker_alternates() {
+        let mut project = Project::new("bg");
+        project.background = Background::Checker;
+        let compositor = Compositor::new(Dimensions { width: 48, height: 48 });
+        let mut resolver = TestResolver { decoders: HashMap::new() };
+        let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
+        assert_eq!(&frame.rgba[0..4], [255, 255, 255, 255]);
+        assert_eq!(&frame.rgba[8..12], [204, 204, 204, 255]);
     }
 }

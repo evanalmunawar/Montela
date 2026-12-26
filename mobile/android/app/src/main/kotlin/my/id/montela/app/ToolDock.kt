@@ -155,7 +155,7 @@ fun ToolDock(
         }
 
         when (if (title == null) null else panel) {
-            "teks" -> if (text != null) TextStylePanel(text, onPickFont = onPickFont, onChange = viewModel::updateText)
+            "teks" -> if (text != null) TextStylePanel(text, viewModel.textSizeRange, onPickFont = onPickFont, onChange = viewModel::updateText)
             "gerak" -> MotionPanel(viewModel, clip)
             "animasi" -> AnimPanel(viewModel, clip)
             "campur" -> BlendPanel(clip.blend) { mode -> viewModel.updateSelected { it.copy(blend = mode) } }

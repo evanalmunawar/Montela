@@ -131,7 +131,12 @@ private fun ChipRow(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun TextStylePanel(text: UiText, onPickFont: () -> Unit, onChange: ((UiText) -> UiText) -> Unit) {
+fun TextStylePanel(
+    text: UiText,
+    sizeRange: ClosedFloatingPointRange<Float>,
+    onPickFont: () -> Unit,
+    onChange: ((UiText) -> UiText) -> Unit,
+) {
     PanelColumn {
         ChipRow {
             for ((name, preset) in TEXT_PRESETS) {
@@ -145,7 +150,7 @@ fun TextStylePanel(text: UiText, onPickFont: () -> Unit, onChange: ((UiText) -> 
                 FilterChip(selected = text.align == value, onClick = { onChange { it.copy(align = value) } }, label = { Text(label) })
             }
         }
-        LabeledSlider("Ukuran", text.size, MIN_TEXT_SIZE..MAX_TEXT_SIZE, text.size.roundToInt().toString()) { v ->
+        LabeledSlider("Ukuran", text.size, sizeRange, text.size.roundToInt().toString()) { v ->
             onChange { it.copy(size = v) }
         }
         LabeledSlider("Jarak huruf", text.spacing, -0.05f..0.4f, percent(text.spacing)) { v ->

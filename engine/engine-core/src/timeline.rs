@@ -657,6 +657,20 @@ impl Track {
     }
 }
 
+/// Warna latar project. `Checker` menandai latar transparan dengan pola
+/// kotak-kotak (ikut terekspor, karena MP4 tidak menyimpan transparansi).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Background {
+    #[default]
+    Empty,
+    Black,
+    White,
+    LightGray,
+    Green,
+    Blue,
+    Checker,
+}
+
 /// Satu project edit: kumpulan track yang membentuk sebuah timeline.
 ///
 /// `track_index` sengaja tidak diserialize (`#[serde(skip)]`) karena ia
@@ -667,6 +681,9 @@ impl Track {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Project {
     pub name: String,
+    /// Latar tetap di bawah semua track (bukan klip).
+    #[serde(default)]
+    pub background: Background,
     tracks: Vec<Track>,
     #[serde(skip)]
     track_index: HashMap<Id, usize>,
@@ -676,6 +693,7 @@ impl Project {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
+            background: Background::Empty,
             tracks: Vec::new(),
             track_index: HashMap::new(),
         }

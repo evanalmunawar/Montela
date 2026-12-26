@@ -1,5 +1,7 @@
 package my.id.montela.app
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -44,10 +46,12 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
     val short = minOf(width, height)
     var resolution by remember { mutableIntStateOf(short) }
     var fps by remember { mutableIntStateOf(30) }
+    val deviceContext = LocalContext.current
+    val best = remember { deviceContext.maxResolution() }
     val exporting = viewModel.exportProgress != null
 
     // Ukuran genap (syarat H.264), rasio sama dengan project.
-    fun scaled(side: Int) = (side.toLong() * resolution / short).toInt() / 2 * 2
+    fun scaled(side: Int) = Math.round(side.toDouble() * resolution / short / 2).toInt() * 2
 
     // Ditolak pun ekspor tetap jalan, hanya tanpa notifikasi.
     val askNotification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -73,8 +77,11 @@ fun ExportScreen(viewModel: EditorViewModel, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Resolusi", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in listOf(720, 1080)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (option in RESOLUTIONS.filter { it <= maxOf(best, short) }) {
                     FilterChip(
                         selected = resolution == option,
                         enabled = !exporting,
