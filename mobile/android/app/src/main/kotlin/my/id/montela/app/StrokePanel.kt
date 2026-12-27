@@ -83,7 +83,11 @@ fun StrokePanel(viewModel: EditorViewModel, clip: UiClip) {
         modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp).verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text("Stroke")
             Switch(
                 checked = shape.stroke != null,
@@ -94,6 +98,12 @@ fun StrokePanel(viewModel: EditorViewModel, clip: UiClip) {
                     enabled = inside,
                     onClick = { saveWidth(if (marked) shape.width.unmark(local) else shape.width.mark(local)) },
                     label = { Text(if (marked) "◆ Hapus penanda" else "◇ Tambah penanda") },
+                )
+                CurveChip(
+                    times = shape.widthKeys.map { it.atUs },
+                    atUs = local,
+                    curveAt = { at -> shape.widthKeys.find { it.atUs == at }?.curve ?: Curve.LINEAR },
+                    onChange = { at, curve -> saveWidth(shape.width.withCurve(at, curve)) },
                 )
             }
         }

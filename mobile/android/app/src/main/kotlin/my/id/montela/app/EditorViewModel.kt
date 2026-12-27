@@ -773,9 +773,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         updateClip(clipId) { it.toggleKey(localOffset(it)) }
     }
 
-    fun setKeySmooth(clipId: String, smooth: Boolean) = updateClip(clipId) { clip ->
-        val index = clip.keyIndexAt(localOffset(clip))
-        clip.copy(keys = clip.keys.mapIndexed { i, key -> if (i == index) key.copy(smooth = smooth) else key })
+    /** [atUs]: penanda awal rentang; null = semua penanda. */
+    fun setKeyCurve(clipId: String, atUs: Long?, curve: Curve) = updateClip(clipId) { clip ->
+        clip.copy(keys = clip.keys.map { if (atUs == null || it.atUs == atUs) it.copy(curve = curve) else it })
     }
 
     fun jumpKey(clipId: String, forward: Boolean) {

@@ -114,8 +114,9 @@ internal fun shapeToJson(s: UiShape): JSONObject = JSONObject()
     .put("end_end", s.endEnd)
     .apply {
         if (s.widthKeys.isEmpty()) return@apply
-        val frames = JSONArray()
-        s.widthKeys.forEach { frames.put(JSONObject().put("at", it.atUs).put("value", it.value.toDouble()).put("easing", "Linear")) }
+        // Engine membaca `stroke_width`; `ui_width_keys` menyimpan kurvanya.
+        val frames = progressFrames(s.widthKeys)
+        put("ui_width_keys", progressKeysToJson(s.widthKeys))
         put("stroke_width", JSONObject().put("keyframes", frames))
     }
 
@@ -130,12 +131,9 @@ internal fun shapeFromJson(json: JSONObject?): UiShape? {
         fill = colorFromJson(json.optJSONArray("fill")),
         stroke = colorFromJson(stroke?.optJSONArray("color")),
         strokeWidth = stroke?.optDouble("width", 0.04)?.toFloat() ?: 0.04f,
-        widthKeys = json.optJSONObject("stroke_width")?.getJSONArray("keyframes").let { array ->
-            List(array?.length() ?: 0) { i ->
-                val k = array!!.getJSONObject(i)
-                ProgressKey(k.getLong("at"), k.getDouble("value").toFloat())
-            }
-        },
+        widthKeys = progressKeysFromJson(
+            json.optJSONArray("ui_width_keys") ?: json.optJSONObject("stroke_width")?.getJSONArray("keyframes"),
+        ),
         cap = json.optString("cap", "Round"),
         join = json.optString("join", "Round"),
         startEnd = json.optString("start_end", "None"),

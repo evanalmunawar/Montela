@@ -50,8 +50,8 @@ data class Pose(
         copy(x = x - (to - scale) * width / 2, y = y - (to - scale) * height / 2, scale = to)
 }
 
-/** Penanda animasi; [atUs] dihitung dari awal klip. [smooth]: gerak ke penanda berikutnya diperhalus. */
-data class UiKey(val atUs: Long, val pose: Pose, val smooth: Boolean = true)
+/** Penanda animasi; [atUs] dihitung dari awal klip. [curve]: kecepatan menuju penanda berikutnya. */
+data class UiKey(val atUs: Long, val pose: Pose, val curve: Curve = Curve.SMOOTH)
 
 private fun mix(a: Double, b: Double, t: Double) = a + (b - a) * t
 
@@ -63,14 +63,13 @@ fun UiClip.poseAt(offsetUs: Long): Pose {
     if (next < 0) return keys.last().pose
     val a = keys[next - 1]
     val b = keys[next]
-    var t = (offsetUs - a.atUs).toDouble() / (b.atUs - a.atUs)
-    if (a.smooth) t = if (t < 0.5) 2 * t * t else 1 - (-2 * t + 2) * (-2 * t + 2) / 2
+    val t = a.curve.apply((offsetUs - a.atUs).toDouble() / (b.atUs - a.atUs))
     return Pose(
         mix(a.pose.x, b.pose.x, t),
         mix(a.pose.y, b.pose.y, t),
-        mix(a.pose.scale, b.pose.scale, t),
+        mix(a.pose.scale, b.pose.scale, t).coerceAtLeast(0.0),
         mix(a.pose.rotation, b.pose.rotation, t),
-        mix(a.pose.opacity, b.pose.opacity, t),
+        mix(a.pose.opacity, b.pose.opacity, t).coerceIn(0.0, 1.0),
     )
 }
 
@@ -118,7 +117,7 @@ internal fun keysToJson(keys: List<UiKey>): JSONArray = JSONArray().also { array
     for (key in keys) {
         array.put(
             JSONObject().put("at", key.atUs).put("x", key.pose.x).put("y", key.pose.y).put("scale", key.pose.scale)
-                .put("rotation", key.pose.rotation).put("opacity", key.pose.opacity).put("smooth", key.smooth),
+                .put("rotation", key.pose.rotation).put("opacity", key.pose.opacity).put("curve", key.curve.toString()),
         )
     }
 }
@@ -129,19 +128,28 @@ internal fun keysFromJson(array: JSONArray?): List<UiKey> = List(array?.length()
         k.getDouble("x"), k.getDouble("y"), k.getDouble("scale"),
         k.getDouble("rotation"), k.getDouble("opacity"),
     )
-    UiKey(k.getLong("at"), pose, k.getBoolean("smooth"))
+    // Proyek lama hanya menyimpan "halus" atau tidak.
+    val curve = if (k.has("curve")) Curve.parse(k.getString("curve")) else if (k.optBoolean("smooth")) Curve.SMOOTH else Curve.LINEAR
+    UiKey(k.getLong("at"), pose, curve)
 }
 
 /** Field JSON `transform` Rust: satu kurva per properti dari penanda yang sama. */
 internal fun transformToJson(clip: UiClip): JSONObject {
-    val keys = clip.keys.ifEmpty { listOf(UiKey(0L, clip.poseAt(0L), smooth = false)) }
+    val source = clip.keys.ifEmpty { listOf(UiKey(0L, clip.poseAt(0L), Curve.LINEAR)) }
+    // Kurva yang tidak dikenal engine dipecah jadi penanda lurus yang rapat.
+    val keys = source.flatMapIndexed { index, key ->
+        val next = source.getOrNull(index + 1)
+        if (next == null || (key.curve.type.easing != null && !key.curve.reversed) || key.pose == next.pose) {
+            listOf(key)
+        } else {
+            curveTimes(key.atUs, next.atUs, key.curve).dropLast(1).map { UiKey(it, clip.poseAt(it), Curve.LINEAR) }
+        }
+    }
     fun curve(value: (Pose) -> Double): JSONObject {
         val frames = JSONArray()
         for (key in keys) {
-            frames.put(
-                JSONObject().put("at", key.atUs).put("value", value(key.pose))
-                    .put("easing", if (key.smooth) "EaseInOut" else "Linear"),
-            )
+            val easing = key.curve.type.easing.takeUnless { key.curve.reversed } ?: "Linear"
+            frames.put(JSONObject().put("at", key.atUs).put("value", value(key.pose)).put("easing", easing))
         }
         return JSONObject().put("keyframes", frames)
     }
@@ -155,6 +163,17 @@ internal fun transformToJson(clip: UiClip): JSONObject {
         .put("anchor_x", zero())
         .put("anchor_y", zero())
         .put("center_pivot", true)
+}
+
+/** Kurva untuk penanda gerak/opacity. */
+@Composable
+private fun PoseCurveChip(viewModel: EditorViewModel, clip: UiClip, atUs: Long) {
+    CurveChip(
+        times = clip.keys.map { it.atUs },
+        atUs = atUs,
+        curveAt = { at -> clip.keys.find { it.atUs == at }?.curve ?: Curve.SMOOTH },
+        onChange = { at, curve -> viewModel.setKeyCurve(clip.id, at, curve) },
+    )
 }
 
 /** Panel "Gerak & posisi": penanda animasi di playhead dan nilai posisi. */
@@ -190,10 +209,7 @@ fun MotionPanel(viewModel: EditorViewModel, clip: UiClip) {
             if (clip.keys.isNotEmpty()) {
                 AssistChip(onClick = { viewModel.jumpKey(clip.id, forward = false) }, label = { Text("◀ ◆") })
                 AssistChip(onClick = { viewModel.jumpKey(clip.id, forward = true) }, label = { Text("◆ ▶") })
-                if (here >= 0) {
-                    val smooth = clip.keys[here].smooth
-                    FilterChip(selected = smooth, onClick = { viewModel.setKeySmooth(clip.id, !smooth) }, label = { Text("Halus") })
-                }
+                PoseCurveChip(viewModel, clip, local)
             }
             AssistChip(onClick = { viewModel.resetClipTransform(clip.id) }, label = { Text("Reset") })
         }
@@ -256,7 +272,7 @@ fun UiClip.animLength(anim: UiAnim): Long = anim.durationUs.coerceIn(1L, maxOf(1
 
 private const val ANIM_STEP_US = 33_333L
 
-private fun bounceOut(p: Double): Double {
+internal fun bounceOut(p: Double): Double {
     val n = 7.5625
     return when {
         p < 1 / 2.75 -> n * p * p
@@ -350,7 +366,9 @@ fun UiClip.baked(
         enter?.let { sample(0L, it.second) }
         exit?.let { sample(durationUs - it.second, durationUs) }
         // Penanda halus dicuplik rapat supaya lengkung geraknya tidak berubah.
-        keys.zipWithNext().forEach { (a, b) -> if (a.smooth && a.pose != b.pose) sample(a.atUs, b.atUs) }
+        keys.zipWithNext().forEach { (a, b) ->
+            if (a.curve != Curve.LINEAR && a.pose != b.pose) times.addAll(curveTimes(a.atUs, b.atUs, a.curve))
+        }
     }
     keys.forEach { times.add(it.atUs) }
     val result = times.map { t ->
@@ -363,7 +381,8 @@ fun UiClip.baked(
             val left = durationUs - t
             if (left < length) pose = pose.animated(type, left.coerceAtLeast(0L).toDouble() / length, width, height, outW, outH)
         }
-        UiKey(t, pose, smooth = editable)
+        val own = keys.find { it.atUs == t }?.curve
+        UiKey(t, pose, if (editable) own ?: Curve.SMOOTH else Curve.LINEAR)
     }
     return copy(keys = result, animIn = null, animOut = null, animLoop = null)
 }
@@ -376,7 +395,7 @@ enum class TextAnimType(val label: String, val engine: String, val defaultUs: Lo
     WORDS("Kata per kata", "Words", 1_500_000L),
 }
 
-data class ProgressKey(val atUs: Long, val value: Float)
+data class ProgressKey(val atUs: Long, val value: Float, val curve: Curve = Curve.LINEAR)
 
 /**
  * [durationUs]: lama sampai teks tampil penuh, atau satu gelombang.
@@ -398,19 +417,22 @@ data class UiTextAnim(
         if (next < 0) return list.last().value
         val a = list[next - 1]
         val b = list[next]
-        return a.value + (b.value - a.value) * (atUs - a.atUs) / (b.atUs - a.atUs).toFloat()
+        val t = a.curve.apply((atUs - a.atUs).toDouble() / (b.atUs - a.atUs))
+        return (a.value + (b.value - a.value) * t.toFloat()).coerceIn(0f, 1f)
     }
 
     fun withKey(atUs: Long, value: Float, clipUs: Long): UiTextAnim {
-        val others = effectiveKeys(clipUs).filter { abs(it.atUs - atUs) > KEY_SNAP_US }
-        return copy(keys = (others + ProgressKey(atUs, value)).sortedBy { it.atUs })
+        val list = effectiveKeys(clipUs)
+        val curve = list.lastOrNull { it.atUs <= atUs + KEY_SNAP_US }?.curve ?: Curve.LINEAR
+        val others = list.filter { abs(it.atUs - atUs) > KEY_SNAP_US }
+        return copy(keys = (others + ProgressKey(atUs, value, curve)).sortedBy { it.atUs })
     }
 
     /** Untuk bagian kanan klip yang dipotong di [offsetUs]. */
     fun shifted(offsetUs: Long, clipUs: Long): UiTextAnim? {
         if (type.loop) return this
         if (keys.isEmpty()) return null
-        val start = ProgressKey(0L, progressAt(offsetUs, clipUs))
+        val start = ProgressKey(0L, progressAt(offsetUs, clipUs), keys.lastOrNull { it.atUs <= offsetUs }?.curve ?: Curve.LINEAR)
         return copy(keys = listOf(start) + keys.filter { it.atUs > offsetUs }.map { it.copy(atUs = it.atUs - offsetUs) })
     }
 }
@@ -419,25 +441,18 @@ data class UiTextAnim(
 internal fun textAnimToJson(anim: UiTextAnim): JSONObject = JSONObject()
     .put("type", anim.type.name)
     .put("duration", anim.durationUs)
-    .put("keys", JSONArray().also { array -> anim.keys.forEach { array.put(JSONObject().put("at", it.atUs).put("value", it.value.toDouble())) } })
+    .put("keys", progressKeysToJson(anim.keys))
 
 internal fun textAnimFromJson(json: JSONObject?): UiTextAnim? {
     if (json == null) return null
     val type = TextAnimType.entries.find { it.name == json.optString("type") } ?: return null
-    val array = json.optJSONArray("keys")
-    val keys = List(array?.length() ?: 0) { i ->
-        val k = array!!.getJSONObject(i)
-        ProgressKey(k.getLong("at"), k.getDouble("value").toFloat())
-    }
+    val keys = progressKeysFromJson(json.optJSONArray("keys"))
     return UiTextAnim(type, json.optLong("duration", type.defaultUs), keys)
 }
 
 /** Bentuk yang dibaca engine (`TextReveal`). */
 internal fun revealToJson(anim: UiTextAnim, clipUs: Long): JSONObject {
-    val frames = JSONArray()
-    anim.effectiveKeys(clipUs).forEach {
-        frames.put(JSONObject().put("at", it.atUs).put("value", it.value.toDouble()).put("easing", "Linear"))
-    }
+    val frames = progressFrames(anim.effectiveKeys(clipUs))
     return JSONObject().put("kind", anim.type.engine)
         .put("progress", JSONObject().put("keyframes", frames))
         .put("period", anim.durationUs)
@@ -489,6 +504,12 @@ private fun TextAnimPanel(viewModel: EditorViewModel, clip: UiClip) {
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("◆ ${anim.keys.size} penanda")
+            CurveChip(
+                times = anim.keys.map { it.atUs },
+                atUs = local,
+                curveAt = { at -> anim.keys.find { it.atUs == at }?.curve ?: Curve.LINEAR },
+                onChange = { at, curve -> viewModel.setTextAnimValue(clip.id, anim.copy(keys = anim.keys.withCurve(at, curve))) },
+            )
             AssistChip(
                 onClick = { viewModel.setTextAnimValue(clip.id, anim.copy(keys = emptyList())) },
                 label = { Text("Hapus penanda") },
@@ -607,6 +628,7 @@ fun BlendPanel(viewModel: EditorViewModel, clip: UiClip) {
             if (clip.keys.isNotEmpty()) {
                 AssistChip(onClick = { viewModel.jumpKey(clip.id, forward = false) }, label = { Text("◀ ◆") })
                 AssistChip(onClick = { viewModel.jumpKey(clip.id, forward = true) }, label = { Text("◆ ▶") })
+                PoseCurveChip(viewModel, clip, local)
             }
         }
         Row(

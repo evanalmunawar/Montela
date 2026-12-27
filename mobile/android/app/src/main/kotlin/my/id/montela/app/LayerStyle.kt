@@ -39,11 +39,17 @@ data class UiParam(val value: Float, val keys: List<ProgressKey> = emptyList()) 
         if (next < 0) return keys.last().value
         val a = keys[next - 1]
         val b = keys[next]
-        return a.value + (b.value - a.value) * (atUs - a.atUs) / (b.atUs - a.atUs).toFloat()
+        val t = a.curve.apply((atUs - a.atUs).toDouble() / (b.atUs - a.atUs))
+        return a.value + (b.value - a.value) * t.toFloat()
     }
 
-    private fun upsert(atUs: Long, to: Float) =
-        (keys.filter { abs(it.atUs - atUs) > KEY_SNAP_US } + ProgressKey(atUs, to)).sortedBy { it.atUs }
+    private fun upsert(atUs: Long, to: Float): List<ProgressKey> {
+        // Penanda baru memakai kurva rentang yang dibelahnya.
+        val curve = keys.lastOrNull { it.atUs <= atUs + KEY_SNAP_US }?.curve ?: Curve.LINEAR
+        return (keys.filter { abs(it.atUs - atUs) > KEY_SNAP_US } + ProgressKey(atUs, to, curve)).sortedBy { it.atUs }
+    }
+
+    fun withCurve(atUs: Long?, curve: Curve) = copy(keys = keys.withCurve(atUs, curve))
 
     /** Ubah nilai; kalau sudah punya penanda, penanda di [atUs] yang diubah. */
     fun set(atUs: Long, to: Float) = if (keys.isEmpty()) copy(value = to) else copy(keys = upsert(atUs, to))
@@ -60,7 +66,7 @@ data class UiParam(val value: Float, val keys: List<ProgressKey> = emptyList()) 
     fun shifted(offsetUs: Long) = if (keys.isEmpty()) {
         this
     } else {
-        UiParam(value, listOf(ProgressKey(0L, at(offsetUs))) + keys.filter { it.atUs > offsetUs }.map { it.copy(atUs = it.atUs - offsetUs) })
+        UiParam(value, listOf(ProgressKey(0L, at(offsetUs), keys.lastOrNull { it.atUs <= offsetUs }?.curve ?: Curve.LINEAR)) + keys.filter { it.atUs > offsetUs }.map { it.copy(atUs = it.atUs - offsetUs) })
     }
 }
 
@@ -90,6 +96,9 @@ data class UiLayerStyle(val borders: List<UiBorder> = emptyList(), val shadow: U
 
     fun shifted(offsetUs: Long) = mapParams { it.shifted(offsetUs) }
 
+    fun curveAt(atUs: Long): Curve =
+        params.firstNotNullOfOrNull { p -> p.keys.find { it.atUs == atUs }?.curve } ?: Curve.LINEAR
+
     /** Ukuran pixel ikut membesar/mengecil (dipakai saat ukuran huruf berubah). */
     fun resized(factor: Float) = UiLayerStyle(
         borders.map { b -> b.copy(width = b.width.map { it * factor }) },
@@ -118,12 +127,8 @@ fun UiClip.liftTextStyle(): UiClip {
     )
 }
 
-private fun constantCurve(p: UiParam): JSONObject {
-    val frames = JSONArray()
-    val keys = p.keys.ifEmpty { listOf(ProgressKey(0L, p.value)) }
-    keys.forEach { frames.put(JSONObject().put("at", it.atUs).put("value", it.value.toDouble()).put("easing", "Linear")) }
-    return JSONObject().put("keyframes", frames)
-}
+private fun constantCurve(p: UiParam): JSONObject =
+    JSONObject().put("keyframes", progressFrames(p.keys.ifEmpty { listOf(ProgressKey(0L, p.value)) }))
 
 /** Bentuk yang dibaca engine (`LayerStyle`). */
 internal fun styleToEngine(style: UiLayerStyle): JSONObject {
@@ -138,17 +143,11 @@ internal fun styleToEngine(style: UiLayerStyle): JSONObject {
     return JSONObject().put("borders", borders).put("shadow", shadow ?: JSONObject.NULL)
 }
 
-private fun paramToJson(p: UiParam): JSONObject = JSONObject().put("value", p.value.toDouble())
-    .put("keys", JSONArray().also { a -> p.keys.forEach { a.put(JSONObject().put("at", it.atUs).put("value", it.value.toDouble())) } })
+private fun paramToJson(p: UiParam): JSONObject =
+    JSONObject().put("value", p.value.toDouble()).put("keys", progressKeysToJson(p.keys))
 
-private fun paramFromJson(json: JSONObject): UiParam {
-    val array = json.getJSONArray("keys")
-    val keys = List(array.length()) { i ->
-        val k = array.getJSONObject(i)
-        ProgressKey(k.getLong("at"), k.getDouble("value").toFloat())
-    }
-    return UiParam(json.getDouble("value").toFloat(), keys)
-}
+private fun paramFromJson(json: JSONObject): UiParam =
+    UiParam(json.getDouble("value").toFloat(), progressKeysFromJson(json.getJSONArray("keys")))
 
 /** Disimpan di proyek supaya bisa diedit lagi. */
 internal fun styleToJson(style: UiLayerStyle): JSONObject {
@@ -219,6 +218,12 @@ fun LayerStylePanel(viewModel: EditorViewModel, clip: UiClip) {
                     enabled = inside,
                     onClick = { save(style.mapParams { if (marked) it.unmark(local) else it.mark(local) }) },
                     label = { Text(if (marked) "◆ Hapus penanda" else "◇ Tambah penanda") },
+                )
+                CurveChip(
+                    times = style.keyTimes,
+                    atUs = local,
+                    curveAt = { at -> style.curveAt(at) },
+                    onChange = { at, curve -> save(style.mapParams { it.withCurve(at, curve) }) },
                 )
             }
         }
