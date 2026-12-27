@@ -58,7 +58,7 @@ fun TextInputDialog(title: String, initial: String, onDismiss: () -> Unit, onCon
 
 /** Deretan warna; [allowNone] menambah pilihan "tidak ada" (null). */
 @Composable
-private fun ColorRow(
+internal fun ColorRow(
     label: String,
     selected: Int?,
     allowNone: Boolean,
@@ -135,12 +135,13 @@ fun TextStylePanel(
     text: UiText,
     sizeRange: ClosedFloatingPointRange<Float>,
     onPickFont: () -> Unit,
+    onPreset: ((UiText) -> UiText) -> Unit,
     onChange: ((UiText) -> UiText) -> Unit,
 ) {
     PanelColumn {
         ChipRow {
             for ((name, preset) in TEXT_PRESETS) {
-                AssistChip(onClick = { onChange(preset) }, label = { Text(name) })
+                AssistChip(onClick = { onPreset(preset) }, label = { Text(name) })
             }
         }
         ChipRow {
@@ -157,21 +158,6 @@ fun TextStylePanel(
             onChange { it.copy(spacing = v) }
         }
         ColorRow("Warna", text.color, allowNone = false) { c -> if (c != null) onChange { it.copy(color = c) } }
-        ColorRow("Garis", text.outlineColor, allowNone = true) { c -> onChange { it.copy(outlineColor = c) } }
-        if (text.outlineColor != null) {
-            LabeledSlider("Tebal garis", text.outlineWidth, 0.01f..0.2f, percent(text.outlineWidth)) { v ->
-                onChange { it.copy(outlineWidth = v) }
-            }
-        }
-        ColorRow("Bayang", text.shadowColor, allowNone = true) { c -> onChange { it.copy(shadowColor = c) } }
-        if (text.shadowColor != null) {
-            LabeledSlider("Jarak", text.shadowDistance, 0f..0.3f, percent(text.shadowDistance)) { v ->
-                onChange { it.copy(shadowDistance = v) }
-            }
-            LabeledSlider("Lembut", text.shadowBlur, 0f..0.3f, percent(text.shadowBlur)) { v ->
-                onChange { it.copy(shadowBlur = v) }
-            }
-        }
         ColorRow("Latar", text.background, allowNone = true, colors = BACKGROUNDS) { c ->
             onChange { it.copy(background = c) }
         }

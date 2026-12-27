@@ -264,6 +264,7 @@ data class UiClip(
     val blend: String = "Normal",
     /** Hapus latar berwarna; null = mati. */
     val chroma: UiChroma? = null,
+    val style: UiLayerStyle? = null,
 ) {
     /** Panjang bagian file asli yang terpakai oleh [timelineUs] di timeline. */
     fun toSourceUs(timelineUs: Long): Long = (timelineUs * speed.toDouble()).toLong()

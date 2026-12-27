@@ -256,7 +256,7 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
                 speed = speedFromJson(c.optJSONObject("speed")),
                 framing = framingFromJson(c.optJSONObject("framing")),
                 shape = shapeFromJson(c.optJSONObject("shape")),
-            ).let { parsedClip ->
+            ).liftTextStyle().let { parsedClip ->
                 val (px, py, scale) = transformFromJson(c.optJSONObject("transform"))
                 parsedClip.copy(
                     rotation = c.optDouble("ui_rotation", 0.0),
@@ -272,6 +272,7 @@ internal fun parseTracksFromProjectJson(projectJson: String): List<UiTrack> {
                     textAnim = textAnimFromJson(c.optJSONObject("ui_text_anim")),
                     blend = c.optString("blend", "Normal"),
                     chroma = chromaFromJson(c.optJSONObject("chroma")),
+                    style = styleFromJson(c.optJSONObject("ui_style")),
                 )
             }
         }

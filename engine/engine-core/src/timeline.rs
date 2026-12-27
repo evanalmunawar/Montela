@@ -341,6 +341,9 @@ pub struct Clip {
     /// Hapus latar berwarna (green screen).
     #[serde(default)]
     pub chroma: Option<ChromaKey>,
+    /// Border dan bayangan.
+    #[serde(default)]
+    pub style: Option<crate::layer_style::LayerStyle>,
     pub id: Id,
     /// ID ke source media (file video/audio) yang direferensikan clip ini.
     pub source_id: Id,
@@ -490,6 +493,7 @@ impl Clip {
         Ok(Self {
             blend: BlendMode::Normal,
             chroma: None,
+            style: None,
             id: id.into(),
             source_id: source_id.into(),
             start_at,

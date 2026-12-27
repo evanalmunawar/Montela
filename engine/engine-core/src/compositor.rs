@@ -25,6 +25,7 @@ use crate::effects::{apply_effects, resolve_effects, ResolvedEffects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::shape::render_shape_layer;
+use crate::layer_style::apply_layer_style;
 use crate::media::text::render_text_layer_at;
 use crate::timeline::{Background, BlendMode, Framing, Clip, Project, TimeUs, Transform};
 use crate::transition::{transition_progress, TransitionIn};
@@ -353,8 +354,20 @@ fn render_clip_frame(
         resolved.position_x += with_effects.dimensions.width as f64 * resolved.scale / 2.0;
         resolved.position_y += with_effects.dimensions.height as f64 * resolved.scale / 2.0;
     }
-    let (transformed, anchor_offset) = apply_transform(&with_effects, &resolved);
-    Ok((transformed, resolved, anchor_offset))
+    let Some(style) = &clip.style else {
+        let (transformed, anchor_offset) = apply_transform(&with_effects, &resolved);
+        return Ok((transformed, resolved, anchor_offset));
+    };
+    // Border dan bayangan digambar sebelum opacity, supaya ikut memudar utuh.
+    let opacity = std::mem::replace(&mut resolved.opacity, 1.0);
+    let (transformed, mut anchor_offset) = apply_transform(&with_effects, &resolved);
+    let (mut styled, pad) = apply_layer_style(&transformed, style, relative_time, preview_scale);
+    anchor_offset.x += pad as f64;
+    anchor_offset.y += pad as f64;
+    if (opacity - 1.0).abs() > f64::EPSILON {
+        styled = multiply_opacity(styled, opacity);
+    }
+    Ok((styled, resolved, anchor_offset))
 }
 
 /// Putar kelipatan 90°, balik, lalu potong tepi.

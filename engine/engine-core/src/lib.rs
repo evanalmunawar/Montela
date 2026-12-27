@@ -17,6 +17,7 @@ pub mod compositor;
 pub mod export;
 pub mod effects;
 pub mod keyframe;
+pub mod layer_style;
 pub mod mask;
 pub mod media;
 // Save/load Project ke/dari file JSON di disk, lewat path relatif/absolut

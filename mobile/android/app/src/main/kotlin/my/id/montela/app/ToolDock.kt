@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -113,6 +114,7 @@ fun ToolDock(
             add(Tool(Icons.Filled.OpenWith, "Gerak") { onPanel("gerak") })
             add(Tool(Icons.Filled.AutoAwesome, "Animasi") { onPanel("animasi") })
             add(Tool(Icons.Filled.Layers, "Opacity & Blend") { onPanel("campur") })
+            add(Tool(Icons.Filled.FilterNone, "Border & Bayangan") { onPanel("garis") })
         }
         add(Tool(Icons.Filled.ContentCopy, "Duplikat") { viewModel.duplicateClip(clip.id) })
     }
@@ -123,6 +125,7 @@ fun ToolDock(
         panel == "gerak" && track.kind != MediaKind.AUDIO -> "Gerak & posisi"
         panel == "animasi" && track.kind != MediaKind.AUDIO -> "Animasi"
         panel == "campur" && track.kind != MediaKind.AUDIO -> "Opacity & Blending"
+        panel == "garis" && track.kind != MediaKind.AUDIO -> "Border & Bayangan"
         panel == "bentuk" && shape != null -> "Bentuk"
         panel == "kecepatan" && timed -> "Kecepatan"
         panel == "volume" && timed -> "Suara"
@@ -157,10 +160,11 @@ fun ToolDock(
         }
 
         when (if (title == null) null else panel) {
-            "teks" -> if (text != null) TextStylePanel(text, viewModel.textSizeRange, onPickFont = onPickFont, onChange = viewModel::updateText)
+            "teks" -> if (text != null) TextStylePanel(text, viewModel.textSizeRange, onPickFont = onPickFont, onPreset = viewModel::applyTextPreset, onChange = viewModel::updateText)
             "gerak" -> MotionPanel(viewModel, clip)
             "animasi" -> AnimPanel(viewModel, clip)
             "campur" -> BlendPanel(viewModel, clip)
+            "garis" -> LayerStylePanel(viewModel, clip)
             "bentuk" -> if (shape != null) ShapePanel(shape, viewModel::updateShape)
             "kecepatan" -> SpeedPanel(clip, viewModel::setSpeed)
             "volume" -> VolumePanel(clip, viewModel::updateSelected)
