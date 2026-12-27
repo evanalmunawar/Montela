@@ -19,6 +19,7 @@
 //! environment (server CI, browser WASM) -- lihat `FONT_INTER_VARIABLE`.
 //! Custom font upload oleh user adalah peningkatan lanjutan (belum ada).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use resvg::tiny_skia;
 use resvg::usvg::{fontdb, Options, Transform as UsvgTransform, Tree};
@@ -98,6 +99,13 @@ fn fonts() -> &'static RwLock<Arc<fontdb::Database>> {
     })
 }
 
+static FONT_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Berubah tiap ada font baru; dipakai untuk membuang hasil gambar lama.
+pub(crate) fn font_generation() -> u64 {
+    FONT_GENERATION.load(Ordering::Relaxed)
+}
+
 /// Daftarkan file font (TTF/OTF) dan kembalikan nama keluarganya, untuk diisi
 /// ke `TextLayer::font`.
 pub fn register_font(bytes: Vec<u8>) -> Result<String, MediaError> {
@@ -111,6 +119,7 @@ pub fn register_font(bytes: Vec<u8>) -> Result<String, MediaError> {
         .map(|(name, _)| name.clone())
         .ok_or_else(|| MediaError::DecodeFailed("file font tidak valid".to_string()))?;
     *guard = Arc::new(updated);
+    FONT_GENERATION.fetch_add(1, Ordering::Relaxed);
     Ok(family)
 }
 

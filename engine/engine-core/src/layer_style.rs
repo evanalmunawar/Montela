@@ -1,5 +1,7 @@
 //! Border dan bayangan di sekeliling bentuk sebuah klip (mengikuti alpha-nya).
 
+use std::sync::{Arc, Mutex};
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -107,9 +109,10 @@ pub fn apply_layer_style(frame: &Frame, style: &LayerStyle, time: TimeUs, scale:
         [color[0] as f32 * a, color[1] as f32 * a, color[2] as f32 * a, a]
     };
 
+    let geometry = geometry(&layer);
     if !inner.is_empty() {
-        let distance = distances(&solid, pw, ph, false);
-        layer.par_iter_mut().zip(&distance).zip(&solid).for_each(|((pixel, &d), &is_solid)| {
+        let distance = geometry.inside(&solid, pw, ph);
+        layer.par_iter_mut().zip(distance).zip(&solid).for_each(|((pixel, &d), &is_solid)| {
             if !is_solid {
                 return;
             }
@@ -127,8 +130,8 @@ pub fn apply_layer_style(frame: &Frame, style: &LayerStyle, time: TimeUs, scale:
     }
 
     if !outer.is_empty() {
-        let distance = distances(&solid, pw, ph, true);
-        layer.par_iter_mut().zip(&distance).zip(&solid).for_each(|((pixel, &d), &is_solid)| {
+        let distance = geometry.outside(&solid, pw, ph);
+        layer.par_iter_mut().zip(distance).zip(&solid).for_each(|((pixel, &d), &is_solid)| {
             // Di dalam bentuk hanya tepi halusnya yang diisi dari belakang.
             if is_solid && (pixel[3] >= 1.0 || d >= 0.0) {
                 return;
@@ -141,28 +144,15 @@ pub fn apply_layer_style(frame: &Frame, style: &LayerStyle, time: TimeUs, scale:
     }
 
     if let Some((color, blur, dx, dy, alpha)) = shadow {
-        let mut mask = vec![0.0f32; pw * ph];
-        for y in 0..ph {
-            let sy = y as i64 - dy;
-            if sy < 0 || sy >= ph as i64 {
-                continue;
-            }
-            for x in 0..pw {
-                let sx = x as i64 - dx;
-                if sx >= 0 && sx < pw as i64 {
-                    mask[y * pw + x] = layer[sy as usize * pw + sx as usize][3];
-                }
-            }
-        }
-        // Tiga kali box blur mendekati Gaussian.
         let radius = (blur / 3.0).round() as usize;
-        if radius > 0 {
-            for _ in 0..3 {
-                mask = box_blur(&mask, pw, ph, radius);
-                mask = transpose(&box_blur(&transpose(&mask, pw, ph), ph, pw, radius), ph, pw);
-            }
+        // Bentuk bayangan ikut lebar border di luar.
+        let key = (dx, dy, radius, outer_edge.to_bits());
+        let mut slot = geometry.shadow.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_none_or(|(cached, _)| *cached != key) {
+            *slot = Some((key, shadow_mask(&layer, pw, ph, dx, dy, radius)));
         }
-        layer.par_iter_mut().zip(&mask).for_each(|(pixel, &m)| {
+        let mask = &slot.as_ref().expect("baru diisi").1;
+        layer.par_iter_mut().zip(mask).for_each(|(pixel, &m)| {
             over_under(pixel, paint([color[0], color[1], color[2], 255], m * alpha));
         });
     }
@@ -175,6 +165,76 @@ pub fn apply_layer_style(frame: &Frame, style: &LayerStyle, time: TimeUs, scale:
         }
     });
     (Frame { dimensions: Dimensions { width: pw as u32, height: ph as u32 }, rgba }, pad)
+}
+
+/// Hasil hitungan mahal yang hanya bergantung pada bentuk (alpha). Untuk
+/// video bentuknya tetap dari frame ke frame, jadi cukup dihitung sekali.
+struct Geometry {
+    size: usize,
+    alpha: Vec<u8>,
+    inside: std::sync::OnceLock<Vec<f32>>,
+    outside: std::sync::OnceLock<Vec<f32>>,
+    shadow: Mutex<Option<(ShadowKey, Vec<f32>)>>,
+}
+
+/// Geser x, geser y, radius blur, dan lebar border luar.
+type ShadowKey = (i64, i64, usize, u32);
+
+impl Geometry {
+    fn inside(&self, solid: &[bool], w: usize, h: usize) -> &Vec<f32> {
+        self.inside.get_or_init(|| distances(solid, w, h, false))
+    }
+
+    fn outside(&self, solid: &[bool], w: usize, h: usize) -> &Vec<f32> {
+        self.outside.get_or_init(|| distances(solid, w, h, true))
+    }
+}
+
+const GEOMETRY_CACHE: usize = 4;
+
+fn geometry(layer: &[[f32; 4]]) -> Arc<Geometry> {
+    static CACHE: Mutex<Vec<Arc<Geometry>>> = Mutex::new(Vec::new());
+    let alpha: Vec<u8> = layer.iter().map(|p| (p[3] * 255.0).round() as u8).collect();
+    let mut entries = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(found) = entries.iter().find(|g| g.size == alpha.len() && g.alpha == alpha) {
+        return found.clone();
+    }
+    if entries.len() >= GEOMETRY_CACHE {
+        entries.remove(0);
+    }
+    let created = Arc::new(Geometry {
+        size: alpha.len(),
+        alpha,
+        inside: Default::default(),
+        outside: Default::default(),
+        shadow: Mutex::new(None),
+    });
+    entries.push(created.clone());
+    created
+}
+
+fn shadow_mask(layer: &[[f32; 4]], pw: usize, ph: usize, dx: i64, dy: i64, radius: usize) -> Vec<f32> {
+    let mut mask = vec![0.0f32; pw * ph];
+    for y in 0..ph {
+        let sy = y as i64 - dy;
+        if sy < 0 || sy >= ph as i64 {
+            continue;
+        }
+        for x in 0..pw {
+            let sx = x as i64 - dx;
+            if sx >= 0 && sx < pw as i64 {
+                mask[y * pw + x] = layer[sy as usize * pw + sx as usize][3];
+            }
+        }
+    }
+    // Tiga kali box blur mendekati Gaussian.
+    if radius > 0 {
+        for _ in 0..3 {
+            mask = box_blur(&mask, pw, ph, radius);
+            mask = transpose(&box_blur(&transpose(&mask, pw, ph), ph, pw, radius), ph, pw);
+        }
+    }
+    mask
 }
 
 /// Taruh `under` (premultiplied) di belakang `pixel`.

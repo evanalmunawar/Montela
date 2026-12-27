@@ -14,6 +14,9 @@
 //! `fs::read` lalu delegasi ke `from_bytes`.
 
 #[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
 use std::path::Path;
 
 use image::GenericImageView;
@@ -23,6 +26,10 @@ use crate::timeline::TimeUs;
 
 pub struct ImageDecoder {
     bytes: Vec<u8>,
+    /// Penanda di `FULL_CACHE`.
+    id: u64,
+    /// Versi kecil terakhir untuk preview, beserta faktornya.
+    small: Option<(f64, image::RgbaImage)>,
 }
 
 impl ImageDecoder {
@@ -30,7 +37,7 @@ impl ImageDecoder {
     /// crate `image`). Satu-satunya cara di target WASM; di native ini juga
     /// dipakai di belakang layar oleh `new`.
     pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Self {
-        Self { bytes: bytes.into() }
+        Self { bytes: bytes.into(), id: next_id(), small: None }
     }
 
     /// Baca gambar dari path di disk. Hanya tersedia di native (non-WASM) —
@@ -65,15 +72,57 @@ impl FrameDecoder for ImageDecoder {
 
     fn decode_at(&mut self, _position: TimeUs) -> Result<Frame, MediaError> {
         // Gambar statis: posisi waktu diabaikan, selalu hasil yang sama.
-        let img = image::load_from_memory(&self.bytes).map_err(|e| MediaError::DecodeFailed(e.to_string()))?;
-        let rgba_img = img.to_rgba8();
-        let (width, height) = rgba_img.dimensions();
-
-        Ok(Frame {
-            dimensions: Dimensions { width, height },
-            rgba: rgba_img.into_raw(),
-        })
+        Ok(to_frame(self.load()?.as_ref()))
     }
+
+    fn decode_at_scaled(&mut self, _position: TimeUs, factor: f64) -> Result<(Frame, f64), MediaError> {
+        if !(factor > 0.0 && factor < 1.0) {
+            return Ok((to_frame(self.load()?.as_ref()), 1.0));
+        }
+        // Dibulatkan ke atas per seperempat oktaf, supaya zoom beranimasi
+        // tidak mengecilkan ulang tiap frame.
+        let factor = 2f64.powf((factor.log2() * 4.0).ceil() / 4.0).min(1.0);
+        if self.small.as_ref().is_none_or(|(cached, _)| *cached != factor) {
+            let full = self.load()?;
+            let full = full.as_ref();
+            let shrink = |v: u32| ((v as f64 * factor).round() as u32).max(1);
+            let small = image::imageops::thumbnail(full, shrink(full.width()), shrink(full.height()));
+            self.small = Some((factor, small));
+        }
+        Ok((to_frame(&self.small.as_ref().expect("baru diisi").1), factor))
+    }
+}
+
+/// Gambar ukuran penuh yang terakhir dipakai. Dibatasi karena satu foto bisa
+/// puluhan MB; dua cukup untuk transisi antar foto saat export.
+static FULL_CACHE: Mutex<Vec<(u64, Arc<image::RgbaImage>)>> = Mutex::new(Vec::new());
+const FULL_CACHE_SIZE: usize = 2;
+
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+impl ImageDecoder {
+    /// Decode foto itu mahal, jadi hasilnya disimpan sebentar.
+    fn load(&mut self) -> Result<Arc<image::RgbaImage>, MediaError> {
+        let mut cache = FULL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, image)) = cache.iter().find(|(id, _)| *id == self.id) {
+            return Ok(image.clone());
+        }
+        let img = image::load_from_memory(&self.bytes).map_err(|e| MediaError::DecodeFailed(e.to_string()))?;
+        let image = Arc::new(img.to_rgba8());
+        if cache.len() >= FULL_CACHE_SIZE {
+            cache.remove(0);
+        }
+        cache.push((self.id, image.clone()));
+        Ok(image)
+    }
+}
+
+fn to_frame(image: &image::RgbaImage) -> Frame {
+    let (width, height) = image.dimensions();
+    Frame { dimensions: Dimensions { width, height }, rgba: image.as_raw().clone() }
 }
 
 #[cfg(test)]

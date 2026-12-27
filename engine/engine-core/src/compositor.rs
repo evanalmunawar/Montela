@@ -25,9 +25,11 @@ use crate::effects::{apply_effects, resolve_effects, ResolvedEffects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::shape::render_shape_layer_at;
+use std::sync::Mutex;
+
 use crate::layer_style::apply_layer_style;
-use crate::media::text::render_text_layer_at;
-use crate::timeline::{Background, BlendMode, Framing, Clip, Project, TimeUs, Transform};
+use crate::media::text::{font_generation, render_text_layer_at};
+use crate::timeline::{Background, BlendMode, Framing, Clip, Project, ShapeLayer, TextLayer, TimeUs, Transform};
 use crate::transition::{transition_progress, TransitionIn};
 
 /// Menyediakan akses ke `FrameDecoder` berdasarkan `source_id` sebuah clip.
@@ -269,9 +271,9 @@ fn render_clip_frame(
             let mut small = text_layer.clone();
             small.font_size *= preview_scale;
             decoded_scale = preview_scale;
-            render_text_layer_at(&small, size, clip.relative_time(position)).map_err(CompositeError::Decode)?
+            text_frame(&small, size, clip.relative_time(position))?
         } else {
-            render_text_layer_at(text_layer, output_size, clip.relative_time(position)).map_err(CompositeError::Decode)?
+            text_frame(text_layer, output_size, clip.relative_time(position))?
         }
     } else if let Some(shape) = &clip.shape {
         // Semua ukuran bentuk relatif terhadap kanvas, jadi preview tinggal digambar kecil.
@@ -282,7 +284,7 @@ fn render_clip_frame(
         } else {
             output_size
         };
-        render_shape_layer_at(shape, size, clip.relative_time(position)).map_err(CompositeError::Decode)?
+        shape_frame(shape, size, clip.relative_time(position))?
     } else {
         let decoder = resolver
             .resolve(&clip.source_id)
@@ -368,6 +370,46 @@ fn render_clip_frame(
         styled = multiply_opacity(styled, opacity);
     }
     Ok((styled, resolved, anchor_offset))
+}
+
+/// Beberapa hasil gambar terakhir, dicocokkan dengan isi lapisannya.
+type RenderCache<T> = Mutex<Vec<(T, Dimensions, Frame)>>;
+
+const RENDER_CACHE: usize = 6;
+
+fn cached<T: PartialEq + Clone>(
+    cache: &RenderCache<T>,
+    layer: &T,
+    size: Dimensions,
+    draw: impl FnOnce() -> Result<Frame, MediaError>,
+) -> Result<Frame, CompositeError> {
+    let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, _, frame)) = entries.iter().find(|(l, s, _)| l == layer && *s == size) {
+        return Ok(frame.clone());
+    }
+    let frame = draw().map_err(CompositeError::Decode)?;
+    if entries.len() >= RENDER_CACHE {
+        entries.remove(0);
+    }
+    entries.push((layer.clone(), size, frame.clone()));
+    Ok(frame)
+}
+
+fn text_frame(layer: &TextLayer, size: Dimensions, time: TimeUs) -> Result<Frame, CompositeError> {
+    static CACHE: RenderCache<(u64, TextLayer)> = Mutex::new(Vec::new());
+    // Animasi per huruf berubah tiap frame.
+    if layer.reveal.is_some() {
+        return render_text_layer_at(layer, size, time).map_err(CompositeError::Decode);
+    }
+    cached(&CACHE, &(font_generation(), layer.clone()), size, || render_text_layer_at(layer, size, time))
+}
+
+fn shape_frame(layer: &ShapeLayer, size: Dimensions, time: TimeUs) -> Result<Frame, CompositeError> {
+    static CACHE: RenderCache<ShapeLayer> = Mutex::new(Vec::new());
+    if layer.stroke_width.is_some() {
+        return render_shape_layer_at(layer, size, time).map_err(CompositeError::Decode);
+    }
+    cached(&CACHE, layer, size, || render_shape_layer_at(layer, size, time))
 }
 
 /// Putar kelipatan 90°, balik, lalu potong tepi.
@@ -573,8 +615,8 @@ fn rotate_frame(frame: &Frame, degrees: f64, anchor_px: f64, anchor_py: f64) -> 
     let mut rgba = vec![0u8; new_width as usize * new_height as usize * 4];
     // Inverse mapping: untuk tiap pixel tujuan, rotasi BALIK (-degrees) untuk
     // menemukan koordinat di frame asli.
-    for dst_y in 0..new_height {
-        for dst_x in 0..new_width {
+    rgba.par_chunks_mut(new_width as usize * 4).enumerate().for_each(|(dst_y, row)| {
+        for (dst_x, out) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             // Posisi pixel tujuan relatif anchor baru.
             let rx = dst_x as f64 - new_anchor_px;
             let ry = dst_y as f64 - new_anchor_py;
@@ -589,10 +631,9 @@ fn rotate_frame(frame: &Frame, degrees: f64, anchor_px: f64, anchor_py: f64) -> 
             }
 
             let src_idx = (src_y as usize * frame.dimensions.width as usize + src_x as usize) * 4;
-            let dst_idx = (dst_y as usize * new_width as usize + dst_x as usize) * 4;
-            rgba[dst_idx..dst_idx + 4].copy_from_slice(&frame.rgba[src_idx..src_idx + 4]);
+            out.copy_from_slice(&frame.rgba[src_idx..src_idx + 4]);
         }
-    }
+    });
 
     (
         Frame { dimensions: Dimensions { width: new_width, height: new_height }, rgba },
@@ -608,15 +649,18 @@ fn scale_frame(frame: &Frame, factor: f64) -> Frame {
     let new_height = ((frame.dimensions.height as f64) * factor).round().max(1.0) as u32;
 
     let mut rgba = vec![0u8; new_width as usize * new_height as usize * 4];
-    for y in 0..new_height {
-        let src_y = ((y as f64 / factor) as u32).min(frame.dimensions.height.saturating_sub(1));
-        for x in 0..new_width {
-            let src_x = ((x as f64 / factor) as u32).min(frame.dimensions.width.saturating_sub(1));
-            let src_idx = (src_y as usize * frame.dimensions.width as usize + src_x as usize) * 4;
-            let dst_idx = (y as usize * new_width as usize + x as usize) * 4;
-            rgba[dst_idx..dst_idx + 4].copy_from_slice(&frame.rgba[src_idx..src_idx + 4]);
+    // Kolom sumber sama untuk semua baris: hitung sekali.
+    let columns: Vec<usize> = (0..new_width)
+        .map(|x| ((x as f64 / factor) as u32).min(frame.dimensions.width.saturating_sub(1)) as usize * 4)
+        .collect();
+    let source_row = frame.dimensions.width as usize * 4;
+    rgba.par_chunks_mut(new_width as usize * 4).enumerate().for_each(|(y, row)| {
+        let src_y = ((y as f64 / factor) as u32).min(frame.dimensions.height.saturating_sub(1)) as usize;
+        let source = &frame.rgba[src_y * source_row..(src_y + 1) * source_row];
+        for (out, &x) in row.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
+            out.copy_from_slice(&source[x..x + 4]);
         }
-    }
+    });
 
     Frame {
         dimensions: Dimensions { width: new_width, height: new_height },
@@ -627,9 +671,9 @@ fn scale_frame(frame: &Frame, factor: f64) -> Frame {
 /// Kalikan channel alpha tiap pixel dengan `opacity` (0.0..=1.0).
 fn multiply_opacity(mut frame: Frame, opacity: f64) -> Frame {
     let opacity = opacity.clamp(0.0, 1.0);
-    for pixel in frame.rgba.as_chunks_mut::<4>().0 {
+    frame.rgba.as_chunks_mut::<4>().0.par_iter_mut().with_min_len(4096).for_each(|pixel| {
         pixel[3] = (pixel[3] as f64 * opacity).round() as u8;
-    }
+    });
     frame
 }
 
@@ -662,11 +706,11 @@ fn fill_background(canvas: &mut Frame, background: Background) {
     let width = (canvas.dimensions.width as usize).max(1);
     // Ukuran kotak relatif terhadap kanvas, jadi preview sama dengan export.
     let cell = (canvas.dimensions.width.min(canvas.dimensions.height) as usize / 24).max(1);
-    for (index, pixel) in canvas.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+    canvas.rgba.as_chunks_mut::<4>().0.par_iter_mut().with_min_len(4096).enumerate().for_each(|(index, pixel)| {
         let dark = background == Background::Checker && (index % width / cell + index / width / cell) % 2 == 1;
         let [r, g, b] = if dark { [204, 204, 204] } else { color };
         *pixel = [r, g, b, 255];
-    }
+    });
 }
 
 /// Blur memakai efek blur yang sudah ada.

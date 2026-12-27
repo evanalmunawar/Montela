@@ -1629,6 +1629,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 
+    /** Pengali resolusi saat diputar; turun kalau satu frame terlalu lama. */
+    private var playQuality = 1.0
+
     /** Render di background; permintaan beruntun (scrub/play) digabung. */
     private fun renderAtPlayhead() {
         renderVersion++
@@ -1643,15 +1646,21 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                     val playing = isPlaying
                     // Sisi pendek preview dibatasi, jadi project kecil tetap tajam.
                     val short = minOf(outputWidth, outputHeight)
-                    val target = if (playing) 405.0 else 540.0
+                    val target = if (playing) 405.0 * playQuality else 540.0
                     val scale = minOf(1.0, (if (appContext.lightPreview) target * 2 / 3 else target) / short)
                     val width = Math.round(outputWidth * scale).toInt()
                     val height = Math.round(outputHeight * scale).toInt()
+                    val started = System.nanoTime()
                     val frame = withContext(Dispatchers.Default) {
                         val rgba = current.renderPreviewAt(positionUs, scale)
                         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
                         bmp
+                    }
+                    if (playing) {
+                        val ms = (System.nanoTime() - started) / 1_000_000
+                        if (ms > 45) playQuality = maxOf(0.5, playQuality * 0.85)
+                        else if (ms < 22) playQuality = minOf(1.0, playQuality * 1.05)
                     }
                     // Project sudah diganti selagi render: buang hasilnya.
                     if (current === engine) previewBitmap = frame
