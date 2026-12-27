@@ -1,5 +1,8 @@
 package my.id.montela.app
 
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -207,10 +210,6 @@ fun MotionPanel(viewModel: EditorViewModel, clip: UiClip) {
         val rotation = pose.rotation.toFloat()
         LabeledSlider("Putar", rotation, range(rotation, -360f, 360f), "${rotation.roundToInt()}°") { v ->
             viewModel.setPose(clip.id) { it.copy(rotation = v.toDouble()) }
-        }
-        val opacity = pose.opacity.toFloat()
-        LabeledSlider("Opasitas", opacity, 0f..1f, "${(opacity * 100).roundToInt()}%") { v ->
-            viewModel.setPose(clip.id) { it.copy(opacity = v.toDouble()) }
         }
     }
 }
@@ -558,20 +557,85 @@ fun AnimPanel(viewModel: EditorViewModel, clip: UiClip) {
     }
 }
 
-private val BLEND_MODES = listOf(
-    "Normal" to "Normal", "Multiply" to "Multiply", "Screen" to "Screen", "Overlay" to "Overlay",
-    "Add" to "Add", "Darken" to "Darken", "Lighten" to "Lighten", "SoftLight" to "Soft Light",
-    "Difference" to "Difference",
+/** Grup mode campur: judul lalu (nama di engine, label). */
+private val BLEND_GROUPS = listOf(
+    "Darken" to listOf(
+        "Multiply" to "Multiply", "Darken" to "Darken", "DarkerColor" to "Darker Color",
+        "ColorBurn" to "Color Burn", "LinearBurn" to "Linear Burn",
+    ),
+    "Lighten" to listOf(
+        "Screen" to "Screen", "Lighten" to "Lighten", "LighterColor" to "Lighter Color",
+        "ColorDodge" to "Color Dodge", "Add" to "Linear Dodge",
+    ),
+    "Contrast" to listOf(
+        "Overlay" to "Overlay", "SoftLight" to "Soft Light", "HardLight" to "Hard Light",
+        "SoftOverlay" to "Soft Overlay", "VividLight" to "Vivid Light", "LinearLight" to "Linear Light",
+        "PinLight" to "Pin Light",
+    ),
+    "Difference" to listOf(
+        "Difference" to "Difference", "Exclusion" to "Exclusion", "Subtract" to "Subtract", "Divide" to "Divide",
+    ),
+    "Color" to listOf("Hue" to "Hue", "Saturation" to "Saturation", "Color" to "Color", "Luminosity" to "Luminance"),
+    "Mask" to listOf("Mask" to "Mask", "Exclude" to "Exclude"),
 )
 
+/** Opacity (bisa ditandai keyframe) dan mode campur. */
 @Composable
-fun BlendPanel(selected: String, onSelect: (String) -> Unit) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for ((value, label) in BLEND_MODES) {
-            FilterChip(selected = selected == value, onClick = { onSelect(value) }, label = { Text(label) })
+fun BlendPanel(viewModel: EditorViewModel, clip: UiClip) {
+    val offset = viewModel.playheadUs - clip.startAtUs
+    val inside = offset in 0L..clip.durationUs
+    val local = offset.coerceIn(0L, clip.durationUs)
+    val opacity = clip.poseAt(local).opacity.toFloat()
+    val here = clip.keyIndexAt(local)
+    var open by remember { mutableStateOf<String?>(null) }
+
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        LabeledSlider("Opacity", opacity, 0f..1f, "${(opacity * 100).roundToInt()}%") { v ->
+            viewModel.setPose(clip.id) { it.copy(opacity = v.toDouble()) }
+        }
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = here >= 0,
+                enabled = inside,
+                onClick = { viewModel.toggleKey(clip.id) },
+                label = { Text(if (here >= 0) "◆ Hapus penanda" else "◇ Tambah penanda") },
+            )
+            if (clip.keys.isNotEmpty()) {
+                AssistChip(onClick = { viewModel.jumpKey(clip.id, forward = false) }, label = { Text("◀ ◆") })
+                AssistChip(onClick = { viewModel.jumpKey(clip.id, forward = true) }, label = { Text("◆ ▶") })
+            }
+        }
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            fun select(mode: String) {
+                viewModel.updateSelected { it.copy(blend = mode) }
+                open = null
+            }
+            FilterChip(selected = clip.blend == "Normal", onClick = { select("Normal") }, label = { Text("Normal") })
+            for ((group, modes) in BLEND_GROUPS) {
+                val active = modes.find { it.first == clip.blend }
+                Box {
+                    FilterChip(
+                        selected = active != null,
+                        onClick = { open = group },
+                        // Grup yang aktif menampilkan nama modenya.
+                        label = { Text("${active?.second ?: group} ▾") },
+                    )
+                    DropdownMenu(expanded = open == group, onDismissRequest = { open = null }) {
+                        for ((value, label) in modes) {
+                            DropdownMenuItem(
+                                text = { Text(if (value == clip.blend) "✓ $label" else label) },
+                                onClick = { select(value) },
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

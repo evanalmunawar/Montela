@@ -112,7 +112,7 @@ fun ToolDock(
             add(Tool(Icons.Filled.Animation, "Transisi") { onPanel("transisi") })
             add(Tool(Icons.Filled.OpenWith, "Gerak") { onPanel("gerak") })
             add(Tool(Icons.Filled.AutoAwesome, "Animasi") { onPanel("animasi") })
-            add(Tool(Icons.Filled.Layers, "Blending") { onPanel("campur") })
+            add(Tool(Icons.Filled.Layers, "Opacity & Blend") { onPanel("campur") })
         }
         add(Tool(Icons.Filled.ContentCopy, "Duplikat") { viewModel.duplicateClip(clip.id) })
     }
@@ -122,7 +122,7 @@ fun ToolDock(
         panel == "teks" && text != null -> "Gaya teks"
         panel == "gerak" && track.kind != MediaKind.AUDIO -> "Gerak & posisi"
         panel == "animasi" && track.kind != MediaKind.AUDIO -> "Animasi"
-        panel == "campur" && track.kind != MediaKind.AUDIO -> "Blending"
+        panel == "campur" && track.kind != MediaKind.AUDIO -> "Opacity & Blending"
         panel == "bentuk" && shape != null -> "Bentuk"
         panel == "kecepatan" && timed -> "Kecepatan"
         panel == "volume" && timed -> "Suara"
@@ -160,7 +160,7 @@ fun ToolDock(
             "teks" -> if (text != null) TextStylePanel(text, viewModel.textSizeRange, onPickFont = onPickFont, onChange = viewModel::updateText)
             "gerak" -> MotionPanel(viewModel, clip)
             "animasi" -> AnimPanel(viewModel, clip)
-            "campur" -> BlendPanel(clip.blend) { mode -> viewModel.updateSelected { it.copy(blend = mode) } }
+            "campur" -> BlendPanel(viewModel, clip)
             "bentuk" -> if (shape != null) ShapePanel(shape, viewModel::updateShape)
             "kecepatan" -> SpeedPanel(clip, viewModel::setSpeed)
             "volume" -> VolumePanel(clip, viewModel::updateSelected)

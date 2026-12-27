@@ -90,6 +90,11 @@ impl Compositor {
     ) -> Result<Frame, CompositeError> {
         let mut canvas = blank_canvas(self.output_size);
         fill_background(&mut canvas, project.background);
+        // Disimpan hanya kalau ada Mask/Exclude: yang dibuang kembali ke latar.
+        let masking = project.tracks().iter().any(|track| {
+            !track.hidden && track.clips().iter().any(|clip| matches!(clip.blend, BlendMode::Mask | BlendMode::Exclude))
+        });
+        let backdrop = masking.then(|| canvas.clone());
 
         for track in project.tracks() {
             // Track disembunyikan (`hidden`): di-skip seluruhnya dari
@@ -169,7 +174,11 @@ impl Compositor {
                             &frame,
                             place.position_x - anchor.x - push.0 * eased,
                             place.position_y - anchor.y - push.1 * eased,
-                            previous.blend,
+                            // Mask/Exclude cukup dari klip yang baru.
+                            match previous.blend {
+                                BlendMode::Mask | BlendMode::Exclude => BlendMode::Normal,
+                                mode => mode,
+                            },
                         );
                     }
                     shift = (push.0 * (1.0 - eased), push.1 * (1.0 - eased));
@@ -209,7 +218,12 @@ impl Compositor {
             if wipe < 1.0 {
                 wipe_from_left(&mut transformed, x, wipe * canvas.dimensions.width as f64);
             }
-            blend_onto(&mut canvas, &transformed, x, y, clip.blend);
+            match (&backdrop, clip.blend) {
+                (Some(backdrop), BlendMode::Mask | BlendMode::Exclude) => {
+                    mask_onto(&mut canvas, backdrop, &transformed, x, y, clip.blend == BlendMode::Exclude);
+                }
+                _ => blend_onto(&mut canvas, &transformed, x, y, clip.blend),
+            }
         }
 
         Ok(canvas)
@@ -684,6 +698,112 @@ fn blend_channel(mode: BlendMode, s: f32, d: f32) -> f32 {
             d + (2.0 * s - 1.0) * (g - d)
         }
         BlendMode::Difference => (s - d).abs(),
+        BlendMode::ColorBurn if d >= 1.0 => 1.0,
+        BlendMode::ColorBurn if s <= 0.0 => 0.0,
+        BlendMode::ColorBurn => 1.0 - ((1.0 - d) / s).min(1.0),
+        BlendMode::LinearBurn => (s + d - 1.0).max(0.0),
+        BlendMode::ColorDodge if d <= 0.0 => 0.0,
+        BlendMode::ColorDodge if s >= 1.0 => 1.0,
+        BlendMode::ColorDodge => (d / (1.0 - s)).min(1.0),
+        // Overlay dengan lapisan atas dan bawah ditukar.
+        BlendMode::HardLight => blend_channel(BlendMode::Overlay, d, s),
+        BlendMode::SoftOverlay => d + (blend_channel(BlendMode::SoftLight, s, d) - d) * 0.5,
+        BlendMode::VividLight if s <= 0.5 => blend_channel(BlendMode::ColorBurn, 2.0 * s, d),
+        BlendMode::VividLight => blend_channel(BlendMode::ColorDodge, 2.0 * s - 1.0, d),
+        BlendMode::LinearLight => (d + 2.0 * s - 1.0).clamp(0.0, 1.0),
+        BlendMode::PinLight if s <= 0.5 => d.min(2.0 * s),
+        BlendMode::PinLight => d.max(2.0 * s - 1.0),
+        BlendMode::Exclusion => s + d - 2.0 * s * d,
+        BlendMode::Subtract => (d - s).max(0.0),
+        BlendMode::Divide if s <= 0.0 => 1.0,
+        BlendMode::Divide => (d / s).min(1.0),
+        // Dihitung per warna utuh di `blend_rgb`, atau lewat `mask_onto`.
+        BlendMode::DarkerColor
+        | BlendMode::LighterColor
+        | BlendMode::Hue
+        | BlendMode::Saturation
+        | BlendMode::Color
+        | BlendMode::Luminosity
+        | BlendMode::Mask
+        | BlendMode::Exclude => s,
+    }
+}
+
+/// Campur satu piksel RGB (0..1). Mode warna butuh ketiga channel sekaligus.
+fn blend_rgb(mode: BlendMode, s: [f32; 3], d: [f32; 3]) -> [f32; 3] {
+    match mode {
+        BlendMode::DarkerColor => if luminance(s) < luminance(d) { s } else { d },
+        BlendMode::LighterColor => if luminance(s) > luminance(d) { s } else { d },
+        BlendMode::Hue => set_luminance(set_saturation(s, saturation(d)), luminance(d)),
+        BlendMode::Saturation => set_luminance(set_saturation(d, saturation(s)), luminance(d)),
+        BlendMode::Color => set_luminance(s, luminance(d)),
+        BlendMode::Luminosity => set_luminance(d, luminance(s)),
+        _ => std::array::from_fn(|i| blend_channel(mode, s[i], d[i])),
+    }
+}
+
+fn luminance([r, g, b]: [f32; 3]) -> f32 {
+    0.3 * r + 0.59 * g + 0.11 * b
+}
+
+fn saturation(c: [f32; 3]) -> f32 {
+    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+}
+
+fn set_saturation(c: [f32; 3], value: f32) -> [f32; 3] {
+    let low = c[0].min(c[1]).min(c[2]);
+    let range = saturation(c);
+    if range <= 0.0 {
+        return [0.0; 3];
+    }
+    c.map(|v| (v - low) * value / range)
+}
+
+/// `SetLum` + `ClipColor` dari spesifikasi W3C compositing.
+fn set_luminance(c: [f32; 3], value: f32) -> [f32; 3] {
+    let shift = value - luminance(c);
+    let mut c = c.map(|v| v + shift);
+    let low = c[0].min(c[1]).min(c[2]);
+    let high = c[0].max(c[1]).max(c[2]);
+    if low < 0.0 {
+        c = c.map(|v| value + (v - value) * value / (value - low));
+    }
+    if high > 1.0 {
+        c = c.map(|v| value + (v - value) * (1.0 - value) / (high - value));
+    }
+    c
+}
+
+/// Mask/Exclude: di luar bentuk `overlay` (atau di dalamnya untuk `exclude`)
+/// isi kanvas diganti kembali dengan `backdrop`.
+fn mask_onto(canvas: &mut Frame, backdrop: &Frame, overlay: &Frame, offset_x: f64, offset_y: f64, exclude: bool) {
+    let cw = (canvas.dimensions.width as i64).max(1);
+    let ow = overlay.dimensions.width as i64;
+    let oh = overlay.dimensions.height as i64;
+    let offset_x = offset_x.round() as i64;
+    let offset_y = offset_y.round() as i64;
+    let below = backdrop.rgba.as_chunks::<4>().0;
+    for (index, (dst, base)) in canvas.rgba.as_chunks_mut::<4>().0.iter_mut().zip(below).enumerate() {
+        let x = index as i64 % cw - offset_x;
+        let y = index as i64 / cw - offset_y;
+        let inside = x >= 0 && x < ow && y >= 0 && y < oh;
+        let alpha = if inside { overlay.rgba[(y * ow + x) as usize * 4 + 3] as f32 / 255.0 } else { 0.0 };
+        let keep = if exclude { 1.0 - alpha } else { alpha };
+        if keep >= 1.0 {
+            continue;
+        }
+        // Interpolasi premultiplied supaya latar transparan tidak menggelapkan warna.
+        let top = dst[3] as f32 / 255.0 * keep;
+        let bottom = base[3] as f32 / 255.0 * (1.0 - keep);
+        let total = top + bottom;
+        for channel in 0..3 {
+            dst[channel] = if total > 0.0 {
+                ((dst[channel] as f32 * top + base[channel] as f32 * bottom) / total).round() as u8
+            } else {
+                0
+            };
+        }
+        dst[3] = (total * 255.0).round() as u8;
     }
 }
 
@@ -730,13 +850,14 @@ fn blend_pixel(dst: &mut [u8; 4], src: &[u8; 4], mode: BlendMode) {
     }
     let src_a = src[3] as f32 / 255.0;
     let backdrop = dst[3] as f32 / 255.0;
+    let unit = |p: &[u8; 4]| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
+    let mixed = (mode != BlendMode::Normal).then(|| blend_rgb(mode, unit(src), unit(dst)));
     for channel in 0..3 {
         let mut src_c = src[channel] as f32;
         let dst_c = dst[channel] as f32;
         // Mode campur hanya berlaku sejauh ada lapisan di bawahnya.
-        if mode != BlendMode::Normal {
-            let mixed = blend_channel(mode, src_c / 255.0, dst_c / 255.0) * 255.0;
-            src_c += (mixed - src_c) * backdrop;
+        if let Some(mixed) = mixed {
+            src_c += (mixed[channel] * 255.0 - src_c) * backdrop;
         }
         // source-over: out = src*a + dst*(1-a)
         dst[channel] = (src_c * src_a + dst_c * (1.0 - src_a)).round() as u8;
@@ -1703,6 +1824,25 @@ mod tests {
         let small = Dimensions { width: 4, height: 4 };
         let exported = Compositor::scaled(size, small).render_at(&project, 0, &mut registry).unwrap();
         assert_eq!(exported.rgba, frame.rgba);
+    }
+
+    #[test]
+    fn color_modes_and_mask_behave() {
+        let (s, d) = ([0.9, 0.2, 0.4], [0.1, 0.6, 0.5]);
+        assert!((luminance(blend_rgb(BlendMode::Color, s, d)) - luminance(d)).abs() < 0.01);
+        assert!((luminance(blend_rgb(BlendMode::Luminosity, s, d)) - luminance(s)).abs() < 0.01);
+        assert_eq!(blend_channel(BlendMode::Subtract, 0.75, 0.5), 0.0);
+        assert_eq!(blend_channel(BlendMode::HardLight, 0.25, 0.5), 0.25);
+
+        let size = Dimensions { width: 2, height: 1 };
+        let solid = |rgba: [u8; 8]| Frame { dimensions: size, rgba: rgba.to_vec() };
+        let backdrop = solid([9, 9, 9, 255, 9, 9, 9, 255]);
+        let shape = Frame { dimensions: Dimensions { width: 1, height: 1 }, rgba: vec![0, 0, 0, 255] };
+        for (exclude, expected) in [(false, [200, 9]), (true, [9, 200])] {
+            let mut canvas = solid([200, 200, 200, 255, 200, 200, 200, 255]);
+            mask_onto(&mut canvas, &backdrop, &shape, 0.0, 0.0, exclude);
+            assert_eq!([canvas.rgba[0], canvas.rgba[4]], expected);
+        }
     }
 
     #[test]

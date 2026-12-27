@@ -302,11 +302,34 @@ pub enum BlendMode {
     Multiply,
     Screen,
     Overlay,
+    /// Linear Dodge.
     Add,
     Darken,
     Lighten,
     SoftLight,
     Difference,
+    DarkerColor,
+    ColorBurn,
+    LinearBurn,
+    LighterColor,
+    ColorDodge,
+    HardLight,
+    /// Soft Light setengah kekuatan.
+    SoftOverlay,
+    VividLight,
+    LinearLight,
+    PinLight,
+    Exclusion,
+    Subtract,
+    Divide,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+    /// Lapisan di bawah hanya tampak di dalam bentuk klip ini; latar tetap.
+    Mask,
+    /// Kebalikan `Mask`: lapisan di bawah dilubangi.
+    Exclude,
 }
 
 /// Satu potongan media di dalam track.
