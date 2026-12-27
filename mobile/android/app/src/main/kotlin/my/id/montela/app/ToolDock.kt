@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.FirstPage
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.LineWeight
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.OpenWith
@@ -95,6 +96,7 @@ fun ToolDock(
         if (shape != null) {
             add(Tool(Icons.Filled.Category, "Bentuk") { onPanel("bentuk") })
             add(Tool(Icons.Filled.Create, "Edit titik") { onEditPoints() })
+            add(Tool(Icons.Filled.LineWeight, "Stroke") { onPanel("stroke") })
         }
         if (timed) {
             add(Tool(Icons.Filled.Speed, "Kecepatan") { onPanel("kecepatan") })
@@ -127,6 +129,7 @@ fun ToolDock(
         panel == "campur" && track.kind != MediaKind.AUDIO -> "Opacity & Blending"
         panel == "garis" && track.kind != MediaKind.AUDIO -> "Border & Bayangan"
         panel == "bentuk" && shape != null -> "Bentuk"
+        panel == "stroke" && shape != null -> "Stroke"
         panel == "kecepatan" && timed -> "Kecepatan"
         panel == "volume" && timed -> "Suara"
         panel == "bingkai" && visual && text == null && shape == null -> "Bingkai"
@@ -166,6 +169,7 @@ fun ToolDock(
             "campur" -> BlendPanel(viewModel, clip)
             "garis" -> LayerStylePanel(viewModel, clip)
             "bentuk" -> if (shape != null) ShapePanel(shape, viewModel::updateShape)
+            "stroke" -> StrokePanel(viewModel, clip)
             "kecepatan" -> SpeedPanel(clip, viewModel::setSpeed)
             "volume" -> VolumePanel(clip, viewModel::updateSelected)
             "bingkai" -> FramePanel(clip.framing, viewModel::setFraming)

@@ -270,6 +270,47 @@ pub struct ShapeLayer {
     pub fill: Option<[u8; 4]>,
     #[serde(default)]
     pub stroke: Option<Stroke>,
+    /// Kalau ada, menggantikan `stroke.width` dan bisa bergerak.
+    #[serde(default)]
+    pub stroke_width: Option<AnimatedValue<f64>>,
+    #[serde(default)]
+    pub cap: LineCap,
+    #[serde(default)]
+    pub join: LineJoin,
+    /// Hiasan di awal dan akhir garis terbuka.
+    #[serde(default)]
+    pub start_end: LineEnd,
+    #[serde(default)]
+    pub end_end: LineEnd,
+}
+
+/// Bentuk ujung garis.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LineCap {
+    Butt,
+    #[default]
+    Round,
+    Square,
+}
+
+/// Bentuk sudut garis.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LineJoin {
+    Bevel,
+    #[default]
+    Round,
+    Miter,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LineEnd {
+    #[default]
+    None,
+    Arrow,
+    Circle,
+    Square,
+    Diamond,
+    Bar,
 }
 
 impl TextLayer {

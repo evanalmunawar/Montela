@@ -24,7 +24,7 @@ use crate::chroma::apply_chroma_key;
 use crate::effects::{apply_effects, resolve_effects, ResolvedEffects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
 use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
-use crate::media::shape::render_shape_layer;
+use crate::media::shape::render_shape_layer_at;
 use crate::layer_style::apply_layer_style;
 use crate::media::text::render_text_layer_at;
 use crate::timeline::{Background, BlendMode, Framing, Clip, Project, TimeUs, Transform};
@@ -282,7 +282,7 @@ fn render_clip_frame(
         } else {
             output_size
         };
-        render_shape_layer(shape, size).map_err(CompositeError::Decode)?
+        render_shape_layer_at(shape, size, clip.relative_time(position)).map_err(CompositeError::Decode)?
     } else {
         let decoder = resolver
             .resolve(&clip.source_id)

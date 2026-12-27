@@ -29,7 +29,8 @@ import org.json.JSONObject
  * Bentuk bawaan. Path ada di kotak 100x100 dan hanya memakai `M L C Q Z`
  * absolut yang dipisah spasi (syarat engine, lihat `media/shape.rs`).
  */
-data class ShapePreset(val name: String, val path: String, val stretch: Float = 1f)
+/** [line]: garis terbuka, digambar pakai stroke saja. */
+data class ShapePreset(val name: String, val path: String, val stretch: Float = 1f, val line: Boolean = false)
 
 private const val CIRCLE = "M 50 0 C 77.6 0 100 22.4 100 50 C 100 77.6 77.6 100 50 100 " +
     "C 22.4 100 0 77.6 0 50 C 0 22.4 22.4 0 50 0 Z"
@@ -50,6 +51,8 @@ val SHAPES = listOf(
         "C 55 12 63 6 73 6 C 86 6 98 16 98 31 C 98 52 80 70 50 92 Z"),
     ShapePreset("Plus", "M 35 0 L 65 0 L 65 35 L 100 35 L 100 65 L 65 65 L 65 100 L 35 100 L 35 65 L 0 65 L 0 35 L 35 35 Z"),
     ShapePreset("Panah", "M 0 35 L 55 35 L 55 12 L 100 50 L 55 88 L 55 65 L 0 65 Z"),
+    ShapePreset("Garis lurus", "M 0 50 L 100 50", 3f, line = true),
+    ShapePreset("Garis lengkung", "M 0 80 C 25 0 75 0 100 80", 2f, line = true),
     ShapePreset("Garis", "M 0 46 L 100 46 L 100 54 L 0 54 Z", 3f),
     ShapePreset("Balon chat", "M 12 5 L 88 5 Q 100 5 100 17 L 100 63 Q 100 75 88 75 L 45 75 L 22 96 " +
         "L 26 75 L 12 75 Q 0 75 0 63 L 0 17 Q 0 5 12 5 Z"),
@@ -73,7 +76,18 @@ data class UiShape(
     val fill: Int? = 0xFFFFFFFF.toInt(),
     val stroke: Int? = null,
     val strokeWidth: Float = 0.04f,
+    /** Penanda keyframe tebal garis; kosong = tetap [strokeWidth]. */
+    val widthKeys: List<ProgressKey> = emptyList(),
+    /** "Butt" / "Round" / "Square" (`LineCap` Rust). */
+    val cap: String = "Round",
+    /** "Bevel" / "Round" / "Miter". */
+    val join: String = "Round",
+    /** Hiasan ujung garis terbuka (`LineEnd`). */
+    val startEnd: String = "None",
+    val endEnd: String = "None",
 ) {
+    val width get() = UiParam(strokeWidth, widthKeys)
+
     val name: String get() = SHAPES.find { it.path == path }?.name ?: "Bentuk"
 }
 
@@ -94,6 +108,16 @@ internal fun shapeToJson(s: UiShape): JSONObject = JSONObject()
     .put("rotation", s.rotation.toDouble())
     .put("fill", s.fill?.let { colorToJson(it) } ?: JSONObject.NULL)
     .put("stroke", s.stroke?.let { strokeToJson(it, s.strokeWidth) } ?: JSONObject.NULL)
+    .put("cap", s.cap)
+    .put("join", s.join)
+    .put("start_end", s.startEnd)
+    .put("end_end", s.endEnd)
+    .apply {
+        if (s.widthKeys.isEmpty()) return@apply
+        val frames = JSONArray()
+        s.widthKeys.forEach { frames.put(JSONObject().put("at", it.atUs).put("value", it.value.toDouble()).put("easing", "Linear")) }
+        put("stroke_width", JSONObject().put("keyframes", frames))
+    }
 
 internal fun shapeFromJson(json: JSONObject?): UiShape? {
     if (json == null) return null
@@ -106,6 +130,16 @@ internal fun shapeFromJson(json: JSONObject?): UiShape? {
         fill = colorFromJson(json.optJSONArray("fill")),
         stroke = colorFromJson(stroke?.optJSONArray("color")),
         strokeWidth = stroke?.optDouble("width", 0.04)?.toFloat() ?: 0.04f,
+        widthKeys = json.optJSONObject("stroke_width")?.getJSONArray("keyframes").let { array ->
+            List(array?.length() ?: 0) { i ->
+                val k = array!!.getJSONObject(i)
+                ProgressKey(k.getLong("at"), k.getDouble("value").toFloat())
+            }
+        },
+        cap = json.optString("cap", "Round"),
+        join = json.optString("join", "Round"),
+        startEnd = json.optString("start_end", "None"),
+        endEnd = json.optString("end_end", "None"),
     )
 }
 
@@ -115,7 +149,7 @@ fun ShapeIcon(path: String, modifier: Modifier = Modifier) {
     val outline = remember(path) { PathParser().parsePathString(path).toPath() }
     Canvas(modifier) {
         scale(size.width / 100f, size.height / 100f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
-            drawPath(outline, color)
+            if (path.endsWith("Z")) drawPath(outline, color) else drawPath(outline, color, style = androidx.compose.ui.graphics.drawscope.Stroke(12f))
         }
     }
 }

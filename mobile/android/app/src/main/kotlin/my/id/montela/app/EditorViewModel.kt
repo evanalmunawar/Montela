@@ -631,7 +631,11 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     /** Tambah klip bentuk vektor di playhead, di baris bentuk yang kosong atau baris baru. */
-    fun addShape(preset: ShapePreset) = addShapeClip(UiShape(preset.path, stretch = preset.stretch))
+    fun addShape(preset: ShapePreset) = addShapeClip(
+        UiShape(preset.path, stretch = preset.stretch).let {
+            if (preset.line) it.copy(fill = null, stroke = 0xFFFFFFFF.toInt()) else it
+        },
+    )
 
     /** [x], [y]: geser dari tengah kanvas, dalam pixel output. */
     fun addShapeClip(shape: UiShape, x: Double = 0.0, y: Double = 0.0) {
@@ -1588,6 +1592,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         animIn = null,
         textAnim = clip.textAnim?.shifted(offset, clip.durationUs),
         style = clip.style?.shifted(offset),
+        shape = clip.shape?.let { val w = it.width.shifted(offset); it.copy(strokeWidth = w.value, widthKeys = w.keys) },
     )
 
     /** [ripple]: klip yang menempel di belakang ikut maju menutup celah. */
