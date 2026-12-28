@@ -17,6 +17,23 @@ pub enum FillKind {
     Radial,
     /// Berputar mengelilingi pusat.
     Sweep,
+    /// Diisi foto/video (khusus teks dan bentuk).
+    Media,
+}
+
+/// Foto/video pengisi. Selalu menutupi seluruh bidang (cover), jadi tetap pas
+/// walau ukuran klipnya diubah.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FillMedia {
+    pub source_id: String,
+    /// Posisi awal di video pengisi (dipakai setelah klip dipotong).
+    #[serde(default)]
+    pub start_at: TimeUs,
+    /// Pembesaran di atas ukuran pas, >= 1.
+    pub zoom: AnimatedValue<f64>,
+    /// Bagian berlebih yang ditampilkan: 0 = kiri/atas, 0.5 = tengah, 1 = kanan/bawah.
+    pub x: AnimatedValue<f64>,
+    pub y: AnimatedValue<f64>,
 }
 
 /// Titik warna gradasi; `pos` 0..1, channel warna 0..255.
@@ -36,6 +53,8 @@ pub struct Fill {
     /// Derajat: arah gradasi lurus, atau titik mulai gradasi putar.
     pub angle: AnimatedValue<f64>,
     pub opacity: AnimatedValue<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<FillMedia>,
 }
 
 const STEPS: usize = 256;
@@ -70,7 +89,7 @@ fn ramp(fill: &Fill, time: TimeUs) -> [[f32; 4]; STEPS] {
 }
 
 /// Kotak pembatas pixel yang terlihat: (kiri, atas, lebar, tinggi).
-fn bounds(frame: &Frame) -> (f32, f32, f32, f32) {
+pub fn bounds(frame: &Frame) -> (f32, f32, f32, f32) {
     let width = frame.dimensions.width as usize;
     let (mut left, mut top, mut right, mut bottom) = (usize::MAX, usize::MAX, 0, 0);
     for (i, pixel) in frame.rgba.as_chunks::<4>().0.iter().enumerate() {
@@ -86,6 +105,51 @@ fn bounds(frame: &Frame) -> (f32, f32, f32, f32) {
     (left as f32, top as f32, (right - left) as f32, (bottom - top) as f32)
 }
 
+/// Ukuran decode (relatif ke asli) yang cukup untuk menutupi `area`.
+pub fn cover_scale(media: (u32, u32), area: (f32, f32), zoom: f32) -> f32 {
+    (area.0 / media.0.max(1) as f32).max(area.1 / media.1.max(1) as f32) * zoom.max(1.0)
+}
+
+/// Isi bagian terlihat `frame` dengan `source`; bentuknya (alpha) tetap.
+pub fn apply_media_fill(frame: &mut Frame, source: &Frame, fill: &Fill, time: TimeUs) {
+    let Some(media) = &fill.media else { return };
+    let value = |v: &AnimatedValue<f64>, or: f64| v.value_at(time).unwrap_or(or) as f32;
+    let opacity = value(&fill.opacity, 1.0).clamp(0.0, 1.0);
+    let zoom = value(&media.zoom, 1.0).max(1.0);
+    let (pan_x, pan_y) = (value(&media.x, 0.5).clamp(0.0, 1.0), value(&media.y, 0.5).clamp(0.0, 1.0));
+    let (left, top, w, h) = bounds(frame);
+    let (sw, sh) = (source.dimensions.width as usize, source.dimensions.height as usize);
+    if sw == 0 || sh == 0 {
+        return;
+    }
+    let scale = cover_scale((sw as u32, sh as u32), (w, h), zoom);
+    let origin_x = left - (sw as f32 * scale - w) * pan_x;
+    let origin_y = top - (sh as f32 * scale - h) * pan_y;
+    let width = frame.dimensions.width as usize;
+
+    frame.rgba.par_chunks_mut(width * 4).enumerate().for_each(|(y, row)| {
+        let v = ((y as f32 + 0.5 - origin_y) / scale - 0.5).clamp(0.0, (sh - 1) as f32);
+        let (v0, fv) = (v as usize, v.fract());
+        let v1 = (v0 + 1).min(sh - 1);
+        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if pixel[3] == 0 {
+                continue;
+            }
+            let u = ((x as f32 + 0.5 - origin_x) / scale - 0.5).clamp(0.0, (sw - 1) as f32);
+            let (u0, fu) = (u as usize, u.fract());
+            let u1 = (u0 + 1).min(sw - 1);
+            let at = |x: usize, y: usize, c: usize| source.rgba[(y * sw + x) * 4 + c] as f32;
+            let sample: [f32; 4] = std::array::from_fn(|c| {
+                let upper = at(u0, v0, c) + (at(u1, v0, c) - at(u0, v0, c)) * fu;
+                let lower = at(u0, v1, c) + (at(u1, v1, c) - at(u0, v1, c)) * fu;
+                upper + (lower - upper) * fv
+            });
+            let alpha = pixel[3] as f32 * sample[3] / 255.0 * opacity;
+            *pixel = [sample[0].round() as u8, sample[1].round() as u8, sample[2].round() as u8, alpha.round() as u8];
+        }
+    });
+}
+
 /// `replace`: warna frame diganti dan alpha-nya dikali alpha isi (bentuk/teks).
 /// Kalau tidak, isi dicampur di atas warna asli (video/gambar).
 pub fn apply_fill(frame: &mut Frame, fill: &Fill, time: TimeUs, replace: bool) {
@@ -93,6 +157,10 @@ pub fn apply_fill(frame: &mut Frame, fill: &Fill, time: TimeUs, replace: bool) {
         if replace {
             frame.rgba.par_chunks_mut(4).for_each(|p| p[3] = 0);
         }
+        return;
+    }
+    // Media butuh decoder; diurus compositor lewat `apply_media_fill`.
+    if fill.kind == FillKind::Media {
         return;
     }
     let opacity = fill.opacity.value_at(time).unwrap_or(1.0).clamp(0.0, 1.0) as f32;
@@ -122,7 +190,7 @@ pub fn apply_fill(frame: &mut Frame, fill: &Fill, time: TimeUs, replace: bool) {
                 FillKind::Linear => (dx * cos + dy * sin) / along + 0.5,
                 FillKind::Radial => dx.hypot(dy) / radius,
                 FillKind::Sweep => ((dy.atan2(dx) - angle) / std::f32::consts::TAU).rem_euclid(1.0),
-                FillKind::Solid | FillKind::None => 0.0,
+                FillKind::Solid | FillKind::None | FillKind::Media => 0.0,
             };
             let [r, g, b, a] = colors[(t.clamp(0.0, 1.0) * (STEPS - 1) as f32) as usize];
             let strength = a * opacity;
@@ -153,6 +221,7 @@ mod tests {
             stops: vec![stop(0.0, 255.0, 0.0), stop(1.0, 0.0, 255.0)],
             angle: AnimatedValue::constant(0.0),
             opacity: AnimatedValue::constant(opacity),
+            media: None,
         }
     }
 
@@ -171,6 +240,23 @@ mod tests {
         assert!(frame.rgba[36] < 50 && frame.rgba[38] > 200);
         apply_fill(&mut frame, &fill(FillKind::None, 1.0), 0, true);
         assert!(frame.rgba.chunks(4).all(|p| p[3] == 0));
+    }
+
+    #[test]
+    fn media_covers_shape_and_pans() {
+        let c = AnimatedValue::constant;
+        // Sumber 2x1 (merah, biru) menutupi bidang 10x1.
+        let source = Frame { dimensions: Dimensions { width: 2, height: 1 }, rgba: vec![255, 0, 0, 255, 0, 0, 255, 255] };
+        let mut media = fill(FillKind::Media, 1.0);
+        media.media = Some(FillMedia { source_id: "m".into(), start_at: 0, zoom: c(2.0), x: c(0.0), y: c(0.5) });
+        let mut left = gray();
+        apply_media_fill(&mut left, &source, &media, 0);
+        assert_eq!(left.rgba[3], 0);
+        assert!(left.rgba[4] > 200);
+        media.media.as_mut().unwrap().x = c(1.0);
+        let mut right = gray();
+        apply_media_fill(&mut right, &source, &media, 0);
+        assert!(right.rgba[6] > 100 && right.rgba[6] > left.rgba[6]);
     }
 
     #[test]

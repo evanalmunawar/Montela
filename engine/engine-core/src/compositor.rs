@@ -27,7 +27,7 @@ use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::shape::render_shape_layer_at;
 use std::sync::Mutex;
 
-use crate::fill::{apply_fill, Fill};
+use crate::fill::{apply_fill, apply_media_fill, bounds, cover_scale, Fill, FillKind};
 use crate::layer_style::apply_layer_style;
 use crate::media::text::{font_generation, render_text_layer_at};
 use crate::timeline::{Background, BlendMode, Framing, Clip, Project, ShapeLayer, TextLayer, TimeUs, Transform};
@@ -272,9 +272,9 @@ fn render_clip_frame(
             let mut small = text_layer.clone();
             small.font_size *= preview_scale;
             decoded_scale = preview_scale;
-            filled_text(&small, size, clip.fill.as_ref(), clip.relative_time(position))?
+            filled_text(&small, size, clip.fill.as_ref(), clip.relative_time(position), resolver)?
         } else {
-            filled_text(text_layer, output_size, clip.fill.as_ref(), clip.relative_time(position))?
+            filled_text(text_layer, output_size, clip.fill.as_ref(), clip.relative_time(position), resolver)?
         }
     } else if let Some(shape) = &clip.shape {
         // Semua ukuran bentuk relatif terhadap kanvas, jadi preview tinggal digambar kecil.
@@ -285,7 +285,7 @@ fn render_clip_frame(
         } else {
             output_size
         };
-        filled_shape(shape, size, clip.fill.as_ref(), clip.relative_time(position))?
+        filled_shape(shape, size, clip.fill.as_ref(), clip.relative_time(position), resolver)?
     } else {
         let decoder = resolver
             .resolve(&clip.source_id)
@@ -417,14 +417,56 @@ fn shape_frame(layer: &ShapeLayer, size: Dimensions, time: TimeUs) -> Result<Fra
     cached(&CACHE, layer, size, || render_shape_layer_at(layer, size, time))
 }
 
-fn filled_text(layer: &TextLayer, size: Dimensions, fill: Option<&Fill>, time: TimeUs) -> Result<Frame, CompositeError> {
+/// Isi teks/bentuk: warna, gradasi, atau foto/video.
+fn paint(frame: &mut Frame, fill: &Fill, time: TimeUs, resolver: &mut dyn SourceResolver) -> Result<(), CompositeError> {
+    if fill.kind != FillKind::Media {
+        apply_fill(frame, fill, time, true);
+        return Ok(());
+    }
+    // Sumber hilang: warna aslinya dibiarkan, preview tetap jalan.
+    let Some(media) = &fill.media else { return Ok(()) };
+    let Some(decoder) = resolver.resolve(&media.source_id) else { return Ok(()) };
+    let metadata = decoder.metadata().map_err(CompositeError::Decode)?;
+    let (_, _, w, h) = bounds(frame);
+    let zoom = media.zoom.value_at(time).unwrap_or(1.0) as f32;
+    let factor = cover_scale((metadata.dimensions.width, metadata.dimensions.height), (w, h), zoom).min(1.0);
+    // Video pengisi diulang kalau lebih pendek dari klipnya.
+    let position = match metadata.duration {
+        Some(duration) if duration > 0 => (media.start_at + time) % duration,
+        _ => 0,
+    };
+    let (source, _) = decoder.decode_at_scaled(position, factor as f64).map_err(CompositeError::Decode)?;
+    apply_media_fill(frame, &source, fill, time);
+    Ok(())
+}
+
+/// Ukuran bidang yang diisi (lebar, tinggi) pada kanvas penuh; dipakai layar crop.
+pub fn content_size(clip: &Clip, canvas: Dimensions, time: TimeUs) -> Result<(u32, u32), CompositeError> {
+    let frame = if let Some(text) = &clip.text {
+        text_frame(&TextLayer { background: None, ..text.clone() }, canvas, time)?
+    } else if let Some(shape) = &clip.shape {
+        shape_frame(&ShapeLayer { fill: Some([255; 4]), stroke: None, ..shape.clone() }, canvas, time)?
+    } else {
+        return Ok((canvas.width, canvas.height));
+    };
+    let (_, _, w, h) = bounds(&frame);
+    Ok((w as u32, h as u32))
+}
+
+fn filled_text(
+    layer: &TextLayer,
+    size: Dimensions,
+    fill: Option<&Fill>,
+    time: TimeUs,
+    resolver: &mut dyn SourceResolver,
+) -> Result<Frame, CompositeError> {
     let Some(fill) = fill else {
         return text_frame(layer, size, time);
     };
     // Huruf diisi sendiri; kotak latarnya tetap berwarna asli.
     let glyphs = TextLayer { background: None, ..layer.clone() };
     let mut frame = text_frame(&glyphs, size, time)?;
-    apply_fill(&mut frame, fill, time, true);
+    paint(&mut frame, fill, time, resolver)?;
     if layer.background.is_none() {
         return Ok(frame);
     }
@@ -435,14 +477,20 @@ fn filled_text(layer: &TextLayer, size: Dimensions, fill: Option<&Fill>, time: T
     Ok(result)
 }
 
-fn filled_shape(layer: &ShapeLayer, size: Dimensions, fill: Option<&Fill>, time: TimeUs) -> Result<Frame, CompositeError> {
+fn filled_shape(
+    layer: &ShapeLayer,
+    size: Dimensions,
+    fill: Option<&Fill>,
+    time: TimeUs,
+    resolver: &mut dyn SourceResolver,
+) -> Result<Frame, CompositeError> {
     let Some(fill) = fill else {
         return shape_frame(layer, size, time);
     };
     // Bidang diisi dulu, garisnya digambar di atasnya dengan warnanya sendiri.
     let area = ShapeLayer { fill: Some([255, 255, 255, 255]), stroke: None, ..layer.clone() };
     let mut frame = shape_frame(&area, size, time)?;
-    apply_fill(&mut frame, fill, time, true);
+    paint(&mut frame, fill, time, resolver)?;
     if layer.stroke.is_some() {
         let line = ShapeLayer { fill: None, ..layer.clone() };
         blend_onto(&mut frame, &shape_frame(&line, size, time)?, 0.0, 0.0, BlendMode::Normal);

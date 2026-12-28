@@ -80,22 +80,46 @@ data class UiColor(val r: UiParam, val g: UiParam, val b: UiParam, val a: UiPara
 
 data class UiStop(val pos: UiParam, val color: UiColor)
 
-/** [kind]: "None" / "Solid" / "Linear" / "Radial" / "Sweep" (`FillKind` Rust). */
+/** Foto/video pengisi; [x]/[y] 0..1 = bagian berlebih yang ditampilkan (0.5 = tengah). */
+data class UiFillMedia(
+    val sourceId: String,
+    val startUs: Long = 0L,
+    val zoom: UiParam = UiParam(1f),
+    val x: UiParam = UiParam(0.5f),
+    val y: UiParam = UiParam(0.5f),
+) {
+    val params get() = listOf(zoom, x, y)
+
+    fun map(change: (UiParam) -> UiParam) = copy(zoom = change(zoom), x = change(x), y = change(y))
+}
+
+/** [kind]: "None" / "Solid" / "Linear" / "Radial" / "Sweep" / "Media" (`FillKind` Rust). */
 data class UiFill(
     val kind: String,
     val stops: List<UiStop>,
     /** Derajat. */
     val angle: UiParam = UiParam(0f),
     val opacity: UiParam = UiParam(1f),
+    val media: UiFillMedia? = null,
 ) {
-    private val params get() = stops.flatMap { listOf(it.pos) + it.color.params } + angle + opacity
+    private val params
+        get() = stops.flatMap { listOf(it.pos) + it.color.params } + angle + opacity + media?.params.orEmpty()
 
     val keyTimes get() = params.flatMap { p -> p.keys.map { it.atUs } }.distinct().sorted()
 
-    fun mapParams(change: (UiParam) -> UiParam) =
-        UiFill(kind, stops.map { UiStop(change(it.pos), it.color.map(change)) }, change(angle), change(opacity))
+    fun mapParams(change: (UiParam) -> UiParam) = UiFill(
+        kind,
+        stops.map { UiStop(change(it.pos), it.color.map(change)) },
+        change(angle),
+        change(opacity),
+        media?.map(change),
+    )
 
-    fun shifted(offsetUs: Long) = mapParams { it.shifted(offsetUs) }
+    /** Untuk bagian kanan klip yang dipotong: video pengisi ikut lanjut. */
+    fun shifted(offsetUs: Long): UiFill {
+        val moved = mapParams { it.shifted(offsetUs) }
+        return moved.copy(media = moved.media?.let { it.copy(startUs = it.startUs + offsetUs) })
+    }
 
     fun curveAt(atUs: Long): Curve =
         params.firstNotNullOfOrNull { p -> p.keys.find { it.atUs == atUs }?.curve } ?: Curve.LINEAR
@@ -123,7 +147,15 @@ internal fun fillToEngine(fill: UiFill): JSONObject {
                 .put("b", curve(it.color.b)).put("a", curve(it.color.a)),
         )
     }
-    return JSONObject().put("kind", fill.kind).put("stops", stops).put("angle", curve(fill.angle)).put("opacity", curve(fill.opacity))
+    val json = JSONObject().put("kind", fill.kind).put("stops", stops).put("angle", curve(fill.angle)).put("opacity", curve(fill.opacity))
+    fill.media?.let {
+        json.put(
+            "media",
+            JSONObject().put("source_id", it.sourceId).put("start_at", it.startUs)
+                .put("zoom", curve(it.zoom)).put("x", curve(it.x)).put("y", curve(it.y)),
+        )
+    }
+    return json
 }
 
 /** Disimpan di proyek supaya bisa diedit lagi. */
@@ -136,7 +168,15 @@ internal fun fillToJson(fill: UiFill): JSONObject {
                 .put("b", param(it.color.b)).put("a", param(it.color.a)),
         )
     }
-    return JSONObject().put("kind", fill.kind).put("stops", stops).put("angle", param(fill.angle)).put("opacity", param(fill.opacity))
+    val json = JSONObject().put("kind", fill.kind).put("stops", stops).put("angle", param(fill.angle)).put("opacity", param(fill.opacity))
+    fill.media?.let {
+        json.put(
+            "media",
+            JSONObject().put("sourceId", it.sourceId).put("startUs", it.startUs)
+                .put("zoom", param(it.zoom)).put("x", param(it.x)).put("y", param(it.y)),
+        )
+    }
+    return json
 }
 
 internal fun fillFromJson(json: JSONObject?): UiFill? {
@@ -148,7 +188,16 @@ internal fun fillFromJson(json: JSONObject?): UiFill? {
         fun channel(name: String) = param(s.getJSONObject(name))
         UiStop(channel("pos"), UiColor(channel("r"), channel("g"), channel("b"), channel("a")))
     }
-    return UiFill(json.getString("kind"), stops, param(json.getJSONObject("angle")), param(json.getJSONObject("opacity")))
+    val media = json.optJSONObject("media")?.let {
+        UiFillMedia(
+            it.getString("sourceId"),
+            it.getLong("startUs"),
+            param(it.getJSONObject("zoom")),
+            param(it.getJSONObject("x")),
+            param(it.getJSONObject("y")),
+        )
+    }
+    return UiFill(json.getString("kind"), stops, param(json.getJSONObject("angle")), param(json.getJSONObject("opacity")), media)
 }
 
 private val PALETTE = listOf(
@@ -247,11 +296,11 @@ private val GRADIENTS = listOf("Linear" to "Lurus", "Radial" to "Bulat", "Sweep"
 @Composable
 fun FillPanel(viewModel: EditorViewModel, clip: UiClip) {
     // Bentuk dan teks diganti isinya; video dan gambar diberi lapisan di atasnya.
-    val media = clip.shape == null && clip.text == null
+    val overlay = clip.shape == null && clip.text == null
     val original = clip.shape?.fill ?: clip.text?.color
     val fill = clip.fill ?: when {
         original != null -> UiFill.of("Solid", original)
-        else -> UiFill.of("None", 0xFFFF4D4D.toInt(), if (media) 0.5f else 1f)
+        else -> UiFill.of("None", 0xFFFF4D4D.toInt(), if (overlay) 0.5f else 1f)
     }
     val offset = viewModel.playheadUs - clip.startAtUs
     val inside = offset in 0L..clip.durationUs
@@ -263,12 +312,29 @@ fun FillPanel(viewModel: EditorViewModel, clip: UiClip) {
 
     fun save(next: UiFill) = viewModel.updateSelected {
         // Video/gambar tanpa isi kembali seperti semula.
-        it.copy(fill = next.takeUnless { f -> media && f.kind == "None" })
+        it.copy(fill = next.takeUnless { f -> overlay && f.kind == "None" })
     }
     fun changeStop(i: Int, change: (UiStop) -> UiStop) =
         save(fill.copy(stops = fill.stops.mapIndexed { n, s -> if (n == i) change(s) else s }))
     fun pipette(i: Int) {
         viewModel.pipette = { picked -> changeStop(i) { it.copy(color = it.color.set(local, picked)) } }
+    }
+    val photoPicker = rememberMediaPickerLauncher("image/*") { viewModel.importFillMedia(it, clip.id, fill) }
+    val videoPicker = rememberMediaPickerLauncher("video/*") { viewModel.importFillMedia(it, clip.id, fill) }
+    val filling = fill.media
+    if (filling != null && viewModel.cropping == clip.id) {
+        FillCropDialog(viewModel, clip.id, filling, local, onDismiss = { viewModel.cropping = null }) { zoom, x, y ->
+            save(
+                fill.copy(
+                    media = filling.copy(
+                        zoom = filling.zoom.set(local, zoom),
+                        x = filling.x.set(local, x),
+                        y = filling.y.set(local, y),
+                    ),
+                ),
+            )
+            viewModel.cropping = null
+        }
     }
 
     Column(
@@ -282,9 +348,12 @@ fun FillPanel(viewModel: EditorViewModel, clip: UiClip) {
             FilterChip(selected = fill.kind == "None", onClick = { save(fill.copy(kind = "None")) }, label = { Text("Tanpa") })
             FilterChip(selected = fill.kind == "Solid", onClick = { save(fill.copy(kind = "Solid")) }, label = { Text("Warna") })
             FilterChip(selected = gradient, onClick = { if (!gradient) save(fill.copy(kind = "Linear")) }, label = { Text("Gradasi") })
+            if (!overlay) {
+                FilterChip(selected = fill.kind == "Media", onClick = { save(fill.copy(kind = "Media")) }, label = { Text("Media") })
+            }
         }
         if (fill.kind == "None") return@Column
-        if (media) Text("Lapisan warna di atas video/gambar.", style = MaterialTheme.typography.labelSmall)
+        if (overlay) Text("Lapisan warna di atas video/gambar.", style = MaterialTheme.typography.labelSmall)
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -304,6 +373,27 @@ fun FillPanel(viewModel: EditorViewModel, clip: UiClip) {
         val opacity = fill.opacity.at(local)
         LabeledSlider("Transparansi", opacity, 0f..1f, "${(opacity * 100).roundToInt()}%") {
             save(fill.copy(opacity = fill.opacity.set(local, it)))
+        }
+        if (fill.kind == "Media") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AssistChip(onClick = photoPicker, label = { Text("Pilih foto") })
+                AssistChip(onClick = videoPicker, label = { Text("Pilih video") })
+                if (filling != null) AssistChip(onClick = { viewModel.cropping = clip.id }, label = { Text("Atur crop") })
+            }
+            if (filling == null) {
+                Text("Pilih foto atau video untuk mengisi klip ini.", style = MaterialTheme.typography.labelSmall)
+                return@Column
+            }
+            fun move(change: (UiFillMedia) -> UiFillMedia) = save(fill.copy(media = change(filling)))
+            val zoom = filling.zoom.at(local)
+            LabeledSlider("Zoom", zoom, 1f..5f, "${(zoom * 100).roundToInt()}%") { v ->
+                move { it.copy(zoom = it.zoom.set(local, v)) }
+            }
+            val x = filling.x.at(local)
+            LabeledSlider("Geser X", x, 0f..1f, "${(x * 100).roundToInt()}%") { v -> move { it.copy(x = it.x.set(local, v)) } }
+            val y = filling.y.at(local)
+            LabeledSlider("Geser Y", y, 0f..1f, "${(y * 100).roundToInt()}%") { v -> move { it.copy(y = it.y.set(local, v)) } }
+            return@Column
         }
         if (gradient) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

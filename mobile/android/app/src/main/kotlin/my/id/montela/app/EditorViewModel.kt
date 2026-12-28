@@ -79,6 +79,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     var pipette by mutableStateOf<((Int) -> Unit)?>(null)
     var statusMessage by mutableStateOf<String?>(null)
         private set
+
+    /** Klip yang layar crop isi medianya sedang terbuka. */
+    var cropping by mutableStateOf<String?>(null)
     var isBusy by mutableStateOf(false)
         private set
     val exportProgress: Float? get() = ExportJob.progress
@@ -390,6 +393,39 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 isBusy = false
             }
         }
+    }
+
+    /** Foto/video untuk mengisi teks atau bentuk, lalu layar crop dibuka. */
+    fun importFillMedia(uri: Uri, clipId: String, fill: UiFill) {
+        if (isBusy) return
+        pause()
+        isBusy = true
+        statusMessage = null
+        viewModelScope.launch {
+            try {
+                val media = withContext(Dispatchers.IO) { readAndRegisterMedia(uri) }
+                require(media.kind == MediaKind.IMAGE || media.kind == MediaKind.VIDEO) { "bukan foto atau video" }
+                importedMedia = importedMedia + media
+                updateClip(clipId) { it.copy(fill = fill.copy(kind = "Media", media = UiFillMedia(media.sourceId))) }
+                cropping = clipId
+            } catch (e: Exception) {
+                Log.e(TAG, "Gagal import isi media dari $uri", e)
+                statusMessage = "Gagal import: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    fun mediaOf(sourceId: String) = importedMedia.find { it.sourceId == sourceId }
+
+    /** Lebar/tinggi bidang teks atau bentuk, untuk rasio layar crop. */
+    fun fillRatio(clipId: String, localUs: Long): Float {
+        val start = tracks.flatMap { it.clips }.find { it.id == clipId }?.startAtUs ?: 0L
+        val size = runCatching { engine.fillSize(clipId, start + localUs) }.getOrNull()
+        val width = size?.getOrNull(0)?.toFloat() ?: outputWidth.toFloat()
+        val height = size?.getOrNull(1)?.toFloat() ?: outputHeight.toFloat()
+        return width / height.coerceAtLeast(1f)
     }
 
     private fun readAndRegisterMedia(uri: Uri): ImportedMedia {

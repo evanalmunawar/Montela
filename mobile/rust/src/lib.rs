@@ -29,7 +29,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use montela_engine_core::compositor::Compositor;
+use montela_engine_core::compositor::{content_size, Compositor};
 use montela_engine_core::media::{Dimensions, SourceRegistry};
 use montela_engine_core::timeline::Project;
 
@@ -211,6 +211,18 @@ impl MontelaEngine {
     }
 
     /// Daftarkan file font; mengembalikan nama keluarga untuk `text.font`.
+    /// Ukuran (lebar, tinggi) bidang teks/bentuk sebuah clip, untuk rasio layar crop.
+    pub fn fill_size(&self, clip_id: String, position_us: i64) -> Result<Vec<u32>, MontelaError> {
+        let state = self.inner.lock().unwrap();
+        let clip = state.project.tracks().iter().flat_map(|t| t.clips()).find(|c| c.id == clip_id);
+        let Some(clip) = clip else {
+            return Ok(vec![state.output_size.width, state.output_size.height]);
+        };
+        let time = position_us.saturating_sub(clip.start_at).max(0);
+        let (w, h) = content_size(clip, state.output_size, time).map_err(|e| MontelaError::RenderFailed { detail: format!("{e:?}") })?;
+        Ok(vec![w, h])
+    }
+
     pub fn register_font(&self, bytes: Vec<u8>) -> Result<String, MontelaError> {
         montela_engine_core::media::register_font(bytes)
             .map_err(|e| MontelaError::InvalidProjectJson { detail: format!("{e:?}") })
