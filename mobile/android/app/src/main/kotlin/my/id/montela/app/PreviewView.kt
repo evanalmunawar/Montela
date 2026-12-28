@@ -3,6 +3,7 @@ package my.id.montela.app
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -92,5 +93,28 @@ fun PreviewView(
         } else {
             Text("Memuat preview...", color = Color.White, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+/** Lapisan di atas preview: ketukan mengambil warna pixel di situ. */
+@Composable
+fun PipetteOverlay(bitmap: Bitmap?, modifier: Modifier = Modifier, onPick: (Int?) -> Unit) {
+    val image by rememberUpdatedState(bitmap)
+    val pick by rememberUpdatedState(onPick)
+    Box(
+        modifier = modifier.pointerInput(Unit) {
+            detectTapGestures { at ->
+                pick(
+                    image?.let {
+                        val x = (at.x / size.width * it.width).toInt().coerceIn(0, it.width - 1)
+                        val y = (at.y / size.height * it.height).toInt().coerceIn(0, it.height - 1)
+                        it.getPixel(x, y) or 0xFF000000.toInt()
+                    },
+                )
+            }
+        },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Text("Ketuk warna di preview", color = Color.White, modifier = Modifier.background(Color(0x99000000)))
     }
 }

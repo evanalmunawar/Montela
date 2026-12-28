@@ -311,6 +311,12 @@ fun EditorScreen(viewModel: EditorViewModel) {
                     },
                 )
                 drawing?.let { DrawingOverlay(it, Modifier.matchParentSize()) }
+                viewModel.pipette?.let { pick ->
+                    PipetteOverlay(viewModel.previewBitmap, Modifier.matchParentSize()) { color ->
+                        if (color != null) pick(color)
+                        viewModel.pipette = null
+                    }
+                }
                 }
                 if (viewModel.isBusy) CircularProgressIndicator()
             }

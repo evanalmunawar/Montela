@@ -16,6 +16,7 @@ pub mod compositor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod export;
 pub mod effects;
+pub mod fill;
 pub mod keyframe;
 pub mod layer_style;
 pub mod mask;

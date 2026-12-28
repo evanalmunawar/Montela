@@ -157,7 +157,6 @@ fun TextStylePanel(
         LabeledSlider("Jarak huruf", text.spacing, -0.05f..0.4f, percent(text.spacing)) { v ->
             onChange { it.copy(spacing = v) }
         }
-        ColorRow("Warna", text.color, allowNone = false) { c -> if (c != null) onChange { it.copy(color = c) } }
         ColorRow("Latar", text.background, allowNone = true, colors = BACKGROUNDS) { c ->
             onChange { it.copy(background = c) }
         }
@@ -176,7 +175,6 @@ fun ShapePanel(shape: UiShape, onChange: ((UiShape) -> UiShape) -> Unit) {
                 }
             }
         }
-        ColorRow("Isi", shape.fill, allowNone = true) { c -> onChange { it.copy(fill = c) } }
         LabeledSlider("Ukuran", shape.size, minOf(0.03f, shape.size)..maxOf(1.5f, shape.size), percent(shape.size)) { v -> onChange { it.copy(size = v) } }
         LabeledSlider("Lebar", shape.stretch, minOf(0.2f, shape.stretch)..maxOf(6f, shape.stretch), percent(shape.stretch)) { v -> onChange { it.copy(stretch = v) } }
         LabeledSlider("Putar", shape.rotation, -180f..180f, "${shape.rotation.roundToInt()}°") { v ->

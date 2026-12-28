@@ -38,6 +38,7 @@ enum class StylePart(val label: String) {
     ANIMATION("Animasi"),
     EFFECTS("Efek dan filter"),
     LAYER("Border dan bayangan"),
+    FILL("Warna dan isi"),
     BLEND("Blending"),
     CHROMA("Chroma key"),
     TEXT("Gaya teks");
@@ -66,6 +67,7 @@ enum class StylePart(val label: String) {
         )
         EFFECTS -> to.copy(effects = from.effects)
         LAYER -> to.copy(style = from.style)
+        FILL -> to.copy(fill = from.fill)
         BLEND -> to.copy(blend = from.blend)
         CHROMA -> to.copy(chroma = from.chroma)
         TEXT -> from.text?.let { style -> to.copy(text = style.copy(content = to.text!!.content)) } ?: to

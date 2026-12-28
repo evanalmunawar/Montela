@@ -385,6 +385,9 @@ pub struct Clip {
     /// Border dan bayangan.
     #[serde(default)]
     pub style: Option<crate::layer_style::LayerStyle>,
+    /// Isi warna/gradasi.
+    #[serde(default)]
+    pub fill: Option<crate::fill::Fill>,
     pub id: Id,
     /// ID ke source media (file video/audio) yang direferensikan clip ini.
     pub source_id: Id,
@@ -535,6 +538,7 @@ impl Clip {
             blend: BlendMode::Normal,
             chroma: None,
             style: None,
+            fill: None,
             id: id.into(),
             source_id: source_id.into(),
             start_at,

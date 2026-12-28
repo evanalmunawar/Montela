@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FilterNone
+import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -116,6 +117,7 @@ fun ToolDock(
             add(Tool(Icons.Filled.OpenWith, "Gerak") { onPanel("gerak") })
             add(Tool(Icons.Filled.AutoAwesome, "Animasi") { onPanel("animasi") })
             add(Tool(Icons.Filled.Layers, "Opacity & Blend") { onPanel("campur") })
+            add(Tool(Icons.Filled.FormatColorFill, "Warna & Isi") { onPanel("warna") })
             add(Tool(Icons.Filled.FilterNone, "Border & Bayangan") { onPanel("garis") })
         }
         add(Tool(Icons.Filled.ContentCopy, "Duplikat") { viewModel.duplicateClip(clip.id) })
@@ -128,6 +130,7 @@ fun ToolDock(
         panel == "animasi" && track.kind != MediaKind.AUDIO -> "Animasi"
         panel == "campur" && track.kind != MediaKind.AUDIO -> "Opacity & Blending"
         panel == "garis" && track.kind != MediaKind.AUDIO -> "Border & Bayangan"
+        panel == "warna" && track.kind != MediaKind.AUDIO -> "Warna & Isi"
         panel == "bentuk" && shape != null -> "Bentuk"
         panel == "stroke" && shape != null -> "Stroke"
         panel == "kecepatan" && timed -> "Kecepatan"
@@ -168,6 +171,7 @@ fun ToolDock(
             "animasi" -> AnimPanel(viewModel, clip)
             "campur" -> BlendPanel(viewModel, clip)
             "garis" -> LayerStylePanel(viewModel, clip)
+            "warna" -> FillPanel(viewModel, clip)
             "bentuk" -> if (shape != null) ShapePanel(shape, viewModel::updateShape)
             "stroke" -> StrokePanel(viewModel, clip)
             "kecepatan" -> SpeedPanel(clip, viewModel::setSpeed)

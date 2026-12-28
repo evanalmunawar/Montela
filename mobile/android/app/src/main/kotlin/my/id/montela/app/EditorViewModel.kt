@@ -73,6 +73,9 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     var playheadUs by mutableStateOf(0L)
         private set
     var previewBitmap by mutableStateOf<Bitmap?>(null)
+
+    /** Kalau ada, ketukan berikutnya di preview mengambil warnanya. */
+    var pipette by mutableStateOf<((Int) -> Unit)?>(null)
         private set
     var statusMessage by mutableStateOf<String?>(null)
         private set
@@ -849,7 +852,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
 
     /** Gaya teks siap pakai: border dan bayangan lama ikut diganti. */
     fun applyTextPreset(change: (UiText) -> UiText) {
-        updateSelected { clip -> clip.text?.let { clip.copy(text = change(it), style = null).liftTextStyle() } ?: clip }
+        updateSelected { clip -> clip.text?.let { clip.copy(text = change(it), style = null, fill = null).liftTextStyle() } ?: clip }
     }
 
     fun selectClip(clipId: String?) {
@@ -1531,6 +1534,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                     blend = clip.blend,
                     chroma = clip.chroma,
                     style = clip.style?.mapParams { UiParam(it.at(offset)) },
+                    fill = clip.fill?.mapParams { UiParam(it.at(offset)) },
                 )
                 val parts = when (offset) {
                     0L -> listOf(still, clip.copy(startAtUs = at + length))
@@ -1592,6 +1596,7 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
         animIn = null,
         textAnim = clip.textAnim?.shifted(offset, clip.durationUs),
         style = clip.style?.shifted(offset),
+        fill = clip.fill?.shifted(offset),
         shape = clip.shape?.let { val w = it.width.shifted(offset); it.copy(strokeWidth = w.value, widthKeys = w.keys) },
     )
 
@@ -1729,6 +1734,10 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
                 clip.style?.let {
                     clipJson.put("style", styleToEngine(it))
                     clipJson.put("ui_style", styleToJson(it))
+                }
+                clip.fill?.let {
+                    clipJson.put("fill", fillToEngine(it))
+                    clipJson.put("ui_fill", fillToJson(it))
                 }
                 clip.text?.let { text ->
                     val json = textToJson(text)
