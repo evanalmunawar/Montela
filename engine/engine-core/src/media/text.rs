@@ -352,7 +352,7 @@ mod tests {
     fn visible(layer: &TextLayer, time: i64) -> usize {
         let size = Dimensions { width: 200, height: 60 };
         let frame = render_text_layer_at(layer, size, time).unwrap();
-        frame.rgba.chunks_exact(4).filter(|p| p[3] > 0).count()
+        frame.rgba.chunks(4).filter(|p| p[3] > 0).count()
     }
 
     #[test]

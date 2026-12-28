@@ -13,7 +13,6 @@
 //! untuk kenyamanan di native/desktop/testing, dan hanya melakukan
 //! `fs::read` lalu delegasi ke `from_bytes`.
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 

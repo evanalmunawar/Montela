@@ -161,7 +161,7 @@ mod tests {
         };
         let size = Dimensions { width: 100, height: 100 };
         let count = |layer: &ShapeLayer| {
-            render_shape_layer(layer, size).unwrap().rgba.chunks_exact(4).filter(|p| p[3] > 0).count()
+            render_shape_layer(layer, size).unwrap().rgba.chunks(4).filter(|p| p[3] > 0).count()
         };
         let plain = count(&layer);
         for end in [LineEnd::Arrow, LineEnd::Circle, LineEnd::Square, LineEnd::Diamond, LineEnd::Bar] {
