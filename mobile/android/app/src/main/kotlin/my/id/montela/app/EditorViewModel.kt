@@ -73,10 +73,10 @@ class EditorViewModel(private val appContext: Context) : ViewModel() {
     var playheadUs by mutableStateOf(0L)
         private set
     var previewBitmap by mutableStateOf<Bitmap?>(null)
+        private set
 
     /** Kalau ada, ketukan berikutnya di preview mengambil warnanya. */
     var pipette by mutableStateOf<((Int) -> Unit)?>(null)
-        private set
     var statusMessage by mutableStateOf<String?>(null)
         private set
     var isBusy by mutableStateOf(false)
