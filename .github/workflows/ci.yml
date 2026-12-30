@@ -54,7 +54,8 @@ jobs:
         with:
           workspaces: engine
       - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+        run: command -v wasm-pack || curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+        shell: bash
       # Pakai wasm-pack (bukan cuma `cargo build --target wasm32-unknown-unknown`)
       # supaya binding wasm-bindgen (wasm_api.rs) benar-benar di-generate jadi
       # .js/.d.ts, bukan cuma dicek bisa dikompilasi -- ini jalur yang sama
@@ -76,7 +77,8 @@ jobs:
         with:
           workspaces: engine
       - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+        run: command -v wasm-pack || curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+        shell: bash
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -732,7 +734,8 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Install wasm-pack
         shell: bash
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+        run: command -v wasm-pack || curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+        shell: bash
       - working-directory: web
         run: npm ci
       - working-directory: web
