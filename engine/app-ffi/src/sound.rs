@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use montela_engine_core::audio_mixer::{mixdown, AudioSourceResolver};
-use montela_engine_core::media::{AudioData, AudioDecoder, AudioError, AudioMetadata};
+use montela_engine_core::media::{AudioData, AudioDecoder, AudioError, AudioMetadata, Dimensions};
 use montela_engine_core::timeline::Project;
 
 use crate::output::Playback;
@@ -15,6 +15,10 @@ use crate::output::Playback;
 pub struct Snapshot {
     /// Baris video sudah disalin jadi baris suara.
     pub project: Project,
+    pub output: Dimensions,
+    /// Semua media proyek (untuk render).
+    pub media: Vec<(String, PathBuf)>,
+    /// Media yang dipakai klip (untuk suara).
     pub sources: Vec<(String, PathBuf)>,
 }
 

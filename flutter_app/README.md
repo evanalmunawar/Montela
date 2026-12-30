@@ -9,5 +9,6 @@ membuatnya dengan `flutter create` lalu menyalin library Rust dan FFmpeg (job
 `flutter-*` di `.github/workflows/ci.yml`). Android minimal versi 8 (API 26).
 
 Sudah ada: daftar proyek, impor video/gambar, timeline (geser, pilih, pindah,
-pangkas, potong, hapus, undo), preview dan putar dengan suara. Belum ada:
-ekspor.
+pangkas, potong, hapus, undo), preview dan putar dengan suara, ekspor MP4
+(desktop: `Videos/Montela`, Android: galeri `Movies/Montela`). Paket yang
+menyertakan x264 mengikuti lisensi GPL.

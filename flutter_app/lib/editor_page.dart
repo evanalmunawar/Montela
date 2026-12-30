@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'core.dart';
+import 'export_dialog.dart';
 import 'project.dart';
 import 'timeline.dart';
 
@@ -174,6 +175,11 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
     _ticker.start();
   }
 
+  Future<void> _export() async {
+    _stop();
+    await exportProject(context, _core, _project.name);
+  }
+
   Future<void> _import() async {
     _stop();
     const media = XTypeGroup(
@@ -273,7 +279,11 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
               Text('${_clock(_playhead)} / ${_clock(project.duration)}'),
               const SizedBox(width: 12),
               Expanded(child: Text(project.name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end)),
-              const SizedBox(width: 12),
+              IconButton(
+                tooltip: 'Ekspor',
+                onPressed: project.duration == 0 ? null : _export,
+                icon: const Icon(Icons.ios_share),
+              ),
             ]),
             Expanded(
               flex: 2,

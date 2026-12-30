@@ -10,6 +10,7 @@ name = "montela_app"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+dirs = "6"
 montela-editor-core = { path = "../editor-core" }
 montela-engine-core = { path = "../engine-core" }
 serde = { version = "1", features = ["derive"] }

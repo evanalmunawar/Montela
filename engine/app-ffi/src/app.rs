@@ -45,6 +45,8 @@ struct Manifest {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
+    /// Folder Video milik pengguna (desktop).
+    VideosDir,
     /// Daftar proyek di folder `root`.
     List {
         root: PathBuf,
@@ -236,13 +238,20 @@ impl OpenProject {
                 .iter()
                 .any(|t| t.clips.iter().any(|c| c.source_id == id))
         };
+        let path_of = |m: &Media| (m.source_id.clone(), source_path(&self.dir, m));
         let sources = self
             .media
             .iter()
             .filter(|m| m.kind != "IMAGE" && used(&m.source_id))
-            .map(|m| (m.source_id.clone(), source_path(&self.dir, m)))
+            .map(path_of)
             .collect();
-        Ok(Snapshot { project, sources })
+        let media = self.media.iter().map(path_of).collect();
+        Ok(Snapshot {
+            project,
+            output: self.output,
+            media,
+            sources,
+        })
     }
 
     /// Salin file ke proyek lalu taruh di ujung timeline.
@@ -339,6 +348,7 @@ impl OpenProject {
     fn run(&mut self, command: Command) -> Result<Option<String>, String> {
         let selected = match command {
             Command::State
+            | Command::VideosDir
             | Command::Open { .. }
             | Command::List { .. }
             | Command::Create { .. }
@@ -505,6 +515,10 @@ impl App {
     fn try_call(&mut self, request: &str) -> Result<Value, String> {
         let command: Command = serde_json::from_str(request).map_err(text)?;
         match &command {
+            Command::VideosDir => {
+                let dir = dirs::video_dir().or_else(|| dirs::home_dir().map(|h| h.join("Videos")));
+                return Ok(json!({"path": dir.ok_or("folder Video tidak ditemukan")?}));
+            }
             Command::List { root } => return Ok(json!({"projects": list_projects(root)})),
             Command::Rename { root, id, name } => {
                 let dir = project_dir(root, id)?;

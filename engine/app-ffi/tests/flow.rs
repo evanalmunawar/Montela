@@ -1,6 +1,8 @@
 //! Alur yang dipakai UI: buka, impor, belah, render, buka lagi.
 
-use montela_app::{App, Sound};
+use montela_app::App;
+#[cfg(feature = "ffmpeg")]
+use montela_app::{Exporter, Sound};
 use serde_json::{json, Value};
 
 fn call(app: &mut App, request: Value) -> Value {
@@ -132,6 +134,48 @@ fn mix_has_sound_from_video() {
         .expect("harus ada suara");
     assert!(mix.len() > 48_000, "{}", mix.len());
     assert!(mix.iter().any(|s| s.abs() > 0.05));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(feature = "ffmpeg")]
+#[test]
+fn export_and_cancel() {
+    let dir = folder("ekspor");
+    let file = dir.join("merah.png");
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 0, 0, 255]))
+        .save(&file)
+        .unwrap();
+    let mut app = App::default();
+    call(&mut app, json!({"cmd": "open", "dir": dir.join("proyek")}));
+    call(
+        &mut app,
+        json!({"cmd": "import", "path": file, "name": "merah.png"}),
+    );
+    let exporter = Exporter::default();
+    let request =
+        json!({"dir": dir.join("hasil"), "name": "Uji: 1/2", "short_side": 270, "fps": 10})
+            .to_string();
+    let run =
+        || -> Value { serde_json::from_str(&exporter.call(app.snapshot(), &request)).unwrap() };
+
+    let first = run();
+    let path = std::path::PathBuf::from(first["path"].as_str().expect("harus ada path"));
+    assert_eq!(path.file_name().unwrap(), "Uji_ 1_2.mp4");
+    assert!(std::fs::metadata(&path).unwrap().len() > 1000);
+    assert_eq!(exporter.progress(), 1000);
+    // Tidak menimpa hasil sebelumnya.
+    assert!(run()["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("Uji_ 1_2 (2).mp4"));
+
+    exporter.cancel();
+    assert_eq!(run()["cancelled"], true);
+    assert_eq!(
+        std::fs::read_dir(dir.join("hasil")).unwrap().count(),
+        2,
+        "file setengah jadi harus dibuang"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

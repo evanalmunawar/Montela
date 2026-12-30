@@ -2,6 +2,7 @@
 //! keadaan dikunci `Mutex`; panic ditahan supaya tidak mematikan aplikasi.
 
 mod app;
+mod export;
 mod output;
 mod sound;
 
@@ -10,6 +11,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub use app::{App, Command, Rendered};
+pub use export::{ExportRequest, Exporter};
 pub use sound::{Snapshot, Sound};
 
 /// Suara dikunci terpisah supaya mencampur tidak menahan editing dan render.
@@ -17,6 +19,7 @@ pub use sound::{Snapshot, Sound};
 pub struct Handle {
     app: Mutex<App>,
     sound: Sound,
+    exporter: Exporter,
 }
 
 impl Handle {
@@ -127,4 +130,51 @@ pub unsafe extern "C" fn montela_stop(handle: *const Handle) {
 #[no_mangle]
 pub unsafe extern "C" fn montela_position(handle: *const Handle) -> i64 {
     catch_unwind(AssertUnwindSafe(|| (*handle).sound.position_us())).unwrap_or(-1)
+}
+
+/// Panggil sebelum [`montela_export`] supaya batal dan progress mulai bersih.
+///
+/// # Safety
+/// `handle` dari [`montela_new`].
+#[no_mangle]
+pub unsafe extern "C" fn montela_export_reset(handle: *const Handle) {
+    let _ = catch_unwind(AssertUnwindSafe(|| (*handle).exporter.reset()));
+}
+
+/// Ekspor proyek yang terbuka (memblokir sampai selesai). Balasan JSON
+/// `{ok, path}`, `{ok, cancelled}`, atau `{ok: false, error}`.
+///
+/// # Safety
+/// `handle` dari [`montela_new`], `request` teks UTF-8 berakhiran nol.
+/// Hasilnya dibebaskan dengan [`montela_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn montela_export(
+    handle: *const Handle,
+    request: *const c_char,
+) -> *mut c_char {
+    let response = catch_unwind(AssertUnwindSafe(|| {
+        let handle = &*handle;
+        let request = CStr::from_ptr(request).to_string_lossy();
+        // Kunci utama dilepas sebelum render, supaya UI tidak tertahan.
+        let snapshot = handle.app().snapshot();
+        handle.exporter.call(snapshot, &request)
+    }))
+    .unwrap_or_else(|_| r#"{"ok":false,"error":"engine panic"}"#.into());
+    CString::new(response).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Progress ekspor 0-1000.
+///
+/// # Safety
+/// `handle` dari [`montela_new`].
+#[no_mangle]
+pub unsafe extern "C" fn montela_export_progress(handle: *const Handle) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| (*handle).exporter.progress())).unwrap_or(0)
+}
+
+/// # Safety
+/// `handle` dari [`montela_new`].
+#[no_mangle]
+pub unsafe extern "C" fn montela_export_cancel(handle: *const Handle) {
+    let _ = catch_unwind(AssertUnwindSafe(|| (*handle).exporter.cancel()));
 }

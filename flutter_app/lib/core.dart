@@ -21,6 +21,7 @@ typedef _StopC = Void Function(Pointer<Void>);
 typedef _Stop = void Function(Pointer<Void>);
 typedef _PositionC = Int64 Function(Pointer<Void>);
 typedef _Position = int Function(Pointer<Void>);
+typedef _ProgressC = Uint32 Function(Pointer<Void>);
 
 // Dibuka sekali per isolate.
 final DynamicLibrary _library = DynamicLibrary.open(Platform.isWindows ? 'montela_app.dll' : 'libmontela_app.so');
@@ -32,6 +33,10 @@ final _FreeFrame _freeFrame = _library.lookupFunction<_FreeFrameC, _FreeFrame>('
 final _Play _play = _library.lookupFunction<_PlayC, _Play>('montela_play');
 final _Stop _stop = _library.lookupFunction<_StopC, _Stop>('montela_stop');
 final _Position _position = _library.lookupFunction<_PositionC, _Position>('montela_position');
+final _Stop _exportReset = _library.lookupFunction<_StopC, _Stop>('montela_export_reset');
+final _Call _export = _library.lookupFunction<_Call, _Call>('montela_export');
+final _Position _exportProgress = _library.lookupFunction<_ProgressC, _Position>('montela_export_progress');
+final _Stop _exportCancel = _library.lookupFunction<_StopC, _Stop>('montela_export_cancel');
 
 class CoreError implements Exception {
   CoreError(this.message);
@@ -65,6 +70,17 @@ class Core {
 
   /// Posisi suara dalam mikrodetik, atau -1 kalau tidak sedang memutar.
   int position() => _position(Pointer<Void>.fromAddress(_address));
+
+  /// Ekspor proyek terbuka; balasan `{path}` atau `{cancelled: true}`.
+  Future<Map<String, dynamic>> export(Map<String, Object?> request) {
+    _exportReset(Pointer<Void>.fromAddress(_address));
+    return _exportIsolate(_address, request);
+  }
+
+  /// Progress ekspor 0-1000.
+  int exportProgress() => _exportProgress(Pointer<Void>.fromAddress(_address));
+
+  void cancelExport() => _exportCancel(Pointer<Void>.fromAddress(_address));
 }
 
 // Fungsi tingkat atas supaya closure isolate tidak ikut membawa objek lain.
@@ -77,9 +93,15 @@ Future<Frame?> _renderIsolate(int address, int timeUs, int maxSide) =>
 Future<int> _playIsolate(int address, int timeUs) =>
     Isolate.run(() => _play(Pointer<Void>.fromAddress(address), timeUs));
 
-Map<String, dynamic> _callAt(int address, Map<String, Object?> request) {
+Future<Map<String, dynamic>> _exportIsolate(int address, Map<String, Object?> request) =>
+    Isolate.run(() => _send(_export, address, request));
+
+Map<String, dynamic> _callAt(int address, Map<String, Object?> request) => _send(_call, address, request);
+
+/// Kirim JSON ke fungsi Rust `function` dan baca balasannya.
+Map<String, dynamic> _send(_Call function, int address, Map<String, Object?> request) {
   final input = jsonEncode(request).toNativeUtf8();
-  final output = _call(Pointer<Void>.fromAddress(address), input);
+  final output = function(Pointer<Void>.fromAddress(address), input);
   malloc.free(input);
   if (output == nullptr) throw CoreError('Engine tidak membalas');
   final reply = jsonDecode(output.toDartString()) as Map<String, dynamic>;
