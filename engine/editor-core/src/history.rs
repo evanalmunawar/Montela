@@ -13,7 +13,9 @@ pub(crate) struct History {
 }
 
 fn clip_ids(tracks: &[Track]) -> impl Iterator<Item = &str> {
-    tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str()))
+    tracks
+        .iter()
+        .flat_map(|t| t.clips.iter().map(|c| c.id.as_str()))
 }
 
 impl History {
@@ -46,7 +48,11 @@ impl History {
 
     /// Tukar `tracks` dengan langkah sebelumnya (`redo` = false) atau berikutnya.
     pub fn step(&mut self, tracks: &mut Vec<Track>, redo: bool) -> bool {
-        let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+        let (from, to) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
         let Some(previous) = from.pop() else {
             return false;
         };

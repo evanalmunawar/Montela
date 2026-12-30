@@ -6,7 +6,7 @@ Log keputusan penting dan alasannya, supaya tidak perlu dijelaskan ulang nanti.
 
 - UI Android, Linux, dan Windows akan ditulis sekali dalam Flutter (lewat `flutter_rust_bridge`). Editor Kotlin tetap dipakai dan tidak diubah sampai Flutter setara.
 - Aturan timeline (magnet, rapat otomatis, potong, pindah baris, kecepatan, undo) disalin ke crate `engine/editor-core`. Format proyek sama dengan editor Android; field yang tidak diurus dibawa utuh.
-- Belum dipindah: baking animasi (`transform`, `style`, `fill`, `reveal`) dan pergeseran keyframe teks/gaya/isi/bentuk saat klip dipotong. Wajib selesai sebelum Flutter dipakai mengedit proyek beranimasi.
+- Field engine (`transform`, `volume`, `style`, `fill`, `reveal`, `stroke_width`) diturunkan dari `ui_*` saat render/simpan (`Document::to_engine_json`), bukan di tiap aksi edit. Belum dipindah: teks, gaya, isi, dan bentuk hanya bisa dibawa utuh dan digeser saat dipotong; aksi untuk mengubahnya menyusul bersama UI Flutter.
 - CI: FFmpeg Android di-cache (`.github/scripts/build-ffmpeg-android.sh`), build macOS dimatikan.
 
 ## 2026-12-14 — Fase 6 (export native): encoder & strategi muxing

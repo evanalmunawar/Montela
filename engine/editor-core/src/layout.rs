@@ -14,7 +14,10 @@ pub fn replace_and_close(clips: &[Clip], old_id: &str, replacement: Vec<Clip>) -
     };
     let removed = old.duration - replacement.iter().map(|c| c.duration).sum::<i64>();
     let mut chain_end = old.end();
-    let mut behind: Vec<&Clip> = clips.iter().filter(|c| c.id != old_id && c.start_at >= chain_end).collect();
+    let mut behind: Vec<&Clip> = clips
+        .iter()
+        .filter(|c| c.id != old_id && c.start_at >= chain_end)
+        .collect();
     behind.sort_by_key(|c| c.start_at);
     let mut moved = Vec::new();
     for clip in behind {
@@ -90,7 +93,9 @@ pub fn snap_delta(points: &[i64], edges: &[i64], snap_us: i64) -> Option<(i64, i
 
 /// Indeks baris satu kelompok (audio atau visual), urut seperti tampil di layar.
 fn group_indices(tracks: &[Track], audio: bool) -> Vec<usize> {
-    let mut group: Vec<usize> = (0..tracks.len()).filter(|&i| tracks[i].is_audio() == audio).collect();
+    let mut group: Vec<usize> = (0..tracks.len())
+        .filter(|&i| tracks[i].is_audio() == audio)
+        .collect();
     if !audio {
         group.reverse();
     }
@@ -99,7 +104,11 @@ fn group_indices(tracks: &[Track], audio: bool) -> Vec<usize> {
 
 /// Baris dari atas ke bawah: visual terdepan dulu, audio di bawah.
 pub fn display_tracks(tracks: &[Track]) -> Vec<&Track> {
-    group_indices(tracks, false).into_iter().chain(group_indices(tracks, true)).map(|i| &tracks[i]).collect()
+    group_indices(tracks, false)
+        .into_iter()
+        .chain(group_indices(tracks, true))
+        .map(|i| &tracks[i])
+        .collect()
 }
 
 /// Gabungkan lagi kelompok yang diubah (urutan layar) dengan kelompok lainnya.
@@ -116,26 +125,46 @@ fn merge(tracks: &[Track], mut group: Vec<Track>, audio: bool) -> Vec<Track> {
 /// Pindahkan klip `rows` baris ke bawah (negatif = ke atas). Masuk ke baris
 /// tujuan kalau sejenis dan kosong di waktu itu, selain itu dibuat baris baru.
 pub fn move_to_row(tracks: &[Track], clip_id: &str, rows: i64, new_track_id: &str) -> Vec<Track> {
-    let Some(source) = tracks.iter().find(|t| t.clips.iter().any(|c| c.id == clip_id)) else {
+    let Some(source) = tracks
+        .iter()
+        .find(|t| t.clips.iter().any(|c| c.id == clip_id))
+    else {
         return tracks.to_vec();
     };
     let audio = source.is_audio();
     // Audio dan visual punya kelompok sendiri, tidak bisa saling tukar.
-    let mut group: Vec<Track> = group_indices(tracks, audio).into_iter().map(|i| tracks[i].clone()).collect();
-    let from = group.iter().position(|t| t.id == source.id).expect("baris ada di kelompoknya") as i64;
+    let mut group: Vec<Track> = group_indices(tracks, audio)
+        .into_iter()
+        .map(|i| tracks[i].clone())
+        .collect();
+    let from = group
+        .iter()
+        .position(|t| t.id == source.id)
+        .expect("baris ada di kelompoknya") as i64;
     let to = (from + rows).clamp(-1, group.len() as i64);
     if to == from {
         return tracks.to_vec();
     }
-    let at = group[from as usize].clips.iter().position(|c| c.id == clip_id).expect("klip ada");
+    let at = group[from as usize]
+        .clips
+        .iter()
+        .position(|c| c.id == clip_id)
+        .expect("klip ada");
     let clip = group[from as usize].clips.remove(at);
-    let fits = usize::try_from(to).ok().and_then(|i| group.get(i)).is_some_and(|target| {
-        target.row_kind() == source.row_kind() && target.is_free(clip.start_at, clip.duration)
-    });
+    let fits = usize::try_from(to)
+        .ok()
+        .and_then(|i| group.get(i))
+        .is_some_and(|target| {
+            target.row_kind() == source.row_kind() && target.is_free(clip.start_at, clip.duration)
+        });
     if fits {
         group[to as usize].clips.push(clip);
     } else {
-        let row = Track { id: new_track_id.into(), clips: vec![clip], ..source.clone() };
+        let row = Track {
+            id: new_track_id.into(),
+            clips: vec![clip],
+            ..source.clone()
+        };
         let index = if to > from { to + 1 } else { to };
         group.insert(index.clamp(0, group.len() as i64) as usize, row);
     }
@@ -145,11 +174,21 @@ pub fn move_to_row(tracks: &[Track], clip_id: &str, rows: i64, new_track_id: &st
 
 /// Pindahkan satu baris utuh, tetap di kelompoknya.
 pub fn move_track(tracks: &[Track], track_id: &str, rows: i64) -> Vec<Track> {
-    let Some(audio) = tracks.iter().find(|t| t.id == track_id).map(Track::is_audio) else {
+    let Some(audio) = tracks
+        .iter()
+        .find(|t| t.id == track_id)
+        .map(Track::is_audio)
+    else {
         return tracks.to_vec();
     };
-    let mut group: Vec<Track> = group_indices(tracks, audio).into_iter().map(|i| tracks[i].clone()).collect();
-    let from = group.iter().position(|t| t.id == track_id).expect("baris ada") as i64;
+    let mut group: Vec<Track> = group_indices(tracks, audio)
+        .into_iter()
+        .map(|i| tracks[i].clone())
+        .collect();
+    let from = group
+        .iter()
+        .position(|t| t.id == track_id)
+        .expect("baris ada") as i64;
     let to = (from + rows).clamp(0, group.len() as i64 - 1);
     if to == from {
         return tracks.to_vec();

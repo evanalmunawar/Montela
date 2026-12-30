@@ -28,7 +28,10 @@ impl Clip {
 
     /// Kecepatan putar (keyframe pertama `speed`), 1.0 kalau tidak diatur.
     pub fn speed(&self) -> f64 {
-        self.extra.get("speed").and_then(|s| s["keyframes"][0]["value"].as_f64()).unwrap_or(1.0)
+        self.extra
+            .get("speed")
+            .and_then(|s| s["keyframes"][0]["value"].as_f64())
+            .unwrap_or(1.0)
     }
 
     /// Panjang file asli yang terpakai oleh `timeline_us` di timeline.
@@ -92,11 +95,19 @@ impl Document {
     }
 
     pub fn duration(&self) -> i64 {
-        self.tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max().unwrap_or(0)
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .map(Clip::end)
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn clip(&self, id: &str) -> Option<&Clip> {
-        self.tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == id)
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .find(|c| c.id == id)
     }
 
     pub(crate) fn locate(&self, id: &str) -> Option<(usize, usize)> {

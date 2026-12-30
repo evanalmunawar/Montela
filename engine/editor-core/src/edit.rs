@@ -1,46 +1,22 @@
 //! Aksi editing. Semua waktu dalam microseconds.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use uuid::Uuid;
 
+use crate::bake::shift_right_part;
+use crate::curve::constant;
 use crate::history::History;
-use crate::layout::{move_to_row, move_track, place_clip, push_overlaps, replace_and_close, snap_delta};
+use crate::layout::{
+    move_to_row, move_track, place_clip, push_overlaps, replace_and_close, snap_delta,
+};
 use crate::model::{Clip, Document, Track};
+use crate::motion::{self, Pose};
 
 pub const MIN_CLIP_US: i64 = 100_000;
 const MARKER_NEAR_US: i64 = 150_000;
 
 fn new_id(prefix: &str) -> String {
     format!("{prefix}-{}", Uuid::new_v4())
-}
-
-fn animated(points: &[(i64, f64)]) -> Value {
-    let keys: Vec<Value> = points.iter().map(|&(at, value)| json!({"at": at, "value": value, "easing": "Linear"})).collect();
-    json!({ "keyframes": keys })
-}
-
-/// Bangun ulang kurva `volume` engine dari `ui_volume` dan fade.
-fn bake_volume(clip: &mut Clip) {
-    if !["ui_volume", "ui_fade_in", "ui_fade_out"].iter().any(|k| clip.extra.contains_key(*k)) {
-        return;
-    }
-    let number = |key: &str| clip.extra.get(key).and_then(Value::as_f64);
-    let volume = number("ui_volume").unwrap_or(1.0);
-    let half = clip.duration / 2;
-    let fade_in = (number("ui_fade_in").unwrap_or(0.0) as i64).min(half);
-    let fade_out = (number("ui_fade_out").unwrap_or(0.0) as i64).min(half);
-    let mut points = vec![(0, if fade_in > 0 { 0.0 } else { volume })];
-    if fade_in > 0 {
-        points.push((fade_in, volume));
-    }
-    if fade_out > 0 {
-        let start = clip.duration - fade_out;
-        if points.last().map(|p| p.0) != Some(start) {
-            points.push((start, volume));
-        }
-        points.push((clip.duration, 0.0));
-    }
-    clip.extra.insert("volume".into(), animated(&points));
 }
 
 /// Ubah waktu tiap penanda gerak (`ui_keys`).
@@ -59,7 +35,6 @@ fn left_part(clip: &Clip, offset: i64) -> Clip {
     let mut left = clip.clone();
     left.duration = offset;
     left.extra.remove("ui_anim_out");
-    bake_volume(&mut left);
     left
 }
 
@@ -71,7 +46,7 @@ fn right_part(clip: &Clip, offset: i64) -> Clip {
     right.source_in += clip.to_source_us(offset);
     right.extra.remove("ui_anim_in");
     map_key_times(&mut right, |at| at - offset);
-    bake_volume(&mut right);
+    shift_right_part(&mut right, offset, clip.duration);
     right
 }
 
@@ -80,7 +55,6 @@ fn open_edge(clip: &mut Clip, transition: &str, fade: &str) {
     clip.extra.remove(transition);
     if clip.extra.contains_key(fade) {
         clip.extra.insert(fade.into(), 0.into());
-        bake_volume(clip);
     }
 }
 
@@ -93,7 +67,10 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(doc: Document) -> Self {
-        Self { doc, history: History::default() }
+        Self {
+            doc,
+            history: History::default(),
+        }
     }
 
     pub fn document(&self) -> &Document {
@@ -127,7 +104,14 @@ impl Editor {
     }
 
     /// Taruh media di ujung baris sejenis. Mengembalikan id klip.
-    pub fn add_media(&mut self, source_id: &str, duration: i64, audio: bool) -> String {
+    /// `fit` = (ukuran media, ukuran video) supaya gambar pas di tengah kanvas.
+    pub fn add_media(
+        &mut self,
+        source_id: &str,
+        duration: i64,
+        audio: bool,
+        fit: Option<((f64, f64), (f64, f64))>,
+    ) -> String {
         let id = new_id("clip");
         let kind = if audio { "Audio" } else { "Video" };
         let clip_id = id.clone();
@@ -138,12 +122,36 @@ impl Editor {
                 // Baris video baru diletakkan di belakang teks.
                 let text = tracks.iter().position(|t| t.kind == "Text");
                 let at = text.filter(|_| !audio).unwrap_or(tracks.len());
-                let row = Track { id: new_id("track"), kind: kind.into(), name: kind.into(), clips: Vec::new(), extra: Default::default() };
+                let row = Track {
+                    id: new_id("track"),
+                    kind: kind.into(),
+                    name: kind.into(),
+                    clips: Vec::new(),
+                    extra: Default::default(),
+                };
                 tracks.insert(at, row);
                 at
             });
             let start_at = tracks[index].clips.iter().map(Clip::end).max().unwrap_or(0);
-            tracks[index].clips.push(Clip { id: clip_id, source_id, start_at, duration, source_in: 0, extra: Default::default() });
+            let mut extra = serde_json::Map::new();
+            if let Some(((w, h), (out_w, out_h))) = fit.filter(|((w, h), _)| *w > 0.0 && *h > 0.0) {
+                let scale = (out_w / w).min(out_h / h);
+                for (key, value) in [
+                    ("ui_x", (out_w - w * scale) / 2.0),
+                    ("ui_y", (out_h - h * scale) / 2.0),
+                    ("ui_scale", scale),
+                ] {
+                    extra.insert(key.into(), value.into());
+                }
+            }
+            tracks[index].clips.push(Clip {
+                id: clip_id,
+                source_id,
+                start_at,
+                duration,
+                source_in: 0,
+                extra,
+            });
         });
         id
     }
@@ -162,7 +170,13 @@ impl Editor {
         at > clip.start_at + MIN_CLIP_US && at < clip.end() - MIN_CLIP_US
     }
 
-    fn cut(&mut self, id: &str, at: i64, ripple: bool, parts: impl FnOnce(&Clip, i64) -> Vec<Clip>) -> Option<String> {
+    fn cut(
+        &mut self,
+        id: &str,
+        at: i64,
+        ripple: bool,
+        parts: impl FnOnce(&Clip, i64) -> Vec<Clip>,
+    ) -> Option<String> {
         let (t, c) = self.doc.locate(id)?;
         let clip = self.doc.tracks[t].clips[c].clone();
         if !Self::can_cut(&clip, at) {
@@ -220,30 +234,64 @@ impl Editor {
     }
 
     /// Geser satu klip tanpa menimpa. Mengembalikan garis magnet kalau menempel.
-    pub fn move_clip(&mut self, id: &str, desired: i64, playhead: i64, snap_us: i64, now_ms: u64) -> Option<i64> {
+    pub fn move_clip(
+        &mut self,
+        id: &str,
+        desired: i64,
+        playhead: i64,
+        snap_us: i64,
+        now_ms: u64,
+    ) -> Option<i64> {
         let (t, c) = self.doc.locate(id)?;
         let duration = self.doc.tracks[t].clips[c].duration;
-        let snap = snap_delta(&[desired, desired + duration], &self.snap_edges(&[id], playhead), snap_us);
+        let snap = snap_delta(
+            &[desired, desired + duration],
+            &self.snap_edges(&[id], playhead),
+            snap_us,
+        );
         let wanted = desired + snap.map_or(0, |s| s.0);
         let mut others = self.doc.tracks[t].clips.clone();
         others.remove(c);
         let start = place_clip(&others, wanted, duration, 0);
         self.change(Some(now_ms), |tracks| tracks[t].clips[c].start_at = start);
-        snap.map(|s| s.1).filter(|&edge| edge == start || edge == start + duration)
+        snap.map(|s| s.1)
+            .filter(|&edge| edge == start || edge == start + duration)
     }
 
     /// Geser beberapa klip bersama; jarak antar klip tetap.
-    pub fn move_clips(&mut self, ids: &[&str], anchor: &str, desired: i64, playhead: i64, snap_us: i64, now_ms: u64) -> Option<i64> {
-        let moving: Vec<Clip> = ids.iter().filter_map(|id| self.doc.clip(id).cloned()).collect();
-        let wanted = desired - self.doc.clip(anchor).filter(|a| ids.contains(&a.id.as_str()))?.start_at;
-        let points: Vec<i64> = moving.iter().flat_map(|c| [c.start_at + wanted, c.end() + wanted]).collect();
+    pub fn move_clips(
+        &mut self,
+        ids: &[&str],
+        anchor: &str,
+        desired: i64,
+        playhead: i64,
+        snap_us: i64,
+        now_ms: u64,
+    ) -> Option<i64> {
+        let moving: Vec<Clip> = ids
+            .iter()
+            .filter_map(|id| self.doc.clip(id).cloned())
+            .collect();
+        let wanted = desired
+            - self
+                .doc
+                .clip(anchor)
+                .filter(|a| ids.contains(&a.id.as_str()))?
+                .start_at;
+        let points: Vec<i64> = moving
+            .iter()
+            .flat_map(|c| [c.start_at + wanted, c.end() + wanted])
+            .collect();
         let snap = snap_delta(&points, &self.snap_edges(ids, playhead), snap_us);
 
         // Batas geser: awal timeline dan klip tak terpilih di baris yang sama.
         let mut low = -moving.iter().map(|c| c.start_at).min()?;
         let mut high = i64::MAX;
         for track in &self.doc.tracks {
-            let (selected, others): (Vec<&Clip>, Vec<&Clip>) = track.clips.iter().partition(|c| ids.contains(&c.id.as_str()));
+            let (selected, others): (Vec<&Clip>, Vec<&Clip>) = track
+                .clips
+                .iter()
+                .partition(|c| ids.contains(&c.id.as_str()));
             for clip in &selected {
                 for other in &others {
                     if other.start_at < clip.start_at {
@@ -268,7 +316,16 @@ impl Editor {
 
     /// Geser tepi kiri/kanan. `endless` = teks/bentuk/gambar (tanpa batas file).
     #[allow(clippy::too_many_arguments)]
-    pub fn trim(&mut self, id: &str, left: bool, desired: i64, endless: bool, playhead: i64, snap_us: i64, now_ms: u64) -> Option<i64> {
+    pub fn trim(
+        &mut self,
+        id: &str,
+        left: bool,
+        desired: i64,
+        endless: bool,
+        playhead: i64,
+        snap_us: i64,
+        now_ms: u64,
+    ) -> Option<i64> {
         let (t, c) = self.doc.locate(id)?;
         let clip = self.doc.tracks[t].clips[c].clone();
         let snap = snap_delta(&[desired], &self.snap_edges(&[id], playhead), snap_us);
@@ -276,7 +333,11 @@ impl Editor {
         let others = self.doc.tracks[t].clips.iter().filter(|o| o.id != clip.id);
         let mut updated = clip.clone();
         let edge = if left {
-            let previous_end = others.filter(|o| o.start_at < clip.start_at).map(Clip::end).max().unwrap_or(0);
+            let previous_end = others
+                .filter(|o| o.start_at < clip.start_at)
+                .map(Clip::end)
+                .max()
+                .unwrap_or(0);
             // Video/audio tidak bisa mundur melewati awal file aslinya.
             let min_start = if endless {
                 previous_end
@@ -290,29 +351,34 @@ impl Editor {
             map_key_times(&mut updated, |at| at - (start - clip.start_at));
             start
         } else {
-            let max_end = others.filter(|o| o.start_at > clip.start_at).map(|o| o.start_at).min().unwrap_or(i64::MAX);
+            let max_end = others
+                .filter(|o| o.start_at > clip.start_at)
+                .map(|o| o.start_at)
+                .min()
+                .unwrap_or(i64::MAX);
             let min_end = clip.start_at + MIN_CLIP_US;
             updated.duration = wanted.clamp(min_end, max_end.max(min_end)) - clip.start_at;
             updated.end()
         };
-        bake_volume(&mut updated);
         self.change(Some(now_ms), |tracks| tracks[t].clips[c] = updated);
         snap.map(|s| s.1).filter(|&e| e == edge)
     }
 
     /// Ubah kecepatan; panjang klip di timeline ikut berubah.
     pub fn set_speed(&mut self, id: &str, speed: f64) {
-        let Some((t, c)) = self.doc.locate(id) else { return };
+        let Some((t, c)) = self.doc.locate(id) else {
+            return;
+        };
         let mut updated = self.doc.tracks[t].clips[c].clone();
         if speed <= 0.0 || speed == updated.speed() {
             return;
         }
-        let duration = ((updated.duration as f64 * (updated.speed() / speed)).round() as i64).max(MIN_CLIP_US);
+        let duration =
+            ((updated.duration as f64 * (updated.speed() / speed)).round() as i64).max(MIN_CLIP_US);
         let ratio = duration as f64 / updated.duration as f64;
         updated.duration = duration;
-        updated.extra.insert("speed".into(), animated(&[(0, speed)]));
+        updated.extra.insert("speed".into(), constant(speed));
         map_key_times(&mut updated, |at| (at as f64 * ratio).round() as i64);
-        bake_volume(&mut updated);
         self.change(None, |tracks| {
             let mut clips = replace_and_close(&tracks[t].clips, id, vec![updated]);
             push_overlaps(&mut clips);
@@ -320,8 +386,32 @@ impl Editor {
         });
     }
 
+    /// Geser/ubah ukuran/putar klip pada waktu `at` di timeline.
+    pub fn set_pose(&mut self, id: &str, at: i64, pose: Pose, now_ms: u64) {
+        let Some((t, c)) = self.doc.locate(id) else {
+            return;
+        };
+        self.change(Some(now_ms), |tracks| {
+            let clip = &mut tracks[t].clips[c];
+            motion::set_pose(clip, (at - clip.start_at).clamp(0, clip.duration), pose);
+        });
+    }
+
+    /// Pasang atau buang penanda gerak pada waktu `at`.
+    pub fn toggle_key(&mut self, id: &str, at: i64) {
+        let Some((t, c)) = self.doc.locate(id) else {
+            return;
+        };
+        self.change(None, |tracks| {
+            let clip = &mut tracks[t].clips[c];
+            motion::toggle_key(clip, (at - clip.start_at).clamp(0, clip.duration));
+        });
+    }
+
     pub fn move_to_row(&mut self, id: &str, rows: i64) {
-        self.change(None, |tracks| *tracks = move_to_row(tracks, id, rows, &new_id("track")));
+        self.change(None, |tracks| {
+            *tracks = move_to_row(tracks, id, rows, &new_id("track"))
+        });
     }
 
     pub fn move_track(&mut self, track_id: &str, rows: i64) {
@@ -371,7 +461,11 @@ impl Editor {
                     tracks[target].clips.extend(copies);
                     continue;
                 }
-                let row = Track { id: new_id("track"), clips: copies, ..origin.clone() };
+                let row = Track {
+                    id: new_id("track"),
+                    clips: copies,
+                    ..origin.clone()
+                };
                 match tracks.iter().position(|t| t.id == origin.id) {
                     // Baris visual tampil terbalik, audio tidak.
                     Some(at) => tracks.insert(at + usize::from(origin.is_audio()), row),
@@ -384,9 +478,17 @@ impl Editor {
 
     /// Tepi klip terdekat sesudah (`forward`) atau sebelum `from`.
     pub fn jump_cut(&self, from: i64, forward: bool) -> i64 {
-        let edges = self.doc.tracks.iter().flat_map(|t| &t.clips).flat_map(|c| [c.start_at, c.end()]);
+        let edges = self
+            .doc
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .flat_map(|c| [c.start_at, c.end()]);
         if forward {
-            edges.filter(|&e| e > from).min().unwrap_or_else(|| self.doc.duration())
+            edges
+                .filter(|&e| e > from)
+                .min()
+                .unwrap_or_else(|| self.doc.duration())
         } else {
             edges.filter(|&e| e < from).max().unwrap_or(0)
         }
@@ -395,7 +497,10 @@ impl Editor {
     /// Pasang penanda; kalau sudah ada di situ, dibuang (saat tidak memutar).
     pub fn toggle_marker(&mut self, at: i64, playing: bool) {
         let markers = &mut self.doc.markers;
-        match markers.iter().position(|&m| (m - at).abs() <= MARKER_NEAR_US) {
+        match markers
+            .iter()
+            .position(|&m| (m - at).abs() <= MARKER_NEAR_US)
+        {
             None => {
                 markers.push(at);
                 markers.sort_unstable();

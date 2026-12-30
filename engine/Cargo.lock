@@ -487,6 +487,7 @@ dependencies = [
 name = "montela-editor-core"
 version = "0.0.1"
 dependencies = [
+ "montela-engine-core",
  "serde",
  "serde_json",
  "uuid",

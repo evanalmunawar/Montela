@@ -5,17 +5,24 @@
 //! (teks, bentuk, efek, `ui_*`) dibawa utuh lewat [`Clip::extra`], jadi proyek
 //! lama tidak kehilangan data saat dibuka lalu disimpan.
 //!
-//! Belum dipindah: baking animasi (`transform`, `style`, `fill`, `reveal`) dan
-//! pergeseran keyframe teks/gaya/isi/bentuk saat klip dipotong.
+//! Field engine (`transform`, `volume`, `style`, `fill`, `reveal`) diturunkan
+//! dari `ui_*` lewat [`Document::to_engine_json`].
 
+mod bake;
+mod curve;
 mod edit;
 mod history;
 mod layout;
 mod model;
+mod motion;
 
 pub use edit::{Editor, MIN_CLIP_US};
-pub use layout::{display_tracks, move_to_row, move_track, place_clip, push_overlaps, replace_and_close, snap_delta};
+pub use layout::{
+    display_tracks, move_to_row, move_track, place_clip, push_overlaps, replace_and_close,
+    snap_delta,
+};
 pub use model::{Clip, Document, Track};
+pub use motion::{pose_at, Canvas, Pose};
 
 #[cfg(test)]
 mod tests;
