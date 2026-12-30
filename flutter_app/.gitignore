@@ -3,6 +3,7 @@
 /linux/
 /windows/
 /test/
+/analysis_options.yaml
 .dart_tool/
 .metadata
 .flutter-plugins*

@@ -867,7 +867,8 @@ jobs:
         working-directory: flutter_app
         run: |
           flutter create --platforms=android --org my.id.montela --project-name montela_studio .
-          rm -rf test
+          # Bawaan template memanggil flutter_lints yang tidak kita pakai.
+          rm -rf test analysis_options.yaml
           sed -i 's/android:label="montela_studio"/android:label="Montela Flutter"/' android/app/src/main/AndroidManifest.xml
 
       - name: Analisis Dart
