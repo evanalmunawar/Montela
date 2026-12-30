@@ -2,6 +2,13 @@
 
 Log keputusan penting dan alasannya, supaya tidak perlu dijelaskan ulang nanti.
 
+## 2026-12-30 — UI pindah ke Flutter; logika editing ke `editor-core`
+
+- UI Android, Linux, dan Windows akan ditulis sekali dalam Flutter (lewat `flutter_rust_bridge`). Editor Kotlin tetap dipakai dan tidak diubah sampai Flutter setara.
+- Aturan timeline (magnet, rapat otomatis, potong, pindah baris, kecepatan, undo) disalin ke crate `engine/editor-core`. Format proyek sama dengan editor Android; field yang tidak diurus dibawa utuh.
+- Belum dipindah: baking animasi (`transform`, `style`, `fill`, `reveal`) dan pergeseran keyframe teks/gaya/isi/bentuk saat klip dipotong. Wajib selesai sebelum Flutter dipakai mengedit proyek beranimasi.
+- CI: FFmpeg Android di-cache (`.github/scripts/build-ffmpeg-android.sh`), build macOS dimatikan.
+
 ## 2026-12-14 — Fase 6 (export native): encoder & strategi muxing
 
 - **Encoder video+audio**: pakai `ffmpeg-next` (crate yang SAMA PERSIS dengan yang sudah dipakai `FfmpegVideoDecoder`/`FfmpegAudioDecoder`) — bukan dependency baru. Codec H.264 (libx264) untuk video, AAC untuk audio. Alasan: sudah jadi dependency wajib untuk decode di semua platform native (desktop/mobile), jadi tidak menambah beban build/binary size, dan behavior encode-decode konsisten (1 library, bukan 2 potensial berbeda versi/implementasi).
