@@ -735,7 +735,6 @@ jobs:
       - name: Install wasm-pack
         shell: bash
         run: command -v wasm-pack || curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
-        shell: bash
       - working-directory: web
         run: npm ci
       - working-directory: web
