@@ -12,6 +12,8 @@ use montela_engine_core::timeline::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::sound::Snapshot;
+
 const IMAGE_US: i64 = 5_000_000;
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 const VIDEO_EXTENSIONS: [&str; 6] = ["mp4", "mov", "mkv", "webm", "avi", "3gp"];
@@ -43,6 +45,25 @@ struct Manifest {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
+    /// Daftar proyek di folder `root`.
+    List {
+        root: PathBuf,
+    },
+    Create {
+        root: PathBuf,
+        name: String,
+        width: u32,
+        height: u32,
+    },
+    Rename {
+        root: PathBuf,
+        id: String,
+        name: String,
+    },
+    Remove {
+        root: PathBuf,
+        id: String,
+    },
     Open {
         dir: PathBuf,
     },
@@ -130,13 +151,9 @@ impl OpenProject {
         let manifest = match fs::read_to_string(dir.join("manifest.json")) {
             Ok(data) => serde_json::from_str::<Manifest>(&data)
                 .map_err(|e| format!("manifest rusak: {e}"))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Manifest {
-                output_width: 1080,
-                output_height: 1920,
-                project_name: "Proyek baru".into(),
-                project_json: json!({"name": "Proyek baru", "tracks": []}).to_string(),
-                imported_media: Vec::new(),
-            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                empty_manifest("Proyek baru", 1080, 1920)
+            }
             Err(e) => return Err(text(e)),
         };
         let output = Dimensions {
@@ -205,9 +222,27 @@ impl OpenProject {
             project_json: self.engine_json(),
             imported_media: self.media.clone(),
         };
-        let temp = self.dir.join("manifest.tmp");
-        fs::write(&temp, serde_json::to_string(&manifest).map_err(text)?).map_err(text)?;
-        fs::rename(temp, self.dir.join("manifest.json")).map_err(text)
+        write_manifest(&self.dir, &manifest)
+    }
+
+    fn snapshot(&self) -> Result<Snapshot, String> {
+        let output = (self.output.width as f64, self.output.height as f64);
+        let doc = self.editor.document();
+        let json = doc.to_engine_json(output, |clip| self.frame_of(clip), true);
+        let mut project: Project = serde_json::from_str(&json).map_err(text)?;
+        project.rebuild_index();
+        let used = |id: &str| {
+            doc.tracks
+                .iter()
+                .any(|t| t.clips.iter().any(|c| c.source_id == id))
+        };
+        let sources = self
+            .media
+            .iter()
+            .filter(|m| m.kind != "IMAGE" && used(&m.source_id))
+            .map(|m| (m.source_id.clone(), source_path(&self.dir, m)))
+            .collect();
+        Ok(Snapshot { project, sources })
     }
 
     /// Salin file ke proyek lalu taruh di ujung timeline.
@@ -303,7 +338,12 @@ impl OpenProject {
     /// Mengembalikan id klip yang sebaiknya dipilih.
     fn run(&mut self, command: Command) -> Result<Option<String>, String> {
         let selected = match command {
-            Command::State | Command::Open { .. } => return Ok(None),
+            Command::State
+            | Command::Open { .. }
+            | Command::List { .. }
+            | Command::Create { .. }
+            | Command::Rename { .. }
+            | Command::Remove { .. } => return Ok(None),
             Command::Import { path, name } => Some(self.import(&path, name)?),
             Command::Split { id, at } => self.editor.split(&id, at),
             Command::Delete { ids } => {
@@ -379,29 +419,137 @@ impl OpenProject {
     }
 }
 
+fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), String> {
+    let temp = dir.join("manifest.tmp");
+    fs::write(&temp, serde_json::to_string(manifest).map_err(text)?).map_err(text)?;
+    fs::rename(temp, dir.join("manifest.json")).map_err(text)
+}
+
+fn read_manifest(dir: &Path) -> Result<Manifest, String> {
+    let data = fs::read_to_string(dir.join("manifest.json")).map_err(text)?;
+    serde_json::from_str(&data).map_err(|e| format!("manifest rusak: {e}"))
+}
+
+fn empty_manifest(name: &str, width: u32, height: u32) -> Manifest {
+    Manifest {
+        output_width: width,
+        output_height: height,
+        project_name: name.into(),
+        project_json: json!({"name": name, "tracks": []}).to_string(),
+        imported_media: Vec::new(),
+    }
+}
+
+/// Folder proyek `id` di dalam `root`; `id` tidak boleh keluar dari sana.
+fn project_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
+    let mut parts = Path::new(id).components();
+    let single = matches!(
+        (parts.next(), parts.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    );
+    let dir = root.join(id);
+    if !single || !dir.join("manifest.json").is_file() {
+        return Err("proyek tidak ditemukan".into());
+    }
+    Ok(dir)
+}
+
+/// Proyek di `root`, yang terakhir diubah paling atas.
+fn list_projects(root: &Path) -> Value {
+    let mut found: Vec<(u64, Value)> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            let manifest = read_manifest(&dir).ok()?;
+            let modified = fs::metadata(dir.join("manifest.json"))
+                .and_then(|m| m.modified())
+                .ok()?;
+            let updated = modified
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis() as u64;
+            let project = json!({
+                "id": entry.file_name().to_string_lossy(),
+                "name": manifest.project_name,
+                "width": manifest.output_width,
+                "height": manifest.output_height,
+                "updatedAt": updated,
+            });
+            Some((updated, project))
+        })
+        .collect();
+    found.sort_by_key(|(updated, _)| std::cmp::Reverse(*updated));
+    Value::Array(found.into_iter().map(|(_, project)| project).collect())
+}
+
 fn source_path(dir: &Path, media: &Media) -> PathBuf {
     dir.join("sources")
         .join(format!("{}.{}", media.source_id, media.extension))
 }
 
 impl App {
-    /// Jalankan perintah JSON; balasan `{ok, state, selected}` atau `{ok, error}`.
+    /// Jalankan perintah JSON; balasan `{ok, ...}` atau `{ok, error}`.
     pub fn call(&mut self, request: &str) -> String {
         match self.try_call(request) {
-            Ok((state, selected)) => json!({"ok": true, "state": state, "selected": selected}),
+            Ok(mut reply) => {
+                reply["ok"] = true.into();
+                reply
+            }
             Err(error) => json!({"ok": false, "error": error}),
         }
         .to_string()
     }
 
-    fn try_call(&mut self, request: &str) -> Result<(Value, Option<String>), String> {
+    fn try_call(&mut self, request: &str) -> Result<Value, String> {
         let command: Command = serde_json::from_str(request).map_err(text)?;
-        if let Command::Open { dir } = &command {
-            self.project = Some(OpenProject::open(dir.clone())?);
+        match &command {
+            Command::List { root } => return Ok(json!({"projects": list_projects(root)})),
+            Command::Rename { root, id, name } => {
+                let dir = project_dir(root, id)?;
+                self.project = None;
+                let mut manifest = read_manifest(&dir)?;
+                manifest.project_name = name.clone();
+                write_manifest(&dir, &manifest)?;
+                return Ok(json!({"projects": list_projects(root)}));
+            }
+            Command::Remove { root, id } => {
+                let dir = project_dir(root, id)?;
+                self.project = None;
+                fs::remove_dir_all(dir).map_err(text)?;
+                return Ok(json!({"projects": list_projects(root)}));
+            }
+            Command::Create {
+                root,
+                name,
+                width,
+                height,
+            } => {
+                if !(16..=8192).contains(width) || !(16..=8192).contains(height) {
+                    return Err("ukuran video tidak sah".into());
+                }
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(text)?;
+                let dir = root.join(format!("proj-{}", stamp.as_millis()));
+                fs::create_dir_all(&dir).map_err(text)?;
+                write_manifest(&dir, &empty_manifest(name, *width, *height))?;
+                self.project = Some(OpenProject::open(dir)?);
+            }
+            Command::Open { dir } => self.project = Some(OpenProject::open(dir.clone())?),
+            _ => {}
         }
         let project = self.project.as_mut().ok_or("belum ada proyek dibuka")?;
         let selected = project.run(command)?;
-        Ok((project.state(), selected))
+        Ok(json!({"state": project.state(), "selected": selected}))
+    }
+
+    pub fn snapshot(&self) -> Result<Snapshot, String> {
+        self.project
+            .as_ref()
+            .ok_or("belum ada proyek dibuka")?
+            .snapshot()
     }
 
     pub fn render(&mut self, time: i64, max_side: u32) -> Result<Rendered, String> {

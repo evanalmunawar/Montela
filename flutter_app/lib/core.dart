@@ -15,6 +15,12 @@ typedef _RenderC = Pointer<Uint8> Function(Pointer<Void>, Int64, Uint32, Pointer
 typedef _Render = Pointer<Uint8> Function(Pointer<Void>, int, int, Pointer<Uint32>, Pointer<Uint32>);
 typedef _FreeFrameC = Void Function(Pointer<Uint8>, Uint32, Uint32);
 typedef _FreeFrame = void Function(Pointer<Uint8>, int, int);
+typedef _PlayC = Int32 Function(Pointer<Void>, Int64);
+typedef _Play = int Function(Pointer<Void>, int);
+typedef _StopC = Void Function(Pointer<Void>);
+typedef _Stop = void Function(Pointer<Void>);
+typedef _PositionC = Int64 Function(Pointer<Void>);
+typedef _Position = int Function(Pointer<Void>);
 
 // Dibuka sekali per isolate.
 final DynamicLibrary _library = DynamicLibrary.open(Platform.isWindows ? 'montela_app.dll' : 'libmontela_app.so');
@@ -23,6 +29,9 @@ final _Call _call = _library.lookupFunction<_Call, _Call>('montela_call');
 final _FreeString _freeString = _library.lookupFunction<_FreeStringC, _FreeString>('montela_free_string');
 final _Render _render = _library.lookupFunction<_RenderC, _Render>('montela_render');
 final _FreeFrame _freeFrame = _library.lookupFunction<_FreeFrameC, _FreeFrame>('montela_free_frame');
+final _Play _play = _library.lookupFunction<_PlayC, _Play>('montela_play');
+final _Stop _stop = _library.lookupFunction<_StopC, _Stop>('montela_stop');
+final _Position _position = _library.lookupFunction<_PositionC, _Position>('montela_position');
 
 class CoreError implements Exception {
   CoreError(this.message);
@@ -48,6 +57,14 @@ class Core {
   Future<Map<String, dynamic>> callInBackground(Map<String, Object?> request) => _callIsolate(_address, request);
 
   Future<Frame?> render(int timeUs, int maxSide) => _renderIsolate(_address, timeUs, maxSide);
+
+  /// Putar suara proyek mulai `timeUs`: 1 terdengar, 0 tanpa suara, -1 gagal.
+  Future<int> play(int timeUs) => _playIsolate(_address, timeUs);
+
+  void stop() => _stop(Pointer<Void>.fromAddress(_address));
+
+  /// Posisi suara dalam mikrodetik, atau -1 kalau tidak sedang memutar.
+  int position() => _position(Pointer<Void>.fromAddress(_address));
 }
 
 // Fungsi tingkat atas supaya closure isolate tidak ikut membawa objek lain.
@@ -56,6 +73,9 @@ Future<Map<String, dynamic>> _callIsolate(int address, Map<String, Object?> requ
 
 Future<Frame?> _renderIsolate(int address, int timeUs, int maxSide) =>
     Isolate.run(() => _renderAt(address, timeUs, maxSide));
+
+Future<int> _playIsolate(int address, int timeUs) =>
+    Isolate.run(() => _play(Pointer<Void>.fromAddress(address), timeUs));
 
 Map<String, dynamic> _callAt(int address, Map<String, Object?> request) {
   final input = jsonEncode(request).toNativeUtf8();

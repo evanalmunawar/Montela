@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'core.dart';
 import 'project.dart';
@@ -15,17 +14,20 @@ import 'timeline.dart';
 const int _previewSide = 540;
 
 class EditorPage extends StatefulWidget {
-  const EditorPage({super.key});
+  const EditorPage({super.key, required this.core, required this.opened});
+
+  final Core core;
+
+  /// Balasan engine saat proyek dibuka atau dibuat.
+  final Map<String, dynamic> opened;
 
   @override
   State<EditorPage> createState() => _EditorPageState();
 }
 
 class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateMixin {
-  Core? _core;
-  ProjectView? _project;
+  late ProjectView _project;
   String? _selected;
-  String? _fatal;
   int _playhead = 0;
   double _zoom = 60;
   bool _importing = false;
@@ -35,30 +37,32 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
   bool _stale = false;
 
   late final Ticker _ticker;
+  late final AppLifecycleListener _lifecycle;
   int _playStart = 0;
+  bool _playing = false;
+  bool _preparing = false;
+  bool _hasSound = false;
+  int _playToken = 0;
+
+  Core get _core => widget.core;
 
   @override
   void initState() {
     super.initState();
     _ticker = createTicker(_tick);
-    _open();
+    _lifecycle = AppLifecycleListener(onHide: _stop);
+    _project = ProjectView(widget.opened['state'] as Map<String, dynamic>);
+    _refresh();
   }
 
   @override
   void dispose() {
+    _playToken++;
+    _core.stop();
+    _lifecycle.dispose();
     _ticker.dispose();
     _image?.dispose();
     super.dispose();
-  }
-
-  Future<void> _open() async {
-    try {
-      final support = await getApplicationSupportDirectory();
-      _core = Core();
-      _apply(_core!.call({'cmd': 'open', 'dir': '${support.path}/projects/default'}));
-    } catch (error) {
-      if (mounted) setState(() => _fatal = '$error');
-    }
   }
 
   void _apply(Map<String, dynamic> reply) {
@@ -66,15 +70,17 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
     setState(() {
       _project = ProjectView(reply['state'] as Map<String, dynamic>);
       _selected = reply['selected'] as String? ?? _selected;
-      if (!_project!.clips.any((c) => c.id == _selected)) _selected = null;
-      _playhead = min(_playhead, _project!.duration);
+      if (!_project.clips.any((c) => c.id == _selected)) _selected = null;
+      _playhead = min(_playhead, _project.duration);
     });
     _refresh();
   }
 
   void _run(Map<String, Object?> command) {
+    // Campuran suara jadi basi begitu proyek berubah.
+    _stop();
     try {
-      _apply(_core!.call(command));
+      _apply(_core.call(command));
     } catch (error) {
       _showError(error);
     }
@@ -93,8 +99,7 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
     try {
       while (_stale && mounted) {
         _stale = false;
-        final empty = (_project?.duration ?? 0) == 0;
-        final frame = empty ? null : await _core!.render(_playhead, _previewSide);
+        final frame = _project.duration == 0 ? null : await _core.render(_playhead, _previewSide);
         final image = frame == null ? null : await _decode(frame);
         if (!mounted) {
           image?.dispose();
@@ -117,29 +122,56 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
 
   void _seek(int time) {
     _stop();
-    setState(() => _playhead = time.clamp(0, _project?.duration ?? 0));
+    setState(() => _playhead = time.clamp(0, _project.duration));
     _refresh();
   }
 
   void _tick(Duration elapsed) {
-    final end = _project?.duration ?? 0;
-    final time = _playStart + elapsed.inMicroseconds;
+    final end = _project.duration;
+    // Selama ada suara, jamnya ikut posisi suara supaya gambar sinkron.
+    final sound = _hasSound ? _core.position() : -1;
+    final time = sound >= 0 ? sound : _playStart + elapsed.inMicroseconds;
     setState(() => _playhead = min(time, end));
-    if (time >= end) _ticker.stop();
+    if (time >= end) _stop();
     _refresh();
   }
 
   void _stop() {
-    if (_ticker.isActive) setState(_ticker.stop);
+    if (!_playing) return;
+    _playToken++;
+    _ticker.stop();
+    _core.stop();
+    setState(() {
+      _playing = false;
+      _preparing = false;
+    });
   }
 
-  void _togglePlay() {
-    if (_ticker.isActive) return _stop();
-    final end = _project?.duration ?? 0;
+  Future<void> _togglePlay() async {
+    if (_playing) return _stop();
+    final end = _project.duration;
     if (end == 0) return;
-    _playStart = _playhead >= end ? 0 : _playhead;
+    final from = _playhead >= end ? 0 : _playhead;
+    final token = ++_playToken;
+    setState(() {
+      _playing = true;
+      _preparing = true;
+    });
+    final result = await _core.play(from);
+    if (!mounted) return;
+    if (token != _playToken) {
+      // Sudah dibatalkan saat suara masih disiapkan.
+      if (!_playing) _core.stop();
+      return;
+    }
+    if (result < 0) _showError('Suara tidak bisa diputar');
+    setState(() {
+      _preparing = false;
+      _hasSound = result == 1;
+      _playStart = from;
+      _playhead = from;
+    });
     _ticker.start();
-    setState(() {});
   }
 
   Future<void> _import() async {
@@ -153,7 +185,7 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
       final file = await openFile(acceptedTypeGroups: [media]);
       if (file == null || !mounted) return;
       setState(() => _importing = true);
-      _apply(await _core!.callInBackground({'cmd': 'import', 'path': file.path, 'name': file.name}));
+      _apply(await _core.callInBackground({'cmd': 'import', 'path': file.path, 'name': file.name}));
     } catch (error) {
       _showError(error);
     } finally {
@@ -163,7 +195,7 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
 
   /// Klip terpilih, atau klip pertama di bawah playhead.
   ClipView? get _target {
-    final clips = _project?.clips ?? const <ClipView>[];
+    final clips = _project.clips;
     bool under(ClipView c) => c.start < _playhead && _playhead < c.end;
     return clips.where((c) => c.id == _selected && under(c)).firstOrNull ?? clips.where(under).firstOrNull;
   }
@@ -184,14 +216,6 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final project = _project;
-    if (project == null) {
-      return Scaffold(
-        body: Center(
-          child: _fatal == null ? const CircularProgressIndicator() : Text(_fatal!, textAlign: TextAlign.center),
-        ),
-      );
-    }
-
     final tools = [
       IconButton(tooltip: 'Impor', onPressed: _import, icon: const Icon(Icons.add_photo_alternate)),
       IconButton(tooltip: 'Potong', onPressed: _target == null ? null : _split, icon: const Icon(Icons.content_cut)),
@@ -224,7 +248,7 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
         child: AbsorbPointer(
           absorbing: _importing,
           child: Column(children: [
-            if (_importing) const LinearProgressIndicator(),
+            if (_importing || _preparing) const LinearProgressIndicator(),
             Expanded(
               flex: 3,
               child: ColoredBox(
@@ -240,12 +264,16 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
               ),
             ),
             Row(children: [
+              const BackButton(),
               IconButton(
                 tooltip: 'Putar',
                 onPressed: _togglePlay,
-                icon: Icon(_ticker.isActive ? Icons.pause : Icons.play_arrow),
+                icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
               ),
               Text('${_clock(_playhead)} / ${_clock(project.duration)}'),
+              const SizedBox(width: 12),
+              Expanded(child: Text(project.name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end)),
+              const SizedBox(width: 12),
             ]),
             Expanded(
               flex: 2,

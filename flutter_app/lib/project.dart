@@ -26,13 +26,15 @@ class TrackView {
 
 class ProjectView {
   ProjectView(Map<String, dynamic> json)
-      : width = json['width'] as int,
+      : name = json['name'] as String,
+        width = json['width'] as int,
         height = json['height'] as int,
         duration = json['duration'] as int,
         canUndo = json['canUndo'] as bool,
         canRedo = json['canRedo'] as bool,
         tracks = [for (final track in json['tracks'] as List) TrackView(track as Map<String, dynamic>)];
 
+  final String name;
   final int width;
   final int height;
   final int duration;

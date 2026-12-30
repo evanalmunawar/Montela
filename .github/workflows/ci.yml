@@ -19,6 +19,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
+      - name: Install ALSA (suara preview app-ffi)
+        working-directory: .
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - run: cargo build --verbose
       - run: cargo test --verbose
 
@@ -37,7 +40,7 @@ jobs:
       - name: Install FFmpeg dev libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev libavdevice-dev clang ffmpeg
+          sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev libavdevice-dev clang ffmpeg libasound2-dev
       - run: cargo build --verbose --features ffmpeg
       - run: cargo test --verbose --features ffmpeg
       - run: cargo clippy --all-targets --features ffmpeg -- -D warnings
@@ -869,6 +872,9 @@ jobs:
           flutter create --platforms=android --org my.id.montela --project-name montela_studio .
           # Bawaan template memanggil flutter_lints yang tidak kita pakai.
           rm -rf test analysis_options.yaml
+          # AAudio (suara preview) baru ada mulai Android 8 (API 26).
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts
+          grep -q 'minSdk = 26' android/app/build.gradle.kts
           sed -i 's/android:label="montela_studio"/android:label="Montela Flutter"/' android/app/src/main/AndroidManifest.xml
 
       - name: Analisis Dart
@@ -885,13 +891,21 @@ jobs:
           for pair in arm64-v8a:android-arm64 armeabi-v7a:android-arm-neon x86_64:android-x86_64; do
             abi="${pair%%:*}"
             ffmpeg="/tmp/ffmpeg-kit/prebuilt/${pair#*:}/ffmpeg"
-            FFMPEG_DIR="$ffmpeg" cargo ndk -o "$libs" -t "$abi" build --release -p montela-app --features ffmpeg
+            FFMPEG_DIR="$ffmpeg" cargo ndk -o "$libs" -t "$abi" --platform 26 build --release -p montela-app --features ffmpeg
             find -L "$ffmpeg/lib" -maxdepth 1 -name '*.so' -exec cp {} "$libs/$abi/" \;
           done
 
       - name: Build APK
         working-directory: flutter_app
         run: flutter build apk --release --split-per-abi --build-number "$GITHUB_RUN_NUMBER"
+
+      - name: Pastikan library native ikut terbungkus
+        working-directory: flutter_app
+        run: |
+          unzip -l build/app/outputs/flutter-apk/app-arm64-v8a-release.apk > "$RUNNER_TEMP/isi.txt"
+          for lib in libmontela_app.so libavcodec.so libavformat.so; do
+            grep -q "lib/arm64-v8a/$lib" "$RUNNER_TEMP/isi.txt"
+          done
 
       # Kunci tanda tangan tetap, supaya APK baru bisa menimpa yang lama.
       - name: Tanda tangani APK
@@ -933,7 +947,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
-            libavfilter-dev libavdevice-dev clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+            libavfilter-dev libavdevice-dev clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libasound2-dev
 
       - uses: subosito/flutter-action@v2
         with:
@@ -957,3 +971,66 @@ jobs:
         with:
           name: montela-flutter-linux
           path: montela-flutter-linux.tar.gz
+
+  flutter-windows:
+    name: Build Flutter (Windows)
+    runs-on: windows-latest
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      # FFmpeg dari vcpkg, versi port-nya sama dengan job desktop. Hasil build
+      # di-cache supaya tidak dikompilasi ulang tiap push.
+      - name: Cache FFmpeg vcpkg
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-ffmpeg-x64-c40aaa40
+
+      - name: Install FFmpeg (vcpkg)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+          if ((git -C $vcpkgRoot rev-parse --is-shallow-repository) -eq 'true') {
+            git -C $vcpkgRoot fetch --unshallow origin
+          } else {
+            git -C $vcpkgRoot fetch origin
+          }
+          $overlayDir = "$env:RUNNER_TEMP\vcpkg-overlay-ports\ffmpeg"
+          New-Item -ItemType Directory -Force -Path $overlayDir | Out-Null
+          git -C $vcpkgRoot archive c40aaa40e075d25ef1e812daa7333778890b6b0d | tar -x -C $overlayDir
+          vcpkg install ffmpeg:x64-windows --overlay-ports="$overlayDir"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          echo "FFMPEG_DIR=$vcpkgRoot\installed\x64-windows" >> $env:GITHUB_ENV
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build engine
+        working-directory: engine
+        run: cargo build --release -p montela-app --features ffmpeg
+
+      - name: Build aplikasi
+        working-directory: flutter_app
+        shell: bash
+        run: |
+          flutter create --platforms=windows --org my.id.montela --project-name montela_studio .
+          rm -rf test analysis_options.yaml
+          flutter build windows --release
+          out=build/windows/x64/runner/Release
+          cp ../engine/target/release/montela_app.dll "$out/"
+          cp "$(cygpath -u "$FFMPEG_DIR")"/bin/*.dll "$out/"
+          ls "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: montela-flutter-windows
+          path: flutter_app/build/windows/x64/runner/Release

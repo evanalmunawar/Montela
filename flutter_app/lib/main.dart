@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'editor_page.dart';
+import 'projects_page.dart';
 
 void main() => runApp(const MontelaApp());
 
@@ -15,7 +15,7 @@ class MontelaApp extends StatelessWidget {
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF7C5CFF), brightness: Brightness.dark),
       ),
-      home: const EditorPage(),
+      home: const ProjectsPage(),
     );
   }
 }

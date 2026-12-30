@@ -2,18 +2,32 @@
 //! keadaan dikunci `Mutex`; panic ditahan supaya tidak mematikan aplikasi.
 
 mod app;
+mod output;
+mod sound;
 
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub use app::{App, Command, Rendered};
+pub use sound::{Snapshot, Sound};
 
-pub struct Handle(Mutex<App>);
+/// Suara dikunci terpisah supaya mencampur tidak menahan editing dan render.
+#[derive(Default)]
+pub struct Handle {
+    app: Mutex<App>,
+    sound: Sound,
+}
+
+impl Handle {
+    fn app(&self) -> MutexGuard<'_, App> {
+        self.app.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 #[no_mangle]
 pub extern "C" fn montela_new() -> *mut Handle {
-    Box::into_raw(Box::new(Handle(Mutex::new(App::default()))))
+    Box::into_raw(Box::default())
 }
 
 /// # Safety
@@ -26,11 +40,7 @@ pub unsafe extern "C" fn montela_call(
 ) -> *mut c_char {
     let response = catch_unwind(AssertUnwindSafe(|| {
         let request = CStr::from_ptr(request).to_string_lossy();
-        (*handle)
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .call(&request)
+        (*handle).app().call(&request)
     }))
     .unwrap_or_else(|_| r#"{"ok":false,"error":"engine panic"}"#.into());
     CString::new(response).map_or(std::ptr::null_mut(), CString::into_raw)
@@ -59,11 +69,7 @@ pub unsafe extern "C" fn montela_render(
     height: *mut u32,
 ) -> *mut u8 {
     let frame = catch_unwind(AssertUnwindSafe(|| {
-        (*handle)
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .render(time_us, max_side)
+        (*handle).app().render(time_us, max_side)
     }));
     let Ok(Ok(frame)) = frame else {
         return std::ptr::null_mut();
@@ -86,4 +92,39 @@ pub unsafe extern "C" fn montela_free_frame(data: *mut u8, width: u32, height: u
             data, length,
         )));
     }
+}
+
+/// Campur lalu putar suara mulai `time_us` (memblokir selama mencampur).
+/// 1 = terdengar, 0 = proyek tanpa suara atau dibatalkan, -1 = gagal.
+///
+/// # Safety
+/// `handle` dari [`montela_new`].
+#[no_mangle]
+pub unsafe extern "C" fn montela_play(handle: *const Handle, time_us: i64) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = &*handle;
+        let ticket = handle.sound.ticket();
+        let snapshot = handle.app().snapshot();
+        match snapshot.and_then(|s| handle.sound.play(&s, time_us, ticket)) {
+            Ok(playing) => i32::from(playing),
+            Err(_) => -1,
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+/// # Safety
+/// `handle` dari [`montela_new`].
+#[no_mangle]
+pub unsafe extern "C" fn montela_stop(handle: *const Handle) {
+    let _ = catch_unwind(AssertUnwindSafe(|| (*handle).sound.stop()));
+}
+
+/// Posisi suara dalam mikrodetik, atau -1 kalau tidak sedang memutar.
+///
+/// # Safety
+/// `handle` dari [`montela_new`].
+#[no_mangle]
+pub unsafe extern "C" fn montela_position(handle: *const Handle) -> i64 {
+    catch_unwind(AssertUnwindSafe(|| (*handle).sound.position_us())).unwrap_or(-1)
 }

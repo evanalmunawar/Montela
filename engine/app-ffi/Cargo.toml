@@ -15,6 +15,13 @@ montela-engine-core = { path = "../engine-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Suara preview: Android langsung ke AAudio (cpal butuh konteks Java di sana).
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-26"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = "0.18"
+
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 

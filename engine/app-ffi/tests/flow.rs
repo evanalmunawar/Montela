@@ -1,6 +1,6 @@
 //! Alur yang dipakai UI: buka, impor, belah, render, buka lagi.
 
-use montela_app::App;
+use montela_app::{App, Sound};
 use serde_json::{json, Value};
 
 fn call(app: &mut App, request: Value) -> Value {
@@ -62,6 +62,76 @@ fn image_project() {
         .save(&file)
         .unwrap();
     flow(&file, &dir.join("proyek"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn project_list() {
+    let root = folder("daftar");
+    let mut app = App::default();
+    let reply = call(
+        &mut app,
+        json!({"cmd": "create", "root": root, "name": "Satu", "width": 1920, "height": 1080}),
+    );
+    assert_eq!(reply["state"]["width"], 1920);
+    let listed = call(&mut app, json!({"cmd": "list", "root": root}));
+    let id = listed["projects"][0]["id"].as_str().unwrap().to_string();
+    let renamed = call(
+        &mut app,
+        json!({"cmd": "rename", "root": root, "id": id, "name": "Dua"}),
+    );
+    assert_eq!(renamed["projects"][0]["name"], "Dua");
+
+    // Id yang keluar dari folder proyek ditolak.
+    let bad = app.call(
+        &json!({"cmd": "remove", "root": root.join("x"), "id": format!("../{id}")}).to_string(),
+    );
+    assert!(bad.contains("tidak ditemukan"), "{bad}");
+
+    let removed = call(&mut app, json!({"cmd": "remove", "root": root, "id": id}));
+    assert_eq!(removed["projects"], json!([]));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "ffmpeg")]
+#[test]
+fn mix_has_sound_from_video() {
+    let dir = folder("suara");
+    let file = dir.join("nada.mp4");
+    let made = std::process::Command::new("ffmpeg")
+        .args([
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x240:d=2:r=30",
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-pix_fmt",
+            "yuv420p",
+            "-shortest",
+        ])
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut app = App::default();
+    call(&mut app, json!({"cmd": "open", "dir": dir.join("proyek")}));
+    call(
+        &mut app,
+        json!({"cmd": "import", "path": file, "name": "nada.mp4"}),
+    );
+    let sound = Sound::default();
+    let mix = sound
+        .mix(&app.snapshot().unwrap())
+        .expect("harus ada suara");
+    assert!(mix.len() > 48_000, "{}", mix.len());
+    assert!(mix.iter().any(|s| s.abs() > 0.05));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

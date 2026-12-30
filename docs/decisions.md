@@ -2,6 +2,12 @@
 
 Log keputusan penting dan alasannya, supaya tidak perlu dijelaskan ulang nanti.
 
+## 2026-12-31 — Suara preview di app Flutter
+
+- Campuran dibuat `audio_mixer::mixdown` di engine, diputar dari Rust: AAudio (`ndk`) di Android, `cpal` di Linux dan Windows. `cpal` tidak dipakai di Android karena butuh konteks Java yang tidak tersedia lewat `dart:ffi`.
+- Posisi suara jadi jam preview supaya gambar sinkron.
+- Batasan: campuran dibuat untuk seluruh proyek tiap kali putar (decode di-cache); proyek panjang akan boros memori, perlu dicampur bertahap nanti.
+
 ## 2026-12-30 — UI pindah ke Flutter; logika editing ke `editor-core`
 
 - UI Android, Linux, dan Windows akan ditulis sekali dalam Flutter (dipanggil lewat `dart:ffi` ke crate `engine/app-ffi`; `flutter_rust_bridge` tidak dipakai supaya tidak perlu pembangkit kode). Editor Kotlin tetap dipakai dan tidak diubah sampai Flutter setara.
