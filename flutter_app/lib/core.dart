@@ -1,0 +1,84 @@
+// Jembatan ke library Rust `montela_app` (engine/app-ffi).
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+typedef _New = Pointer<Void> Function();
+typedef _Call = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
+typedef _FreeStringC = Void Function(Pointer<Utf8>);
+typedef _FreeString = void Function(Pointer<Utf8>);
+typedef _RenderC = Pointer<Uint8> Function(Pointer<Void>, Int64, Uint32, Pointer<Uint32>, Pointer<Uint32>);
+typedef _Render = Pointer<Uint8> Function(Pointer<Void>, int, int, Pointer<Uint32>, Pointer<Uint32>);
+typedef _FreeFrameC = Void Function(Pointer<Uint8>, Uint32, Uint32);
+typedef _FreeFrame = void Function(Pointer<Uint8>, int, int);
+
+// Dibuka sekali per isolate.
+final DynamicLibrary _library = DynamicLibrary.open(Platform.isWindows ? 'montela_app.dll' : 'libmontela_app.so');
+final _New _new = _library.lookupFunction<_New, _New>('montela_new');
+final _Call _call = _library.lookupFunction<_Call, _Call>('montela_call');
+final _FreeString _freeString = _library.lookupFunction<_FreeStringC, _FreeString>('montela_free_string');
+final _Render _render = _library.lookupFunction<_RenderC, _Render>('montela_render');
+final _FreeFrame _freeFrame = _library.lookupFunction<_FreeFrameC, _FreeFrame>('montela_free_frame');
+
+class CoreError implements Exception {
+  CoreError(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class Frame {
+  Frame(this.width, this.height, this.rgba);
+  final int width;
+  final int height;
+  final Uint8List rgba;
+}
+
+class Core {
+  final int _address = _new().address;
+
+  Map<String, dynamic> call(Map<String, Object?> request) => _callAt(_address, request);
+
+  /// Untuk perintah lama (impor) supaya layar tidak membeku.
+  Future<Map<String, dynamic>> callInBackground(Map<String, Object?> request) => _callIsolate(_address, request);
+
+  Future<Frame?> render(int timeUs, int maxSide) => _renderIsolate(_address, timeUs, maxSide);
+}
+
+// Fungsi tingkat atas supaya closure isolate tidak ikut membawa objek lain.
+Future<Map<String, dynamic>> _callIsolate(int address, Map<String, Object?> request) =>
+    Isolate.run(() => _callAt(address, request));
+
+Future<Frame?> _renderIsolate(int address, int timeUs, int maxSide) =>
+    Isolate.run(() => _renderAt(address, timeUs, maxSide));
+
+Map<String, dynamic> _callAt(int address, Map<String, Object?> request) {
+  final input = jsonEncode(request).toNativeUtf8();
+  final output = _call(Pointer<Void>.fromAddress(address), input);
+  malloc.free(input);
+  if (output == nullptr) throw CoreError('Engine tidak membalas');
+  final reply = jsonDecode(output.toDartString()) as Map<String, dynamic>;
+  _freeString(output);
+  if (reply['ok'] != true) throw CoreError(reply['error'] as String);
+  return reply;
+}
+
+Frame? _renderAt(int address, int timeUs, int maxSide) {
+  final size = calloc<Uint32>(2);
+  try {
+    final data = _render(Pointer<Void>.fromAddress(address), timeUs, maxSide, size, size + 1);
+    if (data == nullptr) return null;
+    final width = size[0];
+    final height = size[1];
+    final rgba = Uint8List.fromList(data.asTypedList(width * height * 4));
+    _freeFrame(data, width, height);
+    return Frame(width, height, rgba);
+  } finally {
+    calloc.free(size);
+  }
+}

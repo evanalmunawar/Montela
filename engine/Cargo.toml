@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["engine-core", "editor-core"]
+members = ["engine-core", "editor-core", "app-ffi"]
 
 [profile.release]
 opt-level = 3

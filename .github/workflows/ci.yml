@@ -814,3 +814,145 @@ jobs:
               --prerelease \
               --target "$GITHUB_SHA"
           fi
+
+  flutter-android:
+    name: Build Flutter (Android APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Install cargo-ndk
+        run: command -v cargo-ndk || cargo install cargo-ndk --locked
+
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r26c
+          link-to-sdk: true
+
+      # Kunci dan isinya sama dengan job mobile-android.
+      - name: Cache FFmpeg Android
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ffmpeg-kit/prebuilt/*/ffmpeg
+          key: ffmpeg-android-r26c-${{ hashFiles('.github/scripts/build-ffmpeg-android.sh') }}
+
+      - name: Build FFmpeg native (3 ABI)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y nasm autoconf automake libtool pkg-config gettext autopoint gperf groff texinfo
+          bash .github/scripts/build-ffmpeg-android.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Buat folder platform Android
+        working-directory: flutter_app
+        run: |
+          flutter create --platforms=android --org my.id.montela --project-name montela_studio .
+          rm -rf test
+          sed -i 's/android:label="montela_studio"/android:label="Montela Flutter"/' android/app/src/main/AndroidManifest.xml
+
+      - name: Analisis Dart
+        working-directory: flutter_app
+        run: flutter analyze --no-fatal-infos
+
+      - name: Cross-compile engine dan salin FFmpeg
+        working-directory: engine
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -e
+          libs="$GITHUB_WORKSPACE/flutter_app/android/app/src/main/jniLibs"
+          for pair in arm64-v8a:android-arm64 armeabi-v7a:android-arm-neon x86_64:android-x86_64; do
+            abi="${pair%%:*}"
+            ffmpeg="/tmp/ffmpeg-kit/prebuilt/${pair#*:}/ffmpeg"
+            FFMPEG_DIR="$ffmpeg" cargo ndk -o "$libs" -t "$abi" build --release -p montela-app --features ffmpeg
+            find -L "$ffmpeg/lib" -maxdepth 1 -name '*.so' -exec cp {} "$libs/$abi/" \;
+          done
+
+      - name: Build APK
+        working-directory: flutter_app
+        run: flutter build apk --release --split-per-abi --build-number "$GITHUB_RUN_NUMBER"
+
+      # Kunci tanda tangan tetap, supaya APK baru bisa menimpa yang lama.
+      - name: Tanda tangani APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] || exit 0
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/montela.keystore"
+          signer="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          for apk in flutter_app/build/app/outputs/flutter-apk/app-*-release.apk; do
+            "$signer" sign --ks "$RUNNER_TEMP/montela.keystore" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" --key-pass env:ANDROID_KEY_PASSWORD "$apk"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: montela-flutter-arm64
+          path: flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: montela-flutter-android-semua
+          path: flutter_app/build/app/outputs/flutter-apk/app-*-release.apk
+
+  flutter-linux:
+    name: Build Flutter (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Install dependensi
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            libavfilter-dev libavdevice-dev clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build engine
+        working-directory: engine
+        run: cargo build --release -p montela-app --features ffmpeg
+
+      - name: Build aplikasi
+        working-directory: flutter_app
+        run: |
+          flutter create --platforms=linux --org my.id.montela --project-name montela_studio .
+          rm -rf test
+          flutter build linux --release
+          cp ../engine/target/release/libmontela_app.so build/linux/x64/release/bundle/lib/
+          tar czf ../montela-flutter-linux.tar.gz -C build/linux/x64/release/bundle .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: montela-flutter-linux
+          path: montela-flutter-linux.tar.gz

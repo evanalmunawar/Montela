@@ -484,6 +484,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "montela-app"
+version = "0.0.1"
+dependencies = [
+ "image",
+ "montela-editor-core",
+ "montela-engine-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "montela-editor-core"
 version = "0.0.1"
 dependencies = [

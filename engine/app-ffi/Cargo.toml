@@ -1,0 +1,22 @@
+[package]
+name = "montela-app"
+version = "0.0.1"
+edition = "2021"
+description = "Jembatan C ABI antara UI Flutter dengan editor-core dan engine-core"
+license = "Apache-2.0"
+
+[lib]
+name = "montela_app"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+montela-editor-core = { path = "../editor-core" }
+montela-engine-core = { path = "../engine-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[features]
+ffmpeg = ["montela-engine-core/ffmpeg"]

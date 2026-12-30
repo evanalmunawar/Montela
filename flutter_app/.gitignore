@@ -1,0 +1,11 @@
+# Folder platform dibuat CI lewat `flutter create` (lihat README).
+/android/
+/linux/
+/windows/
+/test/
+.dart_tool/
+.metadata
+.flutter-plugins*
+/build/
+pubspec.lock
+*.iml
