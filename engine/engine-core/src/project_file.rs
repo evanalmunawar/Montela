@@ -118,7 +118,8 @@ pub fn load_project(
 /// file project tidak menyimpan path absolut (yang akan rusak kalau folder
 /// project dipindah ke komputer lain).
 fn to_relative(base_dir: &Path, abs_path: &Path) -> Result<PathBuf, ProjectFileError> {
-    pathdiff(abs_path, base_dir).ok_or_else(|| ProjectFileError::SourcePathOutsideProject(abs_path.to_path_buf()))
+    pathdiff(abs_path, base_dir)
+        .ok_or_else(|| ProjectFileError::SourcePathOutsideProject(abs_path.to_path_buf()))
 }
 
 /// Implementasi sederhana "path diff": hitung path relatif dari `base` ke
@@ -144,7 +145,8 @@ fn pathdiff(target: &Path, base: &Path) -> Option<PathBuf> {
         // Masih mungkin valid jika salah satunya root ("/"), jadi hanya
         // tolak kalau benar-benar tidak ada overlap sama sekali dan
         // keduanya adalah absolute path yang berbeda total.
-        if base.is_absolute() && target.is_absolute() && base_components[0] != target_components[0] {
+        if base.is_absolute() && target.is_absolute() && base_components[0] != target_components[0]
+        {
             return None;
         }
     }
@@ -168,7 +170,9 @@ mod tests {
     fn sample_project() -> Project {
         let mut project = Project::new("Test Project");
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "photo", 0, 1_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "photo", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(track);
         project
     }
@@ -183,10 +187,21 @@ mod tests {
         fs::write(&photo_path, b"fake png bytes").unwrap();
 
         let project = sample_project();
-        save_project(&project_path, &project, &[("photo".to_string(), photo_path.clone())]).unwrap();
+        save_project(
+            &project_path,
+            &project,
+            &[("photo".to_string(), photo_path.clone())],
+        )
+        .unwrap();
 
-        let (loaded_project, registry) =
-            load_project(&project_path, crate::media::Dimensions { width: 100, height: 100 }).unwrap();
+        let (loaded_project, registry) = load_project(
+            &project_path,
+            crate::media::Dimensions {
+                width: 100,
+                height: 100,
+            },
+        )
+        .unwrap();
 
         assert_eq!(loaded_project.name, "Test Project");
         assert_eq!(loaded_project.tracks().len(), 1);
@@ -206,13 +221,22 @@ mod tests {
         let project = sample_project();
         save_project(&project_path, &project, &[]).unwrap();
 
-        let (mut loaded_project, _registry) =
-            load_project(&project_path, crate::media::Dimensions { width: 100, height: 100 }).unwrap();
+        let (mut loaded_project, _registry) = load_project(
+            &project_path,
+            crate::media::Dimensions {
+                width: 100,
+                height: 100,
+            },
+        )
+        .unwrap();
 
         // Kalau track_index tidak direkonstruksi, track_mut akan selalu
         // gagal walau track "t1" jelas ada di file yang baru di-load.
         let track = loaded_project.track_mut("t1");
-        assert!(track.is_ok(), "track_index seharusnya direkonstruksi saat load");
+        assert!(
+            track.is_ok(),
+            "track_index seharusnya direkonstruksi saat load"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -227,7 +251,12 @@ mod tests {
         fs::write(&photo_path, b"fake png bytes").unwrap();
 
         let project = sample_project();
-        save_project(&project_path, &project, &[("photo".to_string(), photo_path)]).unwrap();
+        save_project(
+            &project_path,
+            &project,
+            &[("photo".to_string(), photo_path)],
+        )
+        .unwrap();
 
         let raw_json = fs::read_to_string(&project_path).unwrap();
         // Path di dalam file JSON harus relatif ("assets/photo.png"),
@@ -242,7 +271,10 @@ mod tests {
     fn load_fails_gracefully_for_nonexistent_file() {
         let result = load_project(
             "/tmp/montela-test-does-not-exist.montela",
-            crate::media::Dimensions { width: 100, height: 100 },
+            crate::media::Dimensions {
+                width: 100,
+                height: 100,
+            },
         );
         assert!(matches!(result, Err(ProjectFileError::Io(_))));
     }
@@ -285,7 +317,13 @@ mod tests {
         }"#;
         fs::write(&project_path, old_format_json).unwrap();
 
-        let result = load_project(&project_path, crate::media::Dimensions { width: 100, height: 100 });
+        let result = load_project(
+            &project_path,
+            crate::media::Dimensions {
+                width: 100,
+                height: 100,
+            },
+        );
         let (project, _registry) = result.expect("file format lama harus tetap bisa di-load");
         let clip = &project.tracks()[0].clips()[0];
         // Transform yang hilang dari JSON harus terisi default (identity),

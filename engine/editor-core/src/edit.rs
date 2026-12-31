@@ -15,7 +15,7 @@ use crate::motion::{self, Pose};
 pub const MIN_CLIP_US: i64 = 100_000;
 const MARKER_NEAR_US: i64 = 150_000;
 
-fn new_id(prefix: &str) -> String {
+pub(crate) fn new_id(prefix: &str) -> String {
     format!("{prefix}-{}", Uuid::new_v4())
 }
 
@@ -58,6 +58,16 @@ fn open_edge(clip: &mut Clip, transition: &str, fade: &str) {
     }
 }
 
+/// Belah klip di `offset`; bagian kanan mendapat id baru.
+pub(crate) fn halves(clip: &Clip, offset: i64) -> (Clip, Clip) {
+    let mut left = left_part(clip, offset);
+    open_edge(&mut left, "transition_out", "ui_fade_out");
+    let mut right = right_part(clip, offset);
+    open_edge(&mut right, "transition_in", "ui_fade_in");
+    right.id = new_id("clip");
+    (left, right)
+}
+
 /// Dokumen yang sedang diedit beserta riwayatnya.
 #[derive(Debug, Default)]
 pub struct Editor {
@@ -75,6 +85,10 @@ impl Editor {
 
     pub fn document(&self) -> &Document {
         &self.doc
+    }
+
+    pub(crate) fn doc_mut(&mut self) -> &mut Document {
+        &mut self.doc
     }
 
     pub fn can_undo(&self) -> bool {
@@ -95,7 +109,11 @@ impl Editor {
 
     /// Jalankan perubahan pada baris dan catat ke riwayat. Baris yang jadi
     /// kosong dibuang. `gesture_ms` diisi untuk drag supaya jadi satu langkah.
-    fn change<R>(&mut self, gesture_ms: Option<u64>, edit: impl FnOnce(&mut Vec<Track>) -> R) -> R {
+    pub(crate) fn change<R>(
+        &mut self,
+        gesture_ms: Option<u64>,
+        edit: impl FnOnce(&mut Vec<Track>) -> R,
+    ) -> R {
         let before = self.doc.tracks.clone();
         let result = edit(&mut self.doc.tracks);
         self.doc.tracks.retain(|t| !t.clips.is_empty());
@@ -197,11 +215,7 @@ impl Editor {
     /// Belah jadi dua di `at`; mengembalikan id bagian kanan.
     pub fn split(&mut self, id: &str, at: i64) -> Option<String> {
         self.cut(id, at, false, |clip, offset| {
-            let mut left = left_part(clip, offset);
-            open_edge(&mut left, "transition_out", "ui_fade_out");
-            let mut right = right_part(clip, offset);
-            open_edge(&mut right, "transition_in", "ui_fade_in");
-            right.id = new_id("clip");
+            let (left, right) = halves(clip, offset);
             vec![left, right]
         })
     }

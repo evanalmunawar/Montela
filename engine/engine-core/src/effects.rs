@@ -172,27 +172,47 @@ pub fn apply_effects(frame: &Frame, resolved: &ResolvedEffects) -> Frame {
     }
 
     let mut rgba = frame.rgba.clone();
-    rgba.as_chunks_mut::<4>().0.par_iter_mut().with_min_len(4096).for_each(|pixel| apply_per_pixel_effects(pixel, resolved));
+    rgba.as_chunks_mut::<4>()
+        .0
+        .par_iter_mut()
+        .with_min_len(4096)
+        .for_each(|pixel| apply_per_pixel_effects(pixel, resolved));
 
     if resolved.vignette > 0.0 {
-        apply_vignette(&mut rgba, frame.dimensions.width as usize, resolved.vignette.min(1.0));
+        apply_vignette(
+            &mut rgba,
+            frame.dimensions.width as usize,
+            resolved.vignette.min(1.0),
+        );
     }
 
     let blur_radius = resolved.blur.clamp(0.0, MAX_BLUR_RADIUS_PX).round() as usize;
     let rgba = if blur_radius > 0 {
-        box_blur(&rgba, frame.dimensions.width as usize, frame.dimensions.height as usize, blur_radius)
+        box_blur(
+            &rgba,
+            frame.dimensions.width as usize,
+            frame.dimensions.height as usize,
+            blur_radius,
+        )
     } else {
         rgba
     };
 
-    Frame { dimensions: frame.dimensions, rgba }
+    Frame {
+        dimensions: frame.dimensions,
+        rgba,
+    }
 }
 
 /// Terapkan brightness -> contrast -> saturation -> grayscale ke SATU pixel
 /// RGBA (alpha tidak disentuh sama sekali -- kelima efek ini murni efek
 /// warna, transparansi tetap tanggung jawab `Transform::opacity`/mask).
 fn apply_per_pixel_effects(pixel: &mut [u8; 4], resolved: &ResolvedEffects) {
-    let mut rgb = [pixel[0] as f64 / 255.0, pixel[1] as f64 / 255.0, pixel[2] as f64 / 255.0];
+    let mut rgb = [
+        pixel[0] as f64 / 255.0,
+        pixel[1] as f64 / 255.0,
+        pixel[2] as f64 / 255.0,
+    ];
 
     // Brightness: offset langsung.
     for c in rgb.iter_mut() {
@@ -274,9 +294,19 @@ fn box_blur(rgba: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> 
     box_blur_pass(&horizontal, width, height, radius, false)
 }
 
-fn box_blur_pass(rgba: &[u8], width: usize, height: usize, radius: usize, horizontal: bool) -> Vec<u8> {
+fn box_blur_pass(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    horizontal: bool,
+) -> Vec<u8> {
     let mut output = vec![0u8; rgba.len()];
-    let (primary_len, secondary_len) = if horizontal { (width, height) } else { (height, width) };
+    let (primary_len, secondary_len) = if horizontal {
+        (width, height)
+    } else {
+        (height, width)
+    };
 
     for secondary in 0..secondary_len {
         for primary in 0..primary_len {
@@ -286,7 +316,11 @@ fn box_blur_pass(rgba: &[u8], width: usize, height: usize, radius: usize, horizo
             let lo = primary.saturating_sub(radius);
             let hi = (primary + radius).min(primary_len - 1);
             for p in lo..=hi {
-                let (x, y) = if horizontal { (p, secondary) } else { (secondary, p) };
+                let (x, y) = if horizontal {
+                    (p, secondary)
+                } else {
+                    (secondary, p)
+                };
                 let idx = (y * width + x) * 4;
                 for (channel, acc) in sum.iter_mut().enumerate() {
                     *acc += rgba[idx + channel] as u32;
@@ -294,7 +328,11 @@ fn box_blur_pass(rgba: &[u8], width: usize, height: usize, radius: usize, horizo
                 count += 1;
             }
 
-            let (x, y) = if horizontal { (primary, secondary) } else { (secondary, primary) };
+            let (x, y) = if horizontal {
+                (primary, secondary)
+            } else {
+                (secondary, primary)
+            };
             let out_idx = (y * width + x) * 4;
             for (channel, total) in sum.iter().enumerate() {
                 output[out_idx + channel] = (*total / count.max(1)) as u8;
@@ -316,11 +354,23 @@ mod tests {
         for _ in 0..pixel_count {
             buf.extend_from_slice(&rgba);
         }
-        Frame { dimensions: Dimensions { width, height }, rgba: buf }
+        Frame {
+            dimensions: Dimensions { width, height },
+            rgba: buf,
+        }
     }
 
     fn identity() -> ResolvedEffects {
-        ResolvedEffects { brightness: 0.0, contrast: 1.0, saturation: 1.0, grayscale: 0.0, blur: 0.0, temperature: 0.0, fade: 0.0, vignette: 0.0 }
+        ResolvedEffects {
+            brightness: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            grayscale: 0.0,
+            blur: 0.0,
+            temperature: 0.0,
+            fade: 0.0,
+            vignette: 0.0,
+        }
     }
 
     #[test]
@@ -333,36 +383,74 @@ mod tests {
     #[test]
     fn apply_effects_brightness_increases_channel_values() {
         let frame = solid_frame(2, 2, [100, 100, 100, 255]);
-        let resolved = ResolvedEffects { brightness: 0.2, ..identity() };
+        let resolved = ResolvedEffects {
+            brightness: 0.2,
+            ..identity()
+        };
         let result = apply_effects(&frame, &resolved);
         // 100/255 + 0.2 = ~0.592 -> ~151
-        assert!(result.rgba[0] > 140 && result.rgba[0] < 160, "R harus naik signifikan, didapat {}", result.rgba[0]);
-        assert_eq!(result.rgba[3], 255, "alpha tidak boleh ikut berubah oleh brightness");
+        assert!(
+            result.rgba[0] > 140 && result.rgba[0] < 160,
+            "R harus naik signifikan, didapat {}",
+            result.rgba[0]
+        );
+        assert_eq!(
+            result.rgba[3], 255,
+            "alpha tidak boleh ikut berubah oleh brightness"
+        );
     }
 
     #[test]
     fn apply_effects_negative_brightness_decreases_channel_values() {
         let frame = solid_frame(2, 2, [200, 200, 200, 255]);
-        let resolved = ResolvedEffects { brightness: -0.3, ..identity() };
+        let resolved = ResolvedEffects {
+            brightness: -0.3,
+            ..identity()
+        };
         let result = apply_effects(&frame, &resolved);
-        assert!(result.rgba[0] < 150, "R harus turun signifikan, didapat {}", result.rgba[0]);
+        assert!(
+            result.rgba[0] < 150,
+            "R harus turun signifikan, didapat {}",
+            result.rgba[0]
+        );
     }
 
     #[test]
     fn apply_effects_grayscale_full_mix_removes_color_difference() {
         // Pixel oranye terang -- R, G, B jauh berbeda satu sama lain.
         let frame = solid_frame(2, 2, [255, 128, 0, 255]);
-        let resolved = ResolvedEffects { grayscale: 1.0, ..identity() };
+        let resolved = ResolvedEffects {
+            grayscale: 1.0,
+            ..identity()
+        };
         let result = apply_effects(&frame, &resolved);
-        assert_eq!(result.rgba[0], result.rgba[1], "grayscale penuh: R harus sama dengan G");
-        assert_eq!(result.rgba[1], result.rgba[2], "grayscale penuh: G harus sama dengan B");
+        assert_eq!(
+            result.rgba[0], result.rgba[1],
+            "grayscale penuh: R harus sama dengan G"
+        );
+        assert_eq!(
+            result.rgba[1], result.rgba[2],
+            "grayscale penuh: G harus sama dengan B"
+        );
     }
 
     #[test]
     fn apply_effects_grayscale_partial_mix_is_between_original_and_gray() {
         let frame = solid_frame(2, 2, [255, 0, 0, 255]);
-        let full_gray = apply_effects(&frame, &ResolvedEffects { grayscale: 1.0, ..identity() });
-        let half_gray = apply_effects(&frame, &ResolvedEffects { grayscale: 0.5, ..identity() });
+        let full_gray = apply_effects(
+            &frame,
+            &ResolvedEffects {
+                grayscale: 1.0,
+                ..identity()
+            },
+        );
+        let half_gray = apply_effects(
+            &frame,
+            &ResolvedEffects {
+                grayscale: 0.5,
+                ..identity()
+            },
+        );
         // R di half_gray harus di antara R asli (255) dan R full_gray.
         assert!(half_gray.rgba[0] < 255 && half_gray.rgba[0] > full_gray.rgba[0]);
     }
@@ -370,17 +458,38 @@ mod tests {
     #[test]
     fn apply_effects_saturation_zero_matches_full_grayscale() {
         let frame = solid_frame(2, 2, [255, 128, 0, 255]);
-        let via_saturation = apply_effects(&frame, &ResolvedEffects { saturation: 0.0, ..identity() });
-        let via_grayscale = apply_effects(&frame, &ResolvedEffects { grayscale: 1.0, ..identity() });
-        assert_eq!(via_saturation.rgba, via_grayscale.rgba, "saturation 0.0 harus identik dengan grayscale 1.0 (luminance sama)");
+        let via_saturation = apply_effects(
+            &frame,
+            &ResolvedEffects {
+                saturation: 0.0,
+                ..identity()
+            },
+        );
+        let via_grayscale = apply_effects(
+            &frame,
+            &ResolvedEffects {
+                grayscale: 1.0,
+                ..identity()
+            },
+        );
+        assert_eq!(
+            via_saturation.rgba, via_grayscale.rgba,
+            "saturation 0.0 harus identik dengan grayscale 1.0 (luminance sama)"
+        );
     }
 
     #[test]
     fn apply_effects_contrast_pushes_values_away_from_midpoint() {
         let frame = solid_frame(2, 2, [180, 180, 180, 255]); // di atas titik tengah 0.5 (~127)
-        let resolved = ResolvedEffects { contrast: 2.0, ..identity() };
+        let resolved = ResolvedEffects {
+            contrast: 2.0,
+            ..identity()
+        };
         let result = apply_effects(&frame, &resolved);
-        assert!(result.rgba[0] > 180, "contrast > 1.0 pada channel di atas 0.5 harus mendorongnya lebih tinggi lagi");
+        assert!(
+            result.rgba[0] > 180,
+            "contrast > 1.0 pada channel di atas 0.5 harus mendorongnya lebih tinggi lagi"
+        );
     }
 
     #[test]
@@ -398,23 +507,42 @@ mod tests {
                 rgba.extend_from_slice(&[value, value, value, 255]);
             }
         }
-        let frame = Frame { dimensions: Dimensions { width, height }, rgba };
-        let resolved = ResolvedEffects { blur: 3.0, ..identity() };
+        let frame = Frame {
+            dimensions: Dimensions { width, height },
+            rgba,
+        };
+        let resolved = ResolvedEffects {
+            blur: 3.0,
+            ..identity()
+        };
         let result = apply_effects(&frame, &resolved);
 
         let mid_y = (height / 2) as usize;
         let edge_x = (width / 2) as usize;
         let idx = (mid_y * width as usize + edge_x) * 4;
         let value = result.rgba[idx];
-        assert!(value > 10 && value < 245, "pixel di tepi tajam setelah blur harus jadi abu-abu campuran, didapat {value}");
+        assert!(
+            value > 10 && value < 245,
+            "pixel di tepi tajam setelah blur harus jadi abu-abu campuran, didapat {value}"
+        );
     }
 
     #[test]
     fn apply_effects_blur_zero_keeps_frame_unchanged() {
         let frame = solid_frame(4, 4, [50, 60, 70, 255]);
-        let resolved = ResolvedEffects { brightness: 0.1, blur: 0.0, ..identity() };
+        let resolved = ResolvedEffects {
+            brightness: 0.1,
+            blur: 0.0,
+            ..identity()
+        };
         let with_blur_zero = apply_effects(&frame, &resolved);
-        let without_blur_field = apply_effects(&frame, &ResolvedEffects { brightness: 0.1, ..identity() });
+        let without_blur_field = apply_effects(
+            &frame,
+            &ResolvedEffects {
+                brightness: 0.1,
+                ..identity()
+            },
+        );
         assert_eq!(with_blur_zero.rgba, without_blur_field.rgba);
     }
 
@@ -430,8 +558,12 @@ mod tests {
         use crate::keyframe::{Easing, Keyframe};
         let mut effects = Effects::identity();
         effects.brightness = AnimatedValue::new();
-        effects.brightness.add_keyframe(Keyframe::new(0, 0.0, Easing::Linear));
-        effects.brightness.add_keyframe(Keyframe::new(1000, 1.0, Easing::Linear));
+        effects
+            .brightness
+            .add_keyframe(Keyframe::new(0, 0.0, Easing::Linear));
+        effects
+            .brightness
+            .add_keyframe(Keyframe::new(1000, 1.0, Easing::Linear));
 
         assert_eq!(resolve_effects(&effects, 0).brightness, 0.0);
         assert_eq!(resolve_effects(&effects, 500).brightness, 0.5);

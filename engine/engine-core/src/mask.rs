@@ -50,7 +50,10 @@ impl ShapeGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MaskShape {
     /// Persegi (opsional rounded corner lewat `corner_radius`).
-    Rect { geometry: ShapeGeometry, corner_radius: f64 },
+    Rect {
+        geometry: ShapeGeometry,
+        corner_radius: f64,
+    },
     /// Elips, memenuhi bounding box dari `geometry`.
     Ellipse { geometry: ShapeGeometry },
     /// Custom path dari file SVG — source_id merujuk ke source media yang
@@ -66,7 +69,10 @@ pub enum MaskShape {
     /// frame sumber dikonversi jadi alpha: lewat alpha channel-nya sendiri
     /// (`Alpha`) atau lewat luminance RGB-nya (`Luma`, untuk source yang
     /// opaque penuh tapi polanya ada di kecerahan, mis. video hitam-putih).
-    Track { source_id: String, mode: TrackMaskMode },
+    Track {
+        source_id: String,
+        mode: TrackMaskMode,
+    },
 }
 
 /// Mode konversi frame sumber track mask jadi alpha mask.
@@ -97,19 +103,43 @@ pub struct Mask {
 
 impl Mask {
     pub fn rect(geometry: ShapeGeometry) -> Self {
-        Self { shape: MaskShape::Rect { geometry, corner_radius: 0.0 }, invert: false, feather_px: 0.0 }
+        Self {
+            shape: MaskShape::Rect {
+                geometry,
+                corner_radius: 0.0,
+            },
+            invert: false,
+            feather_px: 0.0,
+        }
     }
 
     pub fn ellipse(geometry: ShapeGeometry) -> Self {
-        Self { shape: MaskShape::Ellipse { geometry }, invert: false, feather_px: 0.0 }
+        Self {
+            shape: MaskShape::Ellipse { geometry },
+            invert: false,
+            feather_px: 0.0,
+        }
     }
 
     pub fn vector(source_id: impl Into<String>) -> Self {
-        Self { shape: MaskShape::Vector { source_id: source_id.into() }, invert: false, feather_px: 0.0 }
+        Self {
+            shape: MaskShape::Vector {
+                source_id: source_id.into(),
+            },
+            invert: false,
+            feather_px: 0.0,
+        }
     }
 
     pub fn track(source_id: impl Into<String>, mode: TrackMaskMode) -> Self {
-        Self { shape: MaskShape::Track { source_id: source_id.into(), mode }, invert: false, feather_px: 0.0 }
+        Self {
+            shape: MaskShape::Track {
+                source_id: source_id.into(),
+                mode,
+            },
+            invert: false,
+            feather_px: 0.0,
+        }
     }
 
     pub fn inverted(mut self) -> Self {
@@ -151,7 +181,12 @@ fn resolve_geometry(geometry: &ShapeGeometry, relative_time: TimeUs) -> Resolved
 /// opsional rounded corner dan feather. Dikerjakan secara langsung per-pixel
 /// (bukan lewat rasterizer vektor) karena bentuknya primitif & sudah pasti
 /// axis-aligned — tidak butuh beban resvg untuk ini.
-fn rasterize_rect(output_size: Dimensions, geom: &ResolvedGeometry, corner_radius: f64, feather_px: f64) -> Vec<u8> {
+fn rasterize_rect(
+    output_size: Dimensions,
+    geom: &ResolvedGeometry,
+    corner_radius: f64,
+    feather_px: f64,
+) -> Vec<u8> {
     let Dimensions { width, height } = output_size;
     let mut values = vec![0u8; width as usize * height as usize];
 
@@ -187,7 +222,8 @@ fn rasterize_rect(output_size: Dimensions, geom: &ResolvedGeometry, corner_radiu
                 }
             };
 
-            values[py as usize * width as usize + px as usize] = distance_to_alpha(dist, feather_px);
+            values[py as usize * width as usize + px as usize] =
+                distance_to_alpha(dist, feather_px);
         }
     }
 
@@ -220,7 +256,8 @@ fn rasterize_ellipse(output_size: Dimensions, geom: &ResolvedGeometry, feather_p
             let normalized = (nx * nx + ny * ny).sqrt();
             let dist = (normalized - 1.0) * ((a + b) / 2.0);
 
-            values[py as usize * width as usize + px as usize] = distance_to_alpha(dist, feather_px);
+            values[py as usize * width as usize + px as usize] =
+                distance_to_alpha(dist, feather_px);
         }
     }
 
@@ -248,7 +285,10 @@ fn distance_to_alpha(dist: f64, feather_px: f64) -> u8 {
 /// bekerja dengan factor, bukan target dimensi eksplisit.
 fn resize_rgba_nearest(frame: &Frame, target: Dimensions) -> Frame {
     if frame.dimensions == target {
-        return Frame { dimensions: frame.dimensions, rgba: frame.rgba.clone() };
+        return Frame {
+            dimensions: frame.dimensions,
+            rgba: frame.rgba.clone(),
+        };
     }
 
     let mut rgba = vec![0u8; target.width as usize * target.height as usize * 4];
@@ -257,14 +297,18 @@ fn resize_rgba_nearest(frame: &Frame, target: Dimensions) -> Frame {
             .min(frame.dimensions.height.saturating_sub(1) as u64) as u32;
         for x in 0..target.width {
             let src_x = (x as u64 * frame.dimensions.width as u64 / target.width.max(1) as u64)
-                .min(frame.dimensions.width.saturating_sub(1) as u64) as u32;
+                .min(frame.dimensions.width.saturating_sub(1) as u64)
+                as u32;
             let src_idx = (src_y as usize * frame.dimensions.width as usize + src_x as usize) * 4;
             let dst_idx = (y as usize * target.width as usize + x as usize) * 4;
             rgba[dst_idx..dst_idx + 4].copy_from_slice(&frame.rgba[src_idx..src_idx + 4]);
         }
     }
 
-    Frame { dimensions: target, rgba }
+    Frame {
+        dimensions: target,
+        rgba,
+    }
 }
 
 /// Evaluasi sebuah `Mask` jadi `AlphaMask` pada `relative_time`, untuk
@@ -282,7 +326,10 @@ pub fn evaluate_mask(
     mut resolve_source_frame: impl FnMut(&str, TimeUs) -> Option<Frame>,
 ) -> AlphaMask {
     let mut values = match &mask.shape {
-        MaskShape::Rect { geometry, corner_radius } => {
+        MaskShape::Rect {
+            geometry,
+            corner_radius,
+        } => {
             let geom = resolve_geometry(geometry, relative_time);
             rasterize_rect(output_size, &geom, *corner_radius, mask.feather_px)
         }
@@ -317,7 +364,8 @@ pub fn evaluate_mask(
                             .iter()
                             .map(|p| {
                                 // ITU-R BT.601 luma, nilai pecahan dibulatkan.
-                                let luma = 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
+                                let luma =
+                                    0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
                                 luma.round().clamp(0.0, 255.0) as u8
                             })
                             .collect(),
@@ -334,7 +382,10 @@ pub fn evaluate_mask(
         }
     }
 
-    AlphaMask { dimensions: output_size, values }
+    AlphaMask {
+        dimensions: output_size,
+        values,
+    }
 }
 
 /// Kalikan `AlphaMask` ke alpha channel sebuah `Frame` (in-place di clone).
@@ -342,16 +393,27 @@ pub fn evaluate_mask(
 /// biasa — supaya mask bekerja di ruang "alpha asli clip", konsisten
 /// dengan urutan operasi transform lain di `compositor.rs`.
 pub fn apply_mask(frame: &Frame, mask: &AlphaMask) -> Frame {
-    debug_assert_eq!(frame.dimensions, mask.dimensions, "AlphaMask harus seukuran frame yang di-mask");
+    debug_assert_eq!(
+        frame.dimensions, mask.dimensions,
+        "AlphaMask harus seukuran frame yang di-mask"
+    );
 
     let mut rgba = frame.rgba.clone();
-    for (pixel, &mask_alpha) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(mask.values.iter()) {
+    for (pixel, &mask_alpha) in rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(mask.values.iter())
+    {
         let original_a = pixel[3] as f64 / 255.0;
         let mask_a = mask_alpha as f64 / 255.0;
         pixel[3] = (original_a * mask_a * 255.0).round() as u8;
     }
 
-    Frame { dimensions: frame.dimensions, rgba }
+    Frame {
+        dimensions: frame.dimensions,
+        rgba,
+    }
 }
 
 #[cfg(test)]
@@ -359,7 +421,10 @@ mod tests {
     use super::*;
 
     fn size() -> Dimensions {
-        Dimensions { width: 10, height: 10 }
+        Dimensions {
+            width: 10,
+            height: 10,
+        }
     }
 
     #[test]
@@ -408,8 +473,14 @@ mod tests {
         // nilai di antaranya (transisi halus).
         let edge_sharp = sharp_alpha.values[3 * 10 + 6];
         let edge_feathered = feathered_alpha.values[3 * 10 + 6];
-        assert!(edge_sharp == 0 || edge_sharp == 255, "tepi tajam harus biner, got {edge_sharp}");
-        assert!(edge_feathered > 0 && edge_feathered < 255, "tepi feather harus gradual, got {edge_feathered}");
+        assert!(
+            edge_sharp == 0 || edge_sharp == 255,
+            "tepi tajam harus biner, got {edge_sharp}"
+        );
+        assert!(
+            edge_feathered > 0 && edge_feathered < 255,
+            "tepi feather harus gradual, got {edge_feathered}"
+        );
     }
 
     #[test]
@@ -423,7 +494,10 @@ mod tests {
                 rgba[idx + 3] = if x < 5 { 255 } else { 0 };
             }
         }
-        let fake_frame = Frame { dimensions: size(), rgba };
+        let fake_frame = Frame {
+            dimensions: size(),
+            rgba,
+        };
 
         let alpha = evaluate_mask(&mask, size(), 0, |source_id, _time| {
             assert_eq!(source_id, "my-svg-mask");
@@ -451,7 +525,10 @@ mod tests {
                 rgba[idx + 3] = if x < 5 { 200 } else { 10 };
             }
         }
-        let source_frame = Frame { dimensions: size(), rgba };
+        let source_frame = Frame {
+            dimensions: size(),
+            rgba,
+        };
 
         let alpha = evaluate_mask(&mask, size(), 123, |source_id, time| {
             assert_eq!(source_id, "matte-clip");
@@ -475,12 +552,23 @@ mod tests {
         rgba[black_idx] = 0;
         rgba[black_idx + 1] = 0;
         rgba[black_idx + 2] = 0;
-        let source_frame = Frame { dimensions: size(), rgba };
+        let source_frame = Frame {
+            dimensions: size(),
+            rgba,
+        };
 
         let alpha = evaluate_mask(&mask, size(), 0, |_, _| Some(source_frame.clone()));
 
-        assert_eq!(alpha.values[5 * 10 + 2], 0, "pixel hitam harus jadi alpha 0");
-        assert_eq!(alpha.values[5 * 10 + 7], 255, "pixel putih harus jadi alpha 255");
+        assert_eq!(
+            alpha.values[5 * 10 + 2],
+            0,
+            "pixel hitam harus jadi alpha 0"
+        );
+        assert_eq!(
+            alpha.values[5 * 10 + 7],
+            255,
+            "pixel putih harus jadi alpha 255"
+        );
     }
 
     #[test]
@@ -488,7 +576,10 @@ mod tests {
         // Source frame 2x2 (lebih kecil dari output 10x10): harus di-resize
         // dulu, bukan error atau diam-diam diabaikan.
         let small = Frame {
-            dimensions: Dimensions { width: 2, height: 2 },
+            dimensions: Dimensions {
+                width: 2,
+                height: 2,
+            },
             rgba: vec![
                 255, 0, 0, 255, // (0,0) merah
                 0, 255, 0, 255, // (1,0) hijau
@@ -523,7 +614,11 @@ mod tests {
 
         let masked = apply_mask(&frame, &alpha);
         // Alpha asli 255 * mask ~50% (128/255) harus jadi ~128.
-        assert!((120..136).contains(&masked.rgba[3]), "got {}", masked.rgba[3]);
+        assert!(
+            (120..136).contains(&masked.rgba[3]),
+            "got {}",
+            masked.rgba[3]
+        );
         // Channel warna tidak boleh berubah (masking cuma memengaruhi alpha).
         assert_eq!(masked.rgba[0], 255);
     }

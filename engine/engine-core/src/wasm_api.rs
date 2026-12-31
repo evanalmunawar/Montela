@@ -66,8 +66,8 @@ impl Engine {
     /// dipakai timeline-nya setelah ini.
     #[wasm_bindgen(js_name = loadProjectJson)]
     pub fn load_project_json(&mut self, project_json: &str) -> Result<(), String> {
-        let mut project: Project =
-            serde_json::from_str(project_json).map_err(|e| format!("JSON project tidak valid: {e}"))?;
+        let mut project: Project = serde_json::from_str(project_json)
+            .map_err(|e| format!("JSON project tidak valid: {e}"))?;
         project.rebuild_index();
         self.project = project;
         Ok(())
@@ -105,7 +105,12 @@ impl Engine {
         new_right_clip_id: &str,
     ) -> Result<String, String> {
         self.project
-            .split_clip(track_id, clip_id, split_at_absolute_us as i64, new_right_clip_id)
+            .split_clip(
+                track_id,
+                clip_id,
+                split_at_absolute_us as i64,
+                new_right_clip_id,
+            )
             .map_err(|e| format!("{e:?}"))?;
         self.project_json()
     }
@@ -118,7 +123,8 @@ impl Engine {
     /// titik di depannya (mis. "png", "svg").
     #[wasm_bindgen(js_name = registerSource)]
     pub fn register_source(&mut self, source_id: &str, extension: &str, bytes: &[u8]) {
-        self.registry.register_bytes(source_id, extension, bytes.to_vec());
+        self.registry
+            .register_bytes(source_id, extension, bytes.to_vec());
     }
 
     /// Daftarkan (atau ganti) satu frame RGBA mentah yang sudah di-decode di
@@ -138,7 +144,8 @@ impl Engine {
     /// `EnginePreview.tsx`/`ExportButton.tsx`.
     #[wasm_bindgen(js_name = registerRawRgba)]
     pub fn register_raw_rgba(&mut self, source_id: &str, width: u32, height: u32, rgba: &[u8]) {
-        self.registry.register_raw_rgba(source_id, width, height, rgba.to_vec());
+        self.registry
+            .register_raw_rgba(source_id, width, height, rgba.to_vec());
     }
 
     /// Render satu frame pada posisi waktu `position_us` (microseconds sejak
@@ -188,8 +195,11 @@ mod tests {
     fn red_png_1x1() -> Vec<u8> {
         let img = ::image::RgbaImage::from_pixel(1, 1, ::image::Rgba([255, 0, 0, 255]));
         let mut bytes = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut bytes), ::image::ImageFormat::Png)
-            .unwrap();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            ::image::ImageFormat::Png,
+        )
+        .unwrap();
         bytes
     }
 
@@ -206,7 +216,10 @@ mod tests {
         let mut engine = Engine::new("Test Project", 2, 2);
         let rgba = engine.render_at(0.0).unwrap();
         assert_eq!(rgba.len(), 2 * 2 * 4);
-        assert!(rgba.iter().all(|&b| b == 0), "frame kosong harus transparan penuh");
+        assert!(
+            rgba.iter().all(|&b| b == 0),
+            "frame kosong harus transparan penuh"
+        );
     }
 
     #[test]
@@ -217,11 +230,17 @@ mod tests {
         engine.register_source("img1", "png", &red_png_1x1());
 
         let mut track = Track::new("v1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "img1", 0, 1_000_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "img1", 0, 1_000_000).unwrap())
+            .unwrap();
         engine.project.add_track(track);
 
         let rgba = engine.render_at(0.0).unwrap();
-        assert_eq!(rgba, vec![255, 0, 0, 255], "PNG merah solid harus tampil penuh di frame");
+        assert_eq!(
+            rgba,
+            vec![255, 0, 0, 255],
+            "PNG merah solid harus tampil penuh di frame"
+        );
     }
 
     #[test]
@@ -232,11 +251,17 @@ mod tests {
         engine.register_raw_rgba("vid1", 1, 1, &[0, 255, 0, 255]);
 
         let mut track = Track::new("v1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "vid1", 0, 1_000_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "vid1", 0, 1_000_000).unwrap())
+            .unwrap();
         engine.project.add_track(track);
 
         let rgba = engine.render_at(0.0).unwrap();
-        assert_eq!(rgba, vec![0, 255, 0, 255], "frame RGBA mentah harus tampil penuh");
+        assert_eq!(
+            rgba,
+            vec![0, 255, 0, 255],
+            "frame RGBA mentah harus tampil penuh"
+        );
     }
 
     #[test]
@@ -247,7 +272,9 @@ mod tests {
         engine.register_raw_rgba("vid1", 1, 1, &[0, 255, 0, 255]);
 
         let mut track = Track::new("v1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "vid1", 0, 1_000_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "vid1", 0, 1_000_000).unwrap())
+            .unwrap();
         engine.project.add_track(track);
 
         assert_eq!(engine.render_at(0.0).unwrap(), vec![0, 255, 0, 255]);
@@ -265,7 +292,9 @@ mod tests {
 
         let mut engine = Engine::new("Original", 10, 10);
         let mut track = Track::new("v1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "img1", 0, 2_000_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "img1", 0, 2_000_000).unwrap())
+            .unwrap();
         engine.project.add_track(track);
 
         let json = engine.project_json().unwrap();
@@ -316,7 +345,9 @@ mod tests {
 
         let mut engine = Engine::new("Test", 4, 4);
         let mut track = Track::new("v1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "img1", 0, 4_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "img1", 0, 4_000).unwrap())
+            .unwrap();
         engine.project.add_track(track);
 
         let updated_json = engine.split_clip("v1", "c1", 1_000.0, "c1-right").unwrap();
@@ -327,7 +358,9 @@ mod tests {
         let clips = engine.project.tracks()[0].clips();
         assert_eq!(clips.len(), 2);
         assert!(clips.iter().any(|c| c.id == "c1" && c.duration == 1_000));
-        assert!(clips.iter().any(|c| c.id == "c1-right" && c.start_at == 1_000 && c.duration == 3_000));
+        assert!(clips
+            .iter()
+            .any(|c| c.id == "c1-right" && c.start_at == 1_000 && c.duration == 3_000));
 
         // JSON yang dikembalikan juga mencerminkan hasil yang sama (round-trip).
         assert!(updated_json.contains("c1-right"));

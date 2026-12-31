@@ -80,13 +80,15 @@ mod ffmpeg_export {
     use crate::audio_mixer::mixdown;
     use crate::compositor::Compositor;
     use crate::timeline::TimeUs;
-    use ffmpeg_next as ffmpeg;
     use ffmpeg::codec::{self, encoder};
     use ffmpeg::format::{self, sample::Sample as SampleFormat, sample::Type as SampleType};
     use ffmpeg::software::resampling::context::Context as ResamplingContext;
-    use ffmpeg::software::scaling::{context::Context as ScalingContext, flag::Flags as ScalingFlags};
+    use ffmpeg::software::scaling::{
+        context::Context as ScalingContext, flag::Flags as ScalingFlags,
+    };
     use ffmpeg::util::channel_layout::ChannelLayout;
     use ffmpeg::{format::Pixel, Rational};
+    use ffmpeg_next as ffmpeg;
 
     /// Sama seperti `media/video.rs`/`media/audio.rs`: inisialisasi global
     /// FFmpeg sekali saja, idempotent dipanggil dari modul manapun.
@@ -102,7 +104,9 @@ mod ffmpeg_export {
             if INIT_RESULT {
                 Ok(())
             } else {
-                Err(ExportError::EncoderSetup("Gagal inisialisasi FFmpeg".to_string()))
+                Err(ExportError::EncoderSetup(
+                    "Gagal inisialisasi FFmpeg".to_string(),
+                ))
             }
         }
     }
@@ -209,14 +213,19 @@ mod ffmpeg_export {
         audio_ost.set_parameters(&audio_encoder);
         audio_ost.set_time_base(audio_time_base);
 
-        octx.write_header().map_err(|e| ExportError::Mux(format!("Gagal tulis header: {e}")))?;
+        octx.write_header()
+            .map_err(|e| ExportError::Mux(format!("Gagal tulis header: {e}")))?;
 
         let video_ost_time_base = octx.stream(video_stream_index).unwrap().time_base();
         let audio_ost_time_base = octx.stream(audio_stream_index).unwrap().time_base();
 
         // --- Render & encode video, frame demi frame ---
         let compositor = Compositor::scaled(full_size, settings.output_size);
-        let frame_duration_us = if settings.fps == 0 { 0 } else { 1_000_000 / settings.fps as TimeUs };
+        let frame_duration_us = if settings.fps == 0 {
+            0
+        } else {
+            1_000_000 / settings.fps as TimeUs
+        };
         let mut scaler: Option<ScalingContext> = None;
 
         for frame_index in 0..total_frames {
@@ -236,11 +245,17 @@ mod ffmpeg_export {
                         settings.output_size.height,
                         ScalingFlags::BILINEAR,
                     )
-                    .map_err(|e| ExportError::Encode(format!("Gagal setup scaler RGBA->YUV420P: {e}")))?,
+                    .map_err(|e| {
+                        ExportError::Encode(format!("Gagal setup scaler RGBA->YUV420P: {e}"))
+                    })?,
                 );
             }
 
-            let mut rgba_frame = ffmpeg::frame::Video::new(Pixel::RGBA, settings.output_size.width, settings.output_size.height);
+            let mut rgba_frame = ffmpeg::frame::Video::new(
+                Pixel::RGBA,
+                settings.output_size.width,
+                settings.output_size.height,
+            );
             // Salin baris per baris sesuai stride tujuan FFmpeg -- pola
             // yang sama (arah sebaliknya) seperti di `media/video.rs`.
             let dst_stride = rgba_frame.stride(0);
@@ -260,10 +275,16 @@ mod ffmpeg_export {
                 .map_err(|e| ExportError::Encode(format!("Gagal convert RGBA->YUV420P: {e}")))?;
             yuv_frame.set_pts(Some(frame_index as i64));
 
-            video_encoder
-                .send_frame(&yuv_frame)
-                .map_err(|e| ExportError::Encode(format!("Gagal kirim frame ke video encoder: {e}")))?;
-            drain_video_packets(&mut video_encoder, &mut octx, video_stream_index, video_time_base, video_ost_time_base)?;
+            video_encoder.send_frame(&yuv_frame).map_err(|e| {
+                ExportError::Encode(format!("Gagal kirim frame ke video encoder: {e}"))
+            })?;
+            drain_video_packets(
+                &mut video_encoder,
+                &mut octx,
+                video_stream_index,
+                video_time_base,
+                video_ost_time_base,
+            )?;
 
             if let Some(cb) = on_progress.as_deref_mut() {
                 if !cb(frame_index + 1, total_frames) {
@@ -275,20 +296,40 @@ mod ffmpeg_export {
         video_encoder
             .send_eof()
             .map_err(|e| ExportError::Encode(format!("Gagal flush video encoder: {e}")))?;
-        drain_video_packets(&mut video_encoder, &mut octx, video_stream_index, video_time_base, video_ost_time_base)?;
+        drain_video_packets(
+            &mut video_encoder,
+            &mut octx,
+            video_stream_index,
+            video_time_base,
+            video_ost_time_base,
+        )?;
 
         // --- Mixdown & encode audio (satu kali, seluruh durasi) ---
         let audio_data = mixdown(project, duration_us, audio_resolver);
         if let Some(audio_data) = audio_data {
-            encode_audio(&audio_data, &mut audio_encoder, &mut octx, audio_stream_index, audio_ost_time_base, &mut |_, _| true)?;
+            encode_audio(
+                &audio_data,
+                &mut audio_encoder,
+                &mut octx,
+                audio_stream_index,
+                audio_ost_time_base,
+                &mut |_, _| true,
+            )?;
         }
 
         audio_encoder
             .send_eof()
             .map_err(|e| ExportError::Encode(format!("Gagal flush audio encoder: {e}")))?;
-        drain_audio_packets(&mut audio_encoder, &mut octx, audio_stream_index, audio_time_base, audio_ost_time_base)?;
+        drain_audio_packets(
+            &mut audio_encoder,
+            &mut octx,
+            audio_stream_index,
+            audio_time_base,
+            audio_ost_time_base,
+        )?;
 
-        octx.write_trailer().map_err(|e| ExportError::Mux(format!("Gagal tulis trailer: {e}")))?;
+        octx.write_trailer()
+            .map_err(|e| ExportError::Mux(format!("Gagal tulis trailer: {e}")))?;
         Ok(())
     }
 
@@ -303,57 +344,62 @@ mod ffmpeg_export {
         on_chunk: &mut dyn FnMut(usize, usize) -> bool,
     ) -> Result<(), ExportError> {
         let time_base = Rational(1, audio_encoder.rate() as i32);
-            let frame_size = audio_encoder.frame_size().max(1) as usize;
-            let total_samples_per_channel = audio_data.samples.len() / audio_data.channels as usize;
+        let frame_size = audio_encoder.frame_size().max(1) as usize;
+        let total_samples_per_channel = audio_data.samples.len() / audio_data.channels as usize;
 
-            let src_channel_layout = ChannelLayout::default(audio_data.channels as i32);
-            let mut resampler = ResamplingContext::get(
+        let src_channel_layout = ChannelLayout::default(audio_data.channels as i32);
+        let mut resampler = ResamplingContext::get(
+            SampleFormat::F32(SampleType::Packed),
+            src_channel_layout,
+            audio_data.sample_rate,
+            audio_encoder.format(),
+            audio_encoder.channel_layout(),
+            audio_encoder.rate(),
+        )
+        .map_err(|e| ExportError::Encode(format!("Gagal setup resampler audio: {e}")))?;
+
+        let mut pts: i64 = 0;
+        let mut sample_offset = 0usize;
+        while sample_offset < total_samples_per_channel {
+            let chunk_samples = frame_size.min(total_samples_per_channel - sample_offset);
+
+            let mut src_frame = ffmpeg::frame::Audio::new(
                 SampleFormat::F32(SampleType::Packed),
+                chunk_samples,
                 src_channel_layout,
-                audio_data.sample_rate,
-                audio_encoder.format(),
-                audio_encoder.channel_layout(),
-                audio_encoder.rate(),
-            )
-            .map_err(|e| ExportError::Encode(format!("Gagal setup resampler audio: {e}")))?;
+            );
+            // PENTING (sama gotcha yang didokumentasikan di
+            // `media/audio.rs`): channel_layout pada frame yang baru
+            // dibuat bisa tidak konsisten/bitmask kosong dengan yang
+            // dipakai resampler saat `swr_init` -- set ulang eksplisit
+            // sebelum `run()`, atau `swr_convert_frame` gagal dengan
+            // "Input changed" walau tidak ada yang benar-benar berubah.
+            src_frame.set_channel_layout(src_channel_layout);
+            src_frame.set_rate(audio_data.sample_rate);
+            let start = sample_offset * audio_data.channels as usize;
+            let end = start + chunk_samples * audio_data.channels as usize;
+            let chunk: &[f32] = &audio_data.samples[start..end];
+            let bytes: &[u8] =
+                unsafe { std::slice::from_raw_parts(chunk.as_ptr() as *const u8, chunk.len() * 4) };
+            src_frame.data_mut(0)[..bytes.len()].copy_from_slice(bytes);
 
-            let mut pts: i64 = 0;
-            let mut sample_offset = 0usize;
-            while sample_offset < total_samples_per_channel {
-                let chunk_samples = frame_size.min(total_samples_per_channel - sample_offset);
+            let mut dst_frame = ffmpeg::frame::Audio::empty();
+            resampler
+                .run(&src_frame, &mut dst_frame)
+                .map_err(|e| ExportError::Encode(format!("Gagal resample audio: {e}")))?;
+            dst_frame.set_pts(Some(pts));
+            pts += dst_frame.samples() as i64;
 
-                let mut src_frame = ffmpeg::frame::Audio::new(SampleFormat::F32(SampleType::Packed), chunk_samples, src_channel_layout);
-                // PENTING (sama gotcha yang didokumentasikan di
-                // `media/audio.rs`): channel_layout pada frame yang baru
-                // dibuat bisa tidak konsisten/bitmask kosong dengan yang
-                // dipakai resampler saat `swr_init` -- set ulang eksplisit
-                // sebelum `run()`, atau `swr_convert_frame` gagal dengan
-                // "Input changed" walau tidak ada yang benar-benar berubah.
-                src_frame.set_channel_layout(src_channel_layout);
-                src_frame.set_rate(audio_data.sample_rate);
-                let start = sample_offset * audio_data.channels as usize;
-                let end = start + chunk_samples * audio_data.channels as usize;
-                let chunk: &[f32] = &audio_data.samples[start..end];
-                let bytes: &[u8] = unsafe { std::slice::from_raw_parts(chunk.as_ptr() as *const u8, chunk.len() * 4) };
-                src_frame.data_mut(0)[..bytes.len()].copy_from_slice(bytes);
+            audio_encoder.send_frame(&dst_frame).map_err(|e| {
+                ExportError::Encode(format!("Gagal kirim frame ke audio encoder: {e}"))
+            })?;
+            drain_audio_packets(audio_encoder, octx, stream_index, time_base, ost_time_base)?;
 
-                let mut dst_frame = ffmpeg::frame::Audio::empty();
-                resampler
-                    .run(&src_frame, &mut dst_frame)
-                    .map_err(|e| ExportError::Encode(format!("Gagal resample audio: {e}")))?;
-                dst_frame.set_pts(Some(pts));
-                pts += dst_frame.samples() as i64;
-
-                audio_encoder
-                    .send_frame(&dst_frame)
-                    .map_err(|e| ExportError::Encode(format!("Gagal kirim frame ke audio encoder: {e}")))?;
-                drain_audio_packets(audio_encoder, octx, stream_index, time_base, ost_time_base)?;
-
-                sample_offset += chunk_samples;
-                if !on_chunk(sample_offset, total_samples_per_channel) {
-                    return Err(ExportError::Cancelled);
-                }
+            sample_offset += chunk_samples;
+            if !on_chunk(sample_offset, total_samples_per_channel) {
+                return Err(ExportError::Cancelled);
             }
+        }
         Ok(())
     }
 
@@ -371,8 +417,9 @@ mod ffmpeg_export {
 
         let mut octx = format::output(&output_path)
             .map_err(|e| ExportError::OutputSetup(format!("Gagal buat file output: {e}")))?;
-        let codec = encoder::find(codec::Id::MP3)
-            .ok_or_else(|| ExportError::EncoderSetup("Encoder MP3 (LAME) tidak ditemukan".to_string()))?;
+        let codec = encoder::find(codec::Id::MP3).ok_or_else(|| {
+            ExportError::EncoderSetup("Encoder MP3 (LAME) tidak ditemukan".to_string())
+        })?;
         let mut ost = octx
             .add_stream(codec)
             .map_err(|e| ExportError::EncoderSetup(format!("Gagal tambah audio stream: {e}")))?;
@@ -392,14 +439,33 @@ mod ffmpeg_export {
         ost.set_parameters(&mp3);
         ost.set_time_base(Rational(1, 48_000));
 
-        octx.write_header().map_err(|e| ExportError::Mux(format!("Gagal tulis header: {e}")))?;
+        octx.write_header()
+            .map_err(|e| ExportError::Mux(format!("Gagal tulis header: {e}")))?;
         let ost_time_base = octx.stream(stream_index).unwrap().time_base();
-        encode_audio(&audio_data, &mut mp3, &mut octx, stream_index, ost_time_base, &mut |done, total| {
-            on_progress.as_deref_mut().map(|cb| cb(done as u64, total as u64)).unwrap_or(true)
-        })?;
-        mp3.send_eof().map_err(|e| ExportError::Encode(format!("Gagal flush encoder MP3: {e}")))?;
-        drain_audio_packets(&mut mp3, &mut octx, stream_index, Rational(1, 48_000), ost_time_base)?;
-        octx.write_trailer().map_err(|e| ExportError::Mux(format!("Gagal tulis trailer: {e}")))?;
+        encode_audio(
+            &audio_data,
+            &mut mp3,
+            &mut octx,
+            stream_index,
+            ost_time_base,
+            &mut |done, total| {
+                on_progress
+                    .as_deref_mut()
+                    .map(|cb| cb(done as u64, total as u64))
+                    .unwrap_or(true)
+            },
+        )?;
+        mp3.send_eof()
+            .map_err(|e| ExportError::Encode(format!("Gagal flush encoder MP3: {e}")))?;
+        drain_audio_packets(
+            &mut mp3,
+            &mut octx,
+            stream_index,
+            Rational(1, 48_000),
+            ost_time_base,
+        )?;
+        octx.write_trailer()
+            .map_err(|e| ExportError::Mux(format!("Gagal tulis trailer: {e}")))?;
         Ok(())
     }
 
@@ -448,7 +514,14 @@ pub fn export(
     audio_resolver: &mut dyn AudioSourceResolver,
     on_progress: Option<&mut ProgressCallback<'_>>,
 ) -> Result<(), ExportError> {
-    ffmpeg_export::export(project, settings.output_size, settings, resolver, audio_resolver, on_progress)
+    ffmpeg_export::export(
+        project,
+        settings.output_size,
+        settings,
+        resolver,
+        audio_resolver,
+        on_progress,
+    )
 }
 
 #[cfg(feature = "ffmpeg")]
@@ -465,7 +538,14 @@ pub fn export_from(
     audio_resolver: &mut dyn AudioSourceResolver,
     on_progress: Option<&mut ProgressCallback<'_>>,
 ) -> Result<(), ExportError> {
-    ffmpeg_export::export(project, full_size, settings, resolver, audio_resolver, on_progress)
+    ffmpeg_export::export(
+        project,
+        full_size,
+        settings,
+        resolver,
+        audio_resolver,
+        on_progress,
+    )
 }
 
 #[cfg(not(feature = "ffmpeg"))]
@@ -477,7 +557,8 @@ pub fn export(
     _on_progress: Option<&mut ProgressCallback<'_>>,
 ) -> Result<(), ExportError> {
     Err(ExportError::EncoderSetup(
-        "Export native butuh feature \"ffmpeg\" (hanya tersedia di desktop/mobile, bukan WASM web)".to_string(),
+        "Export native butuh feature \"ffmpeg\" (hanya tersedia di desktop/mobile, bukan WASM web)"
+            .to_string(),
     ))
 }
 
@@ -496,7 +577,10 @@ mod tests {
     /// signature fungsi).
     struct EmptyAudioResolver;
     impl AudioSourceResolver for EmptyAudioResolver {
-        fn resolve_audio(&mut self, _source_id: &str) -> Option<&mut dyn crate::media::audio::AudioDecoder> {
+        fn resolve_audio(
+            &mut self,
+            _source_id: &str,
+        ) -> Option<&mut dyn crate::media::audio::AudioDecoder> {
             None
         }
     }
@@ -505,7 +589,13 @@ mod tests {
         Clip::new(id, source_id, start_at, duration).expect("clip harus valid")
     }
 
-    fn generate_test_video(path: &std::path::Path, color: &str, w: u32, h: u32, duration_secs: u32) {
+    fn generate_test_video(
+        path: &std::path::Path,
+        color: &str,
+        w: u32,
+        h: u32,
+        duration_secs: u32,
+    ) {
         let status = Command::new("ffmpeg")
             .args([
                 "-y",
@@ -554,7 +644,10 @@ mod tests {
             ])
             .output()
             .expect("ffprobe harus ada di sistem untuk test ini");
-        String::from_utf8_lossy(&output.stdout).trim().parse().unwrap_or(0.0)
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0.0)
     }
 
     fn probe_has_stream(path: &std::path::Path, kind: &str) -> bool {
@@ -586,23 +679,42 @@ mod tests {
         track.add_clip(make_clip("c1", "s1", 0, 2_000_000)).unwrap();
         project.add_track(track);
 
-        let mut registry = SourceRegistry::new(Dimensions { width: 16, height: 16 });
+        let mut registry = SourceRegistry::new(Dimensions {
+            width: 16,
+            height: 16,
+        });
         registry.register("s1", &video_path);
 
         let output_path = tmp.join("montela_test_export_video_only_out.mp4");
         let settings = ExportSettings {
-            output_size: Dimensions { width: 16, height: 16 },
+            output_size: Dimensions {
+                width: 16,
+                height: 16,
+            },
             fps: 10,
             output_path: output_path.clone(),
         };
 
         let mut dummy_audio_resolver = EmptyAudioResolver;
-        export(&project, &settings, &mut registry, &mut dummy_audio_resolver, None).expect("export harus berhasil");
+        export(
+            &project,
+            &settings,
+            &mut registry,
+            &mut dummy_audio_resolver,
+            None,
+        )
+        .expect("export harus berhasil");
 
         assert!(output_path.exists());
         let duration = probe_duration_secs(&output_path);
-        assert!((1.5..=2.5).contains(&duration), "durasi output seharusnya ~2 detik, got {duration}");
-        assert!(probe_has_stream(&output_path, "v"), "output harus punya video stream");
+        assert!(
+            (1.5..=2.5).contains(&duration),
+            "durasi output seharusnya ~2 detik, got {duration}"
+        );
+        assert!(
+            probe_has_stream(&output_path, "v"),
+            "output harus punya video stream"
+        );
 
         let _ = std::fs::remove_file(&video_path);
         let _ = std::fs::remove_file(&output_path);
@@ -618,19 +730,29 @@ mod tests {
 
         let mut project = Project::new("test");
         let mut video_track = Track::new("t1", TrackKind::Video, "Video 1");
-        video_track.add_clip(make_clip("c1", "s_video", 0, 2_000_000)).unwrap();
+        video_track
+            .add_clip(make_clip("c1", "s_video", 0, 2_000_000))
+            .unwrap();
         project.add_track(video_track);
         let mut audio_track = Track::new("t2", TrackKind::Audio, "Audio 1");
-        audio_track.add_clip(make_clip("c2", "s_audio", 0, 2_000_000)).unwrap();
+        audio_track
+            .add_clip(make_clip("c2", "s_audio", 0, 2_000_000))
+            .unwrap();
         project.add_track(audio_track);
 
-        let mut registry = SourceRegistry::new(Dimensions { width: 16, height: 16 });
+        let mut registry = SourceRegistry::new(Dimensions {
+            width: 16,
+            height: 16,
+        });
         registry.register("s_video", &video_path);
         registry.register("s_audio", &audio_path);
 
         let output_path = tmp.join("montela_test_export_av_out.mp4");
         let settings = ExportSettings {
-            output_size: Dimensions { width: 16, height: 16 },
+            output_size: Dimensions {
+                width: 16,
+                height: 16,
+            },
             fps: 10,
             output_path: output_path.clone(),
         };
@@ -638,15 +760,25 @@ mod tests {
         // SourceRegistry mengimplementasikan KEDUA trait (visual & audio) --
         // lihat `media/registry.rs` -- jadi bisa dipakai sebagai resolver
         // untuk keduanya sekaligus di sini.
-        let mut registry2 = SourceRegistry::new(Dimensions { width: 16, height: 16 });
+        let mut registry2 = SourceRegistry::new(Dimensions {
+            width: 16,
+            height: 16,
+        });
         registry2.register("s_video", &video_path);
         registry2.register("s_audio", &audio_path);
 
-        export(&project, &settings, &mut registry, &mut registry2, None).expect("export harus berhasil");
+        export(&project, &settings, &mut registry, &mut registry2, None)
+            .expect("export harus berhasil");
 
         assert!(output_path.exists());
-        assert!(probe_has_stream(&output_path, "v"), "output harus punya video stream");
-        assert!(probe_has_stream(&output_path, "a"), "output harus punya audio stream");
+        assert!(
+            probe_has_stream(&output_path, "v"),
+            "output harus punya video stream"
+        );
+        assert!(
+            probe_has_stream(&output_path, "a"),
+            "output harus punya audio stream"
+        );
 
         let _ = std::fs::remove_file(&video_path);
         let _ = std::fs::remove_file(&audio_path);

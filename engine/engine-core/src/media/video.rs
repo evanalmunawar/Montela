@@ -13,12 +13,16 @@
 mod ffmpeg_decoder {
     use std::path::{Path, PathBuf};
 
-    use ffmpeg_next as ffmpeg;
-    use ffmpeg::software::scaling::{context::Context as ScalingContext, flag::Flags as ScalingFlags};
-    use ffmpeg::util::format::pixel::Pixel;
     use ffmpeg::media::Type as MediaType;
+    use ffmpeg::software::scaling::{
+        context::Context as ScalingContext, flag::Flags as ScalingFlags,
+    };
+    use ffmpeg::util::format::pixel::Pixel;
+    use ffmpeg_next as ffmpeg;
 
-    use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError, MediaKind, MediaMetadata};
+    use crate::media::source::{
+        Dimensions, Frame, FrameDecoder, MediaError, MediaKind, MediaMetadata,
+    };
     use crate::timeline::TimeUs;
 
     /// Inisialisasi global FFmpeg (registrasi codec/format) sekali saja,
@@ -39,7 +43,9 @@ mod ffmpeg_decoder {
             if INIT_RESULT {
                 Ok(())
             } else {
-                Err(MediaError::DecodeFailed("Gagal inisialisasi FFmpeg".to_string()))
+                Err(MediaError::DecodeFailed(
+                    "Gagal inisialisasi FFmpeg".to_string(),
+                ))
             }
         }
     }
@@ -75,14 +81,16 @@ mod ffmpeg_decoder {
     /// Putaran searah jarum jam (0..=3 kali 90 derajat) dari display matrix,
     /// mis. video HP yang direkam tegak tapi disimpan mendatar.
     fn clockwise_rotation(frame: &ffmpeg::frame::Video) -> u8 {
-        let Some(side) = frame.side_data(ffmpeg::util::frame::side_data::Type::DisplayMatrix) else {
+        let Some(side) = frame.side_data(ffmpeg::util::frame::side_data::Type::DisplayMatrix)
+        else {
             return 0;
         };
         let data = side.data();
         if data.len() < 36 {
             return 0;
         }
-        let value = |i: usize| i32::from_ne_bytes(data[i * 4..i * 4 + 4].try_into().unwrap()) as f64;
+        let value =
+            |i: usize| i32::from_ne_bytes(data[i * 4..i * 4 + 4].try_into().unwrap()) as f64;
         let degrees = value(1).atan2(value(0)).to_degrees();
         (degrees / 90.0).round().rem_euclid(4.0) as u8
     }
@@ -91,7 +99,10 @@ mod ffmpeg_decoder {
         if quarters == 0 {
             return frame;
         }
-        let (w, h) = (frame.dimensions.width as usize, frame.dimensions.height as usize);
+        let (w, h) = (
+            frame.dimensions.width as usize,
+            frame.dimensions.height as usize,
+        );
         let (out_w, out_h) = if quarters == 2 { (w, h) } else { (h, w) };
         let mut rgba = vec![0u8; frame.rgba.len()];
         for y in 0..h {
@@ -106,7 +117,13 @@ mod ffmpeg_decoder {
                 rgba[to..to + 4].copy_from_slice(&frame.rgba[from..from + 4]);
             }
         }
-        Frame { dimensions: Dimensions { width: out_w as u32, height: out_h as u32 }, rgba }
+        Frame {
+            dimensions: Dimensions {
+                width: out_w as u32,
+                height: out_h as u32,
+            },
+            rgba,
+        }
     }
 
     impl Session {
@@ -124,12 +141,15 @@ mod ffmpeg_decoder {
                     return Ok(false);
                 }
                 let index = self.stream_index;
-                let packet = self.input.packets().find(|(s, _)| s.index() == index).map(|(_, p)| p);
+                let packet = self
+                    .input
+                    .packets()
+                    .find(|(s, _)| s.index() == index)
+                    .map(|(_, p)| p);
                 match packet {
-                    Some(packet) => self
-                        .decoder
-                        .send_packet(&packet)
-                        .map_err(|e| MediaError::DecodeFailed(format!("Gagal kirim packet ke decoder: {e}")))?,
+                    Some(packet) => self.decoder.send_packet(&packet).map_err(|e| {
+                        MediaError::DecodeFailed(format!("Gagal kirim packet ke decoder: {e}"))
+                    })?,
                     None => {
                         // Flush: keluarkan frame yang masih tertahan di decoder.
                         let _ = self.decoder.send_eof();
@@ -154,7 +174,10 @@ mod ffmpeg_decoder {
         fn current_rgba(&mut self, factor: f64) -> Result<Frame, MediaError> {
             let decoded = &self.current;
             let format = decoded.format();
-            let source = Dimensions { width: decoded.width(), height: decoded.height() };
+            let source = Dimensions {
+                width: decoded.width(),
+                height: decoded.height(),
+            };
             let shrink = |v: u32| ((v as f64 * factor).round() as u32).max(1);
             let (width, height) = (shrink(source.width), shrink(source.height));
             let target = Dimensions { width, height };
@@ -188,7 +211,13 @@ mod ffmpeg_decoder {
                 let start = row * stride;
                 rgba.extend_from_slice(&src[start..start + row_bytes]);
             }
-            Ok(rotate(Frame { dimensions: target, rgba }, clockwise_rotation(decoded)))
+            Ok(rotate(
+                Frame {
+                    dimensions: target,
+                    rgba,
+                },
+                clockwise_rotation(decoded),
+            ))
         }
     }
 
@@ -202,22 +231,22 @@ mod ffmpeg_decoder {
 
         fn open_session(&self) -> Result<Session, MediaError> {
             let input = self.open()?;
-            let stream = input
-                .streams()
-                .best(MediaType::Video)
-                .ok_or_else(|| MediaError::UnsupportedFormat("Tidak ada video stream".to_string()))?;
+            let stream = input.streams().best(MediaType::Video).ok_or_else(|| {
+                MediaError::UnsupportedFormat("Tidak ada video stream".to_string())
+            })?;
             let stream_index = stream.index();
             let time_base = stream.time_base();
             let mut context = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
-                .map_err(|e| MediaError::DecodeFailed(format!("Parameter codec tidak valid: {e}")))?;
+                .map_err(|e| {
+                    MediaError::DecodeFailed(format!("Parameter codec tidak valid: {e}"))
+                })?;
             // Decode multi-core.
             context.set_threading(ffmpeg::codec::threading::Config::kind(
                 ffmpeg::codec::threading::Type::Frame,
             ));
-            let decoder = context
-                .decoder()
-                .video()
-                .map_err(|e| MediaError::DecodeFailed(format!("Codec video tidak didukung: {e}")))?;
+            let decoder = context.decoder().video().map_err(|e| {
+                MediaError::DecodeFailed(format!("Codec video tidak didukung: {e}"))
+            })?;
             Ok(Session {
                 input,
                 decoder,
@@ -245,23 +274,26 @@ mod ffmpeg_decoder {
             ensure_ffmpeg_initialized()?;
 
             let input = self.open()?;
-            let stream = input
-                .streams()
-                .best(MediaType::Video)
-                .ok_or_else(|| MediaError::UnsupportedFormat("Tidak ada video stream".to_string()))?;
+            let stream = input.streams().best(MediaType::Video).ok_or_else(|| {
+                MediaError::UnsupportedFormat("Tidak ada video stream".to_string())
+            })?;
 
             let decoder_ctx = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
-                .map_err(|e| MediaError::MetadataReadFailed(format!("Parameter codec tidak valid: {e}")))?;
-            let video_decoder = decoder_ctx
-                .decoder()
-                .video()
-                .map_err(|e| MediaError::MetadataReadFailed(format!("Codec video tidak didukung: {e}")))?;
+                .map_err(|e| {
+                    MediaError::MetadataReadFailed(format!("Parameter codec tidak valid: {e}"))
+                })?;
+            let video_decoder = decoder_ctx.decoder().video().map_err(|e| {
+                MediaError::MetadataReadFailed(format!("Codec video tidak didukung: {e}"))
+            })?;
 
             // Ukuran tampil (sudah diputar) diambil dari frame pertama: info
             // rotasi paling konsisten terbaca di frame hasil decode.
             let dimensions = match FfmpegVideoDecoder::new(&self.path).decode_at(0) {
                 Ok(frame) => frame.dimensions,
-                Err(_) => Dimensions { width: video_decoder.width(), height: video_decoder.height() },
+                Err(_) => Dimensions {
+                    width: video_decoder.width(),
+                    height: video_decoder.height(),
+                },
             };
 
             // Durasi stream dalam satuan time_base milik stream itu sendiri
@@ -272,7 +304,10 @@ mod ffmpeg_decoder {
                 // Fallback: beberapa container tidak mengisi durasi per-stream,
                 // tapi mengisi durasi di level format context (dalam
                 // AV_TIME_BASE, bukan time_base stream).
-                Some(timebase_to_us(input.duration(), ffmpeg::Rational(1, ffmpeg::ffi::AV_TIME_BASE)))
+                Some(timebase_to_us(
+                    input.duration(),
+                    ffmpeg::Rational(1, ffmpeg::ffi::AV_TIME_BASE),
+                ))
             } else {
                 None
             };
@@ -300,8 +335,16 @@ mod ffmpeg_decoder {
             Ok(self.decode_at_scaled(position, 1.0)?.0)
         }
 
-        fn decode_at_scaled(&mut self, position: TimeUs, factor: f64) -> Result<(Frame, f64), MediaError> {
-            let factor = if factor > 0.0 && factor < 1.0 { factor } else { 1.0 };
+        fn decode_at_scaled(
+            &mut self,
+            position: TimeUs,
+            factor: f64,
+        ) -> Result<(Frame, f64), MediaError> {
+            let factor = if factor > 0.0 && factor < 1.0 {
+                factor
+            } else {
+                1.0
+            };
             if !self.path.exists() {
                 return Err(MediaError::NotFound(self.path.display().to_string()));
             }
@@ -354,7 +397,8 @@ mod ffmpeg_decoder {
         // position_us * (time_base_denominator / time_base_numerator) / 1_000_000
         // Dihitung lewat f64 untuk menghindari overflow i64 pada durasi panjang;
         // presisi f64 lebih dari cukup untuk durasi video wajar (jam-an).
-        let us_per_tb_unit = (time_base.numerator() as f64 / time_base.denominator() as f64) * 1_000_000.0;
+        let us_per_tb_unit =
+            (time_base.numerator() as f64 / time_base.denominator() as f64) * 1_000_000.0;
         if us_per_tb_unit <= 0.0 {
             return 0;
         }
@@ -363,7 +407,8 @@ mod ffmpeg_decoder {
 
     /// Konversi satuan time_base (dari durasi stream/packet PTS) ke microseconds.
     fn timebase_to_us(value: i64, time_base: ffmpeg::Rational) -> TimeUs {
-        let us_per_tb_unit = (time_base.numerator() as f64 / time_base.denominator() as f64) * 1_000_000.0;
+        let us_per_tb_unit =
+            (time_base.numerator() as f64 / time_base.denominator() as f64) * 1_000_000.0;
         (value as f64 * us_per_tb_unit).round() as TimeUs
     }
 
@@ -385,15 +430,23 @@ mod ffmpeg_decoder {
             let status = Command::new("ffmpeg")
                 .args([
                     "-y",
-                    "-f", "lavfi",
-                    "-i", &format!("color=c={color}:s=16x16:d={duration_secs}:r=10"),
-                    "-pix_fmt", "yuv420p",
-                    "-c:v", "libx264",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("color=c={color}:s=16x16:d={duration_secs}:r=10"),
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:v",
+                    "libx264",
                     path.to_str().unwrap(),
                 ])
                 .output()
                 .expect("binary ffmpeg harus ada di sistem untuk generate test fixture");
-            assert!(status.status.success(), "ffmpeg gagal generate test video: {:?}", String::from_utf8_lossy(&status.stderr));
+            assert!(
+                status.status.success(),
+                "ffmpeg gagal generate test video: {:?}",
+                String::from_utf8_lossy(&status.stderr)
+            );
         }
 
         #[test]
@@ -405,15 +458,26 @@ mod ffmpeg_decoder {
             let meta = decoder.metadata().expect("metadata harus berhasil dibaca");
 
             assert_eq!(meta.kind, MediaKind::Video);
-            assert_eq!(meta.dimensions, Dimensions { width: 16, height: 16 });
-            let duration = meta.duration.expect("video test punya durasi 2 detik, harus terbaca");
+            assert_eq!(
+                meta.dimensions,
+                Dimensions {
+                    width: 16,
+                    height: 16
+                }
+            );
+            let duration = meta
+                .duration
+                .expect("video test punya durasi 2 detik, harus terbaca");
             // Toleransi 300ms karena pembulatan container/muxer.
             assert!(
                 (1_700_000..=2_300_000).contains(&duration),
                 "durasi seharusnya ~2 juta us, got {duration}"
             );
             let frame_rate = meta.frame_rate.expect("frame rate harus terbaca");
-            assert!((9.0..=11.0).contains(&frame_rate), "frame rate seharusnya ~10fps, got {frame_rate}");
+            assert!(
+                (9.0..=11.0).contains(&frame_rate),
+                "frame rate seharusnya ~10fps, got {frame_rate}"
+            );
 
             let _ = std::fs::remove_file(&path);
         }
@@ -429,20 +493,50 @@ mod ffmpeg_decoder {
             generate_test_video(&blue_path, "blue", 1);
 
             let mut red_decoder = FfmpegVideoDecoder::new(&red_path);
-            let frame = red_decoder.decode_at(0).expect("decode frame merah harus berhasil");
-            assert_eq!(frame.dimensions, Dimensions { width: 16, height: 16 });
+            let frame = red_decoder
+                .decode_at(0)
+                .expect("decode frame merah harus berhasil");
+            assert_eq!(
+                frame.dimensions,
+                Dimensions {
+                    width: 16,
+                    height: 16
+                }
+            );
             // Cek pixel tengah: harus didominasi merah (toleransi karena
             // encoding YUV420 lossy sedikit menggeser warna solid).
             let mid = (frame.rgba.len() / 2 / 4) * 4;
-            assert!(frame.rgba[mid] > 180, "channel merah seharusnya tinggi, got {}", frame.rgba[mid]);
-            assert!(frame.rgba[mid + 2] < 80, "channel biru seharusnya rendah, got {}", frame.rgba[mid + 2]);
-            assert_eq!(frame.rgba[mid + 3], 255, "video tidak punya alpha channel, harus selalu opaque");
+            assert!(
+                frame.rgba[mid] > 180,
+                "channel merah seharusnya tinggi, got {}",
+                frame.rgba[mid]
+            );
+            assert!(
+                frame.rgba[mid + 2] < 80,
+                "channel biru seharusnya rendah, got {}",
+                frame.rgba[mid + 2]
+            );
+            assert_eq!(
+                frame.rgba[mid + 3],
+                255,
+                "video tidak punya alpha channel, harus selalu opaque"
+            );
 
             let mut blue_decoder = FfmpegVideoDecoder::new(&blue_path);
-            let frame = blue_decoder.decode_at(0).expect("decode frame biru harus berhasil");
+            let frame = blue_decoder
+                .decode_at(0)
+                .expect("decode frame biru harus berhasil");
             let mid = (frame.rgba.len() / 2 / 4) * 4;
-            assert!(frame.rgba[mid + 2] > 180, "channel biru seharusnya tinggi, got {}", frame.rgba[mid + 2]);
-            assert!(frame.rgba[mid] < 80, "channel merah seharusnya rendah, got {}", frame.rgba[mid]);
+            assert!(
+                frame.rgba[mid + 2] > 180,
+                "channel biru seharusnya tinggi, got {}",
+                frame.rgba[mid + 2]
+            );
+            assert!(
+                frame.rgba[mid] < 80,
+                "channel merah seharusnya rendah, got {}",
+                frame.rgba[mid]
+            );
 
             let _ = std::fs::remove_file(&red_path);
             let _ = std::fs::remove_file(&blue_path);
@@ -486,8 +580,25 @@ mod ffmpeg_decoder {
             let flat = dir.join("montela_test_rotation_flat.mp4");
             // Kiri merah, kanan biru.
             let ok = Command::new("ffmpeg")
-                .args(["-y", "-f", "lavfi", "-i", "color=red:s=32x32:d=1:r=10", "-f", "lavfi", "-i", "color=blue:s=32x32:d=1:r=10"])
-                .args(["-filter_complex", "hstack", "-pix_fmt", "yuv420p", "-c:v", "libx264"])
+                .args([
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=red:s=32x32:d=1:r=10",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=blue:s=32x32:d=1:r=10",
+                ])
+                .args([
+                    "-filter_complex",
+                    "hstack",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:v",
+                    "libx264",
+                ])
                 .arg(&flat)
                 .status()
                 .unwrap();
@@ -504,7 +615,13 @@ mod ffmpeg_decoder {
                     .unwrap();
                 assert!(ok.success());
                 let decoder = FfmpegVideoDecoder::new(&out);
-                assert_eq!(decoder.metadata().unwrap().dimensions, Dimensions { width: 32, height: 64 });
+                assert_eq!(
+                    decoder.metadata().unwrap().dimensions,
+                    Dimensions {
+                        width: 32,
+                        height: 64
+                    }
+                );
                 let frame = FfmpegVideoDecoder::new(&out).decode_at(0).unwrap();
                 let top_is_red = frame.rgba[0] > frame.rgba[2];
                 assert_eq!(top_is_red, red_on_top, "sudut {angle}");
@@ -517,9 +634,20 @@ mod ffmpeg_decoder {
             let status = Command::new("ffmpeg")
                 .args([
                     "-y",
-                    "-f", "lavfi", "-i", "color=c=red:s=16x16:d=2:r=10",
-                    "-f", "lavfi", "-i", "sine=d=3",
-                    "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=red:s=16x16:d=2:r=10",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=d=3",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:v",
+                    "libx264",
+                    "-c:a",
+                    "aac",
                     path.to_str().unwrap(),
                 ])
                 .output()
@@ -564,7 +692,10 @@ mod ffmpeg_decoder {
             // berhasil karena keduanya masih di dalam durasi video.
             for pos in [1_800_000i64, 1_900_000] {
                 let frame = decoder.decode_at(pos);
-                assert!(frame.is_ok(), "decode_at({pos}) seharusnya berhasil, got {frame:?}");
+                assert!(
+                    frame.is_ok(),
+                    "decode_at({pos}) seharusnya berhasil, got {frame:?}"
+                );
             }
 
             let _ = std::fs::remove_file(&path);

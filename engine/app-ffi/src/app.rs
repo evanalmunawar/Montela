@@ -4,19 +4,21 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use montela_editor_core::{Clip, Document, Editor};
+use montela_editor_core::{pose_at, Clip, Document, Editor, Pose, Track, STYLE_PARTS};
 use montela_engine_core::compositor::Compositor;
 use montela_engine_core::media::image::ImageDecoder;
 use montela_engine_core::media::{Dimensions, FrameDecoder, MediaMetadata, SourceRegistry};
 use montela_engine_core::timeline::Project;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::sound::Snapshot;
 
 const IMAGE_US: i64 = 5_000_000;
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 const VIDEO_EXTENSIONS: [&str; 6] = ["mp4", "mov", "mkv", "webm", "avi", "3gp"];
+const AUDIO_EXTENSIONS: [&str; 6] = ["mp3", "wav", "aac", "m4a", "ogg", "flac"];
+const LAYER_US: i64 = 3_000_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +75,123 @@ pub enum Command {
     Import {
         path: PathBuf,
         name: String,
+        /// `false`: hanya didaftarkan (misalnya pengisi warna).
+        #[serde(default = "yes")]
+        place: bool,
+        /// Panjang klip gambar baru.
+        #[serde(default)]
+        image_us: Option<i64>,
+        /// Rekaman suara: mulai di posisi ini.
+        #[serde(default)]
+        at: Option<i64>,
+    },
+    Patch {
+        ids: Vec<String>,
+        set: Map<String, Value>,
+        #[serde(default)]
+        now: Option<u64>,
+    },
+    Speed {
+        id: String,
+        speed: f64,
+    },
+    CutLeft {
+        id: String,
+        at: i64,
+    },
+    CutRight {
+        id: String,
+        at: i64,
+    },
+    Duplicate {
+        ids: Vec<String>,
+    },
+    Copy {
+        ids: Vec<String>,
+    },
+    Paste {
+        at: i64,
+    },
+    PasteStyle {
+        ids: Vec<String>,
+        parts: Vec<String>,
+    },
+    MoveMany {
+        ids: Vec<String>,
+        anchor: String,
+        start: i64,
+        playhead: i64,
+        snap: i64,
+        now: u64,
+    },
+    MoveRow {
+        id: String,
+        rows: i64,
+    },
+    MoveTrack {
+        id: String,
+        rows: i64,
+    },
+    Marker {
+        at: i64,
+        #[serde(default)]
+        playing: bool,
+    },
+    JumpCut {
+        from: i64,
+        forward: bool,
+    },
+    /// Posisi klip pada waktu `at` (tidak mengubah apa-apa).
+    PoseAt {
+        id: String,
+        at: i64,
+    },
+    SetPose {
+        id: String,
+        at: i64,
+        x: f64,
+        y: f64,
+        scale: f64,
+        rotation: f64,
+        opacity: f64,
+        now: u64,
+    },
+    ToggleKey {
+        id: String,
+        at: i64,
+    },
+    KeyCurve {
+        id: String,
+        #[serde(default)]
+        offset: Option<i64>,
+        curve: String,
+    },
+    AddLayer {
+        at: i64,
+        #[serde(default)]
+        duration: Option<i64>,
+        data: Map<String, Value>,
+    },
+    DetachAudio {
+        id: String,
+    },
+    Freeze {
+        id: String,
+        at: i64,
+        #[serde(default)]
+        image_us: Option<i64>,
+    },
+    Background {
+        value: String,
+    },
+    /// Sembunyikan klip dari preview (selagi titiknya diedit).
+    Hide {
+        #[serde(default)]
+        id: Option<String>,
+    },
+    /// Daftarkan semua font di folder ini (dipakai teks).
+    Fonts {
+        dir: PathBuf,
     },
     Split {
         id: String,
@@ -108,11 +227,18 @@ struct OpenProject {
     registry: SourceRegistry,
     /// Proyek versi engine; dibuang tiap dokumen berubah.
     cache: Option<Project>,
+    hidden: Option<String>,
 }
 
 #[derive(Default)]
 pub struct App {
     project: Option<OpenProject>,
+    /// Papan klip bertahan walau pindah proyek.
+    clipboard: Vec<Track>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Frame RGBA hasil render.
@@ -124,6 +250,49 @@ pub struct Rendered {
 
 fn text<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
+}
+
+#[cfg(feature = "ffmpeg")]
+fn audio_duration(path: &Path) -> Result<i64, String> {
+    use montela_engine_core::media::audio::{AudioDecoder, FfmpegAudioDecoder};
+    FfmpegAudioDecoder::new(path)
+        .metadata()
+        .ok()
+        .and_then(|m| m.duration)
+        .ok_or_else(|| "File ini tidak punya suara".into())
+}
+
+#[cfg(not(feature = "ffmpeg"))]
+fn audio_duration(_path: &Path) -> Result<i64, String> {
+    Err("Build ini tanpa FFmpeg, suara tidak bisa dibuka".into())
+}
+
+/// Simpan frame video pada `position` sebagai JPG berukuran `size`.
+#[cfg(feature = "ffmpeg")]
+fn save_frame(video: &Path, position: i64, target: &Path) -> Result<(u32, u32), String> {
+    use montela_engine_core::media::video::FfmpegVideoDecoder;
+    let frame = FfmpegVideoDecoder::new(video)
+        .decode_at(position.max(0))
+        .map_err(|e| format!("Frame tidak bisa diambil: {e:?}"))?;
+    let (width, height) = (frame.dimensions.width, frame.dimensions.height);
+    let image = image::RgbaImage::from_raw(width, height, frame.rgba).ok_or("frame rusak")?;
+    image::DynamicImage::ImageRgba8(image)
+        .to_rgb8()
+        .save(target)
+        .map_err(text)?;
+    Ok((width, height))
+}
+
+#[cfg(not(feature = "ffmpeg"))]
+fn save_frame(_video: &Path, _position: i64, _target: &Path) -> Result<(u32, u32), String> {
+    Err("Build ini tanpa FFmpeg, frame tidak bisa diambil".into())
+}
+
+fn stamp() -> Result<u128, String> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(text)?
+        .as_nanos())
 }
 
 fn probe(path: &Path, image: bool) -> Result<MediaMetadata, String> {
@@ -175,6 +344,7 @@ impl OpenProject {
             media: manifest.imported_media,
             registry,
             cache: None,
+            hidden: None,
         })
     }
 
@@ -213,6 +383,20 @@ impl OpenProject {
         self.editor
             .document()
             .to_engine_json(output, |clip| self.frame_of(clip), false)
+    }
+
+    fn preview_project(&self) -> Result<Project, String> {
+        let mut json: Value = serde_json::from_str(&self.engine_json()).map_err(text)?;
+        if let Some(hidden) = &self.hidden {
+            for track in json["tracks"].as_array_mut().into_iter().flatten() {
+                if let Some(clips) = track["clips"].as_array_mut() {
+                    clips.retain(|c| c["id"] != hidden.as_str());
+                }
+            }
+        }
+        let mut project: Project = serde_json::from_value(json).map_err(text)?;
+        project.rebuild_index();
+        Ok(project)
     }
 
     fn save(&mut self) -> Result<(), String> {
@@ -254,52 +438,137 @@ impl OpenProject {
         })
     }
 
-    /// Salin file ke proyek lalu taruh di ujung timeline.
-    fn import(&mut self, path: &Path, name: String) -> Result<String, String> {
+    /// Salin file ke proyek. Kalau `place`, langsung ditaruh di timeline dan
+    /// mengembalikan id klip; selain itu id medianya.
+    fn import(
+        &mut self,
+        path: &Path,
+        name: String,
+        place: bool,
+        image_us: Option<i64>,
+        at: Option<i64>,
+    ) -> Result<String, String> {
         let extension = Path::new(&name)
             .extension()
             .or_else(|| path.extension())
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        let image = IMAGE_EXTENSIONS.contains(&extension.as_str());
-        if !image && !VIDEO_EXTENSIONS.contains(&extension.as_str()) {
+        let is = |list: &[&str]| list.contains(&extension.as_str());
+        let (image, audio) = (is(&IMAGE_EXTENSIONS), is(&AUDIO_EXTENSIONS));
+        if !image && !audio && !is(&VIDEO_EXTENSIONS) {
             return Err(format!("Jenis file .{extension} belum didukung"));
         }
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(text)?
-            .as_nanos();
+        let kind = if image {
+            "IMAGE"
+        } else if audio {
+            "AUDIO"
+        } else {
+            "VIDEO"
+        };
         let mut media = Media {
-            source_id: format!("media-{stamp}"),
+            source_id: format!("media-{}", stamp()?),
             display_name: name,
             extension,
-            duration_us: IMAGE_US,
-            kind: if image { "IMAGE" } else { "VIDEO" }.into(),
+            duration_us: image_us.filter(|_| image).unwrap_or(IMAGE_US),
+            kind: kind.into(),
             width: 0,
             height: 0,
         };
         let target = source_path(&self.dir, &media);
         fs::copy(path, &target).map_err(|e| format!("Gagal menyalin file: {e}"))?;
-        let meta = match probe(&target, image) {
-            Ok(meta) => meta,
-            Err(e) => {
-                let _ = fs::remove_file(&target);
-                return Err(e);
-            }
+        let probed = if audio {
+            audio_duration(&target).map(|d| media.duration_us = d)
+        } else {
+            probe(&target, image).map(|meta| {
+                media.width = meta.dimensions.width;
+                media.height = meta.dimensions.height;
+                if let Some(duration) = meta.duration.filter(|_| !image) {
+                    media.duration_us = duration;
+                }
+            })
         };
-        media.width = meta.dimensions.width;
-        media.height = meta.dimensions.height;
-        if let Some(duration) = meta.duration.filter(|_| !image) {
-            media.duration_us = duration;
+        if let Err(e) = probed {
+            let _ = fs::remove_file(&target);
+            return Err(e);
         }
         self.registry.register(media.source_id.clone(), target);
         let size = (media.width as f64, media.height as f64);
         let canvas = (self.output.width as f64, self.output.height as f64);
         let (source_id, duration) = (media.source_id.clone(), media.duration_us);
         self.media.push(media);
-        Ok(self
+        Ok(match (place, at) {
+            (false, _) => source_id,
+            (true, Some(at)) if audio => self.editor.add_audio_at(&source_id, at, duration),
+            (true, _) => {
+                let fit = (!audio).then_some((size, canvas));
+                self.editor.add_media(&source_id, duration, audio, fit)
+            }
+        })
+    }
+
+    fn freeze(&mut self, id: &str, at: i64, length: i64) -> Result<Option<String>, String> {
+        let clip = self
             .editor
-            .add_media(&source_id, duration, false, Some((size, canvas))))
+            .document()
+            .clip(id)
+            .ok_or("klip tidak ditemukan")?;
+        let video = self
+            .media(&clip.source_id)
+            .filter(|m| m.kind == "VIDEO")
+            .ok_or("Hanya video yang bisa dibekukan")?;
+        if at < clip.start_at || at > clip.end() {
+            return Err("Taruh playhead di dalam klip dulu".into());
+        }
+        // Frame terakhir sering tidak ada, jadi mundur sedikit dari ujung.
+        let offset = (at - clip.start_at).min(clip.duration - 33_000).max(0);
+        let position = clip.source_in + clip.to_source_us(offset);
+        let media = Media {
+            source_id: format!("media-{}", stamp()?),
+            display_name: "Freeze.jpg".into(),
+            extension: "jpg".into(),
+            duration_us: length,
+            kind: "IMAGE".into(),
+            width: 0,
+            height: 0,
+        };
+        let target = source_path(&self.dir, &media);
+        let (width, height) = save_frame(&source_path(&self.dir, video), position, &target)?;
+        self.registry.register(media.source_id.clone(), target);
+        let source_id = media.source_id.clone();
+        self.media.push(Media {
+            width,
+            height,
+            ..media
+        });
+        Ok(self.editor.freeze(id, at, &source_id, length))
+    }
+
+    fn detach(&mut self, id: &str) -> Result<Option<String>, String> {
+        let source = &self
+            .editor
+            .document()
+            .clip(id)
+            .ok_or("klip tidak ditemukan")?
+            .source_id;
+        let video = self.media(source).ok_or("Klip ini tidak punya suara")?;
+        audio_duration(&source_path(&self.dir, video))
+            .map_err(|_| "Video ini tidak punya suara".to_string())?;
+        Ok(self.editor.detach_audio(id))
+    }
+
+    fn pose(&self, id: &str, at: i64) -> Result<Value, String> {
+        let clip = self
+            .editor
+            .document()
+            .clip(id)
+            .ok_or("klip tidak ditemukan")?;
+        let pose = pose_at(clip, (at - clip.start_at).clamp(0, clip.duration));
+        let (width, height) = self.frame_of(clip);
+        Ok(json!({
+            "x": pose.x, "y": pose.y, "scale": pose.scale,
+            "rotation": pose.rotation, "opacity": pose.opacity,
+            "width": width, "height": height,
+        }))
     }
 
     fn state(&self) -> Value {
@@ -327,7 +596,11 @@ impl OpenProject {
                             };
                             (kind, media.map_or("?".into(), |m| m.display_name.clone()))
                         };
-                        json!({"id": clip.id, "start": clip.start_at, "duration": clip.duration, "kind": kind, "label": label})
+                        json!({
+                            "id": clip.id, "start": clip.start_at, "duration": clip.duration,
+                            "kind": kind, "label": label, "sourceId": clip.source_id,
+                            "sourceIn": clip.source_in, "data": clip.extra,
+                        })
                     })
                     .collect();
                 json!({"id": track.id, "kind": track.kind, "clips": clips})
@@ -341,11 +614,18 @@ impl OpenProject {
             "canUndo": self.editor.can_undo(),
             "canRedo": self.editor.can_redo(),
             "tracks": tracks,
+            "markers": doc.markers,
+            "background": doc.extra.get("background").and_then(Value::as_str).unwrap_or("Empty"),
+            "media": self.media,
         })
     }
 
     /// Mengembalikan id klip yang sebaiknya dipilih.
-    fn run(&mut self, command: Command) -> Result<Option<String>, String> {
+    fn run(
+        &mut self,
+        command: Command,
+        clipboard: &mut Vec<Track>,
+    ) -> Result<Option<String>, String> {
         let selected = match command {
             Command::State
             | Command::VideosDir
@@ -353,12 +633,117 @@ impl OpenProject {
             | Command::List { .. }
             | Command::Create { .. }
             | Command::Rename { .. }
-            | Command::Remove { .. } => return Ok(None),
-            Command::Import { path, name } => Some(self.import(&path, name)?),
+            | Command::Remove { .. }
+            | Command::Fonts { .. }
+            | Command::JumpCut { .. }
+            | Command::PoseAt { .. } => return Ok(None),
+            Command::Copy { ids } => {
+                *clipboard = self.editor.copy(&refs(&ids));
+                return Ok(None);
+            }
+            Command::Hide { id } => {
+                self.hidden = id;
+                self.cache = None;
+                return Ok(None);
+            }
+            Command::Import {
+                path,
+                name,
+                place,
+                image_us,
+                at,
+            } => Some(self.import(&path, name, place, image_us, at)?),
+            Command::Patch { ids, set, now } => {
+                self.editor.patch(&refs(&ids), &set, now);
+                ids.into_iter().next()
+            }
+            Command::Speed { id, speed } => {
+                self.editor.set_speed(&id, speed);
+                Some(id)
+            }
+            Command::CutLeft { id, at } => self.editor.cut_left(&id, at),
+            Command::CutRight { id, at } => self.editor.cut_right(&id, at),
+            Command::Duplicate { ids } => {
+                let rows = self.editor.copy(&refs(&ids));
+                self.editor.paste(&rows, 0, true).into_iter().next()
+            }
+            Command::Paste { at } => self.editor.paste_at(clipboard, at).into_iter().next(),
+            Command::PasteStyle { ids, parts } => {
+                let source = clipboard.iter().flat_map(|t| &t.clips).next();
+                let source = source.ok_or("Salin klip dulu")?.clone();
+                if let Some(part) = parts.iter().find(|p| !STYLE_PARTS.contains(&p.as_str())) {
+                    return Err(format!("gaya tidak dikenal: {part}"));
+                }
+                self.editor.paste_style(&refs(&ids), &source, &parts);
+                None
+            }
+            Command::MoveMany {
+                ids,
+                anchor,
+                start,
+                playhead,
+                snap,
+                now,
+            } => {
+                self.editor
+                    .move_clips(&refs(&ids), &anchor, start, playhead, snap, now);
+                None
+            }
+            Command::MoveRow { id, rows } => {
+                self.editor.move_to_row(&id, rows);
+                Some(id)
+            }
+            Command::MoveTrack { id, rows } => {
+                self.editor.move_track(&id, rows);
+                None
+            }
+            Command::Marker { at, playing } => {
+                self.editor.toggle_marker(at, playing);
+                None
+            }
+            Command::SetPose {
+                id,
+                at,
+                x,
+                y,
+                scale,
+                rotation,
+                opacity,
+                now,
+            } => {
+                let pose = Pose {
+                    x,
+                    y,
+                    scale,
+                    rotation,
+                    opacity,
+                };
+                self.editor.set_pose(&id, at, pose, now);
+                Some(id)
+            }
+            Command::ToggleKey { id, at } => {
+                self.editor.toggle_key(&id, at);
+                Some(id)
+            }
+            Command::KeyCurve { id, offset, curve } => {
+                self.editor.set_key_curve(&id, offset, &curve);
+                Some(id)
+            }
+            Command::AddLayer { at, duration, data } => {
+                self.editor
+                    .add_layer(at, duration.unwrap_or(LAYER_US), data)
+            }
+            Command::DetachAudio { id } => self.detach(&id)?,
+            Command::Freeze { id, at, image_us } => {
+                self.freeze(&id, at, image_us.unwrap_or(IMAGE_US))?
+            }
+            Command::Background { value } => {
+                self.editor.set_background(&value);
+                None
+            }
             Command::Split { id, at } => self.editor.split(&id, at),
             Command::Delete { ids } => {
-                self.editor
-                    .delete(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+                self.editor.delete(&refs(&ids));
                 None
             }
             Command::Move {
@@ -410,9 +795,7 @@ impl OpenProject {
 
     fn render(&mut self, time: i64, max_side: u32) -> Result<Rendered, String> {
         if self.cache.is_none() {
-            let mut project: Project = serde_json::from_str(&self.engine_json()).map_err(text)?;
-            project.rebuild_index();
-            self.cache = Some(project);
+            self.cache = Some(self.preview_project()?);
         }
         let project = self.cache.as_ref().expect("baru diisi");
         let short = self.output.width.min(self.output.height).max(1);
@@ -427,6 +810,10 @@ impl OpenProject {
             rgba: frame.rgba,
         })
     }
+}
+
+fn refs(ids: &[String]) -> Vec<&str> {
+    ids.iter().map(String::as_str).collect()
 }
 
 fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), String> {
@@ -494,6 +881,29 @@ fn list_projects(root: &Path) -> Value {
     Value::Array(found.into_iter().map(|(_, project)| project).collect())
 }
 
+/// Daftarkan file `.ttf`/`.otf` di `dir` (termasuk satu tingkat subfolder).
+/// Mengembalikan nama keluarga per folder.
+fn register_fonts(dir: &Path) -> Value {
+    let mut families = Map::new();
+    let folders = fs::read_dir(dir).into_iter().flatten().flatten();
+    for folder in folders.map(|e| e.path()).filter(|p| p.is_dir()) {
+        let files = fs::read_dir(&folder).into_iter().flatten().flatten();
+        for file in files.map(|e| e.path()) {
+            let font = file
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"));
+            let Some(bytes) = font.then(|| fs::read(&file).ok()).flatten() else {
+                continue;
+            };
+            if let Ok(family) = montela_engine_core::media::register_font(bytes) {
+                let name = folder.file_name().unwrap_or_default().to_string_lossy();
+                families.insert(name.into_owned(), family.into());
+            }
+        }
+    }
+    Value::Object(families)
+}
+
 fn source_path(dir: &Path, media: &Media) -> PathBuf {
     dir.join("sources")
         .join(format!("{}.{}", media.source_id, media.extension))
@@ -552,11 +962,23 @@ impl App {
                 self.project = Some(OpenProject::open(dir)?);
             }
             Command::Open { dir } => self.project = Some(OpenProject::open(dir.clone())?),
+            Command::Fonts { dir } => return Ok(json!({"fonts": register_fonts(dir)})),
             _ => {}
         }
         let project = self.project.as_mut().ok_or("belum ada proyek dibuka")?;
-        let selected = project.run(command)?;
-        Ok(json!({"state": project.state(), "selected": selected}))
+        match &command {
+            Command::PoseAt { id, at } => return Ok(json!({"pose": project.pose(id, *at)?})),
+            Command::JumpCut { from, forward } => {
+                return Ok(json!({"time": project.editor.jump_cut(*from, *forward)}))
+            }
+            _ => {}
+        }
+        let selected = project.run(command, &mut self.clipboard)?;
+        Ok(json!({
+            "state": project.state(),
+            "selected": selected,
+            "clipboard": self.clipboard.iter().map(|t| t.clips.len()).sum::<usize>(),
+        }))
     }
 
     pub fn snapshot(&self) -> Result<Snapshot, String> {

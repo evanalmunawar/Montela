@@ -65,7 +65,12 @@ fn ramp(fill: &Fill, time: TimeUs) -> [[f32; 4]; STEPS] {
     let mut stops: Vec<(f32, [f32; 4])> = fill
         .stops
         .iter()
-        .map(|s| (value(&s.pos), [value(&s.r), value(&s.g), value(&s.b), value(&s.a) / 255.0]))
+        .map(|s| {
+            (
+                value(&s.pos),
+                [value(&s.r), value(&s.g), value(&s.b), value(&s.a) / 255.0],
+            )
+        })
         .collect();
     if fill.kind == FillKind::Solid {
         stops.truncate(1);
@@ -102,7 +107,12 @@ pub fn bounds(frame: &Frame) -> (f32, f32, f32, f32) {
     if right == 0 {
         return (0.0, 0.0, 1.0, 1.0);
     }
-    (left as f32, top as f32, (right - left) as f32, (bottom - top) as f32)
+    (
+        left as f32,
+        top as f32,
+        (right - left) as f32,
+        (bottom - top) as f32,
+    )
 }
 
 /// Ukuran decode (relatif ke asli) yang cukup untuk menutupi `area`.
@@ -116,9 +126,15 @@ pub fn apply_media_fill(frame: &mut Frame, source: &Frame, fill: &Fill, time: Ti
     let value = |v: &AnimatedValue<f64>, or: f64| v.value_at(time).unwrap_or(or) as f32;
     let opacity = value(&fill.opacity, 1.0).clamp(0.0, 1.0);
     let zoom = value(&media.zoom, 1.0).max(1.0);
-    let (pan_x, pan_y) = (value(&media.x, 0.5).clamp(0.0, 1.0), value(&media.y, 0.5).clamp(0.0, 1.0));
+    let (pan_x, pan_y) = (
+        value(&media.x, 0.5).clamp(0.0, 1.0),
+        value(&media.y, 0.5).clamp(0.0, 1.0),
+    );
     let (left, top, w, h) = bounds(frame);
-    let (sw, sh) = (source.dimensions.width as usize, source.dimensions.height as usize);
+    let (sw, sh) = (
+        source.dimensions.width as usize,
+        source.dimensions.height as usize,
+    );
     if sw == 0 || sh == 0 {
         return;
     }
@@ -127,27 +143,36 @@ pub fn apply_media_fill(frame: &mut Frame, source: &Frame, fill: &Fill, time: Ti
     let origin_y = top - (sh as f32 * scale - h) * pan_y;
     let width = frame.dimensions.width as usize;
 
-    frame.rgba.par_chunks_mut(width * 4).enumerate().for_each(|(y, row)| {
-        let v = ((y as f32 + 0.5 - origin_y) / scale - 0.5).clamp(0.0, (sh - 1) as f32);
-        let (v0, fv) = (v as usize, v.fract());
-        let v1 = (v0 + 1).min(sh - 1);
-        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            if pixel[3] == 0 {
-                continue;
+    frame
+        .rgba
+        .par_chunks_mut(width * 4)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let v = ((y as f32 + 0.5 - origin_y) / scale - 0.5).clamp(0.0, (sh - 1) as f32);
+            let (v0, fv) = (v as usize, v.fract());
+            let v1 = (v0 + 1).min(sh - 1);
+            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                if pixel[3] == 0 {
+                    continue;
+                }
+                let u = ((x as f32 + 0.5 - origin_x) / scale - 0.5).clamp(0.0, (sw - 1) as f32);
+                let (u0, fu) = (u as usize, u.fract());
+                let u1 = (u0 + 1).min(sw - 1);
+                let at = |x: usize, y: usize, c: usize| source.rgba[(y * sw + x) * 4 + c] as f32;
+                let sample: [f32; 4] = std::array::from_fn(|c| {
+                    let upper = at(u0, v0, c) + (at(u1, v0, c) - at(u0, v0, c)) * fu;
+                    let lower = at(u0, v1, c) + (at(u1, v1, c) - at(u0, v1, c)) * fu;
+                    upper + (lower - upper) * fv
+                });
+                let alpha = pixel[3] as f32 * sample[3] / 255.0 * opacity;
+                *pixel = [
+                    sample[0].round() as u8,
+                    sample[1].round() as u8,
+                    sample[2].round() as u8,
+                    alpha.round() as u8,
+                ];
             }
-            let u = ((x as f32 + 0.5 - origin_x) / scale - 0.5).clamp(0.0, (sw - 1) as f32);
-            let (u0, fu) = (u as usize, u.fract());
-            let u1 = (u0 + 1).min(sw - 1);
-            let at = |x: usize, y: usize, c: usize| source.rgba[(y * sw + x) * 4 + c] as f32;
-            let sample: [f32; 4] = std::array::from_fn(|c| {
-                let upper = at(u0, v0, c) + (at(u1, v0, c) - at(u0, v0, c)) * fu;
-                let lower = at(u0, v1, c) + (at(u1, v1, c) - at(u0, v1, c)) * fu;
-                upper + (lower - upper) * fv
-            });
-            let alpha = pixel[3] as f32 * sample[3] / 255.0 * opacity;
-            *pixel = [sample[0].round() as u8, sample[1].round() as u8, sample[2].round() as u8, alpha.round() as u8];
-        }
-    });
+        });
 }
 
 /// `replace`: warna frame diganti dan alpha-nya dikali alpha isi (bentuk/teks).
@@ -171,7 +196,12 @@ pub fn apply_fill(frame: &mut Frame, fill: &Fill, time: TimeUs, replace: bool) {
     let (left, top, w, h) = if replace {
         bounds(frame)
     } else {
-        (0.0, 0.0, frame.dimensions.width as f32, frame.dimensions.height as f32)
+        (
+            0.0,
+            0.0,
+            frame.dimensions.width as f32,
+            frame.dimensions.height as f32,
+        )
     };
     let (cx, cy) = (left + w / 2.0, top + h / 2.0);
     let along = ((w * cos).abs() + (h * sin).abs()).max(1.0);
@@ -179,30 +209,42 @@ pub fn apply_fill(frame: &mut Frame, fill: &Fill, time: TimeUs, replace: bool) {
     let width = frame.dimensions.width as usize;
     let kind = fill.kind;
 
-    frame.rgba.par_chunks_mut(width * 4).enumerate().for_each(|(y, row)| {
-        let dy = y as f32 + 0.5 - cy;
-        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            if pixel[3] == 0 {
-                continue;
-            }
-            let dx = x as f32 + 0.5 - cx;
-            let t = match kind {
-                FillKind::Linear => (dx * cos + dy * sin) / along + 0.5,
-                FillKind::Radial => dx.hypot(dy) / radius,
-                FillKind::Sweep => ((dy.atan2(dx) - angle) / std::f32::consts::TAU).rem_euclid(1.0),
-                FillKind::Solid | FillKind::None | FillKind::Media => 0.0,
-            };
-            let [r, g, b, a] = colors[(t.clamp(0.0, 1.0) * (STEPS - 1) as f32) as usize];
-            let strength = a * opacity;
-            if replace {
-                *pixel = [r.round() as u8, g.round() as u8, b.round() as u8, (pixel[3] as f32 * strength).round() as u8];
-            } else {
-                for (channel, color) in pixel.iter_mut().zip([r, g, b]) {
-                    *channel = (*channel as f32 + (color - *channel as f32) * strength).round() as u8;
+    frame
+        .rgba
+        .par_chunks_mut(width * 4)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let dy = y as f32 + 0.5 - cy;
+            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                if pixel[3] == 0 {
+                    continue;
+                }
+                let dx = x as f32 + 0.5 - cx;
+                let t = match kind {
+                    FillKind::Linear => (dx * cos + dy * sin) / along + 0.5,
+                    FillKind::Radial => dx.hypot(dy) / radius,
+                    FillKind::Sweep => {
+                        ((dy.atan2(dx) - angle) / std::f32::consts::TAU).rem_euclid(1.0)
+                    }
+                    FillKind::Solid | FillKind::None | FillKind::Media => 0.0,
+                };
+                let [r, g, b, a] = colors[(t.clamp(0.0, 1.0) * (STEPS - 1) as f32) as usize];
+                let strength = a * opacity;
+                if replace {
+                    *pixel = [
+                        r.round() as u8,
+                        g.round() as u8,
+                        b.round() as u8,
+                        (pixel[3] as f32 * strength).round() as u8,
+                    ];
+                } else {
+                    for (channel, color) in pixel.iter_mut().zip([r, g, b]) {
+                        *channel =
+                            (*channel as f32 + (color - *channel as f32) * strength).round() as u8;
+                    }
                 }
             }
-        }
-    });
+        });
 }
 
 #[cfg(test)]
@@ -212,7 +254,13 @@ mod tests {
 
     fn stop(pos: f64, r: f64, b: f64) -> FillStop {
         let c = AnimatedValue::constant;
-        FillStop { pos: c(pos), r: c(r), g: c(0.0), b: c(b), a: c(255.0) }
+        FillStop {
+            pos: c(pos),
+            r: c(r),
+            g: c(0.0),
+            b: c(b),
+            a: c(255.0),
+        }
     }
 
     fn fill(kind: FillKind, opacity: f64) -> Fill {
@@ -228,7 +276,13 @@ mod tests {
     fn gray() -> Frame {
         let mut rgba = [100, 100, 100, 255].repeat(10);
         rgba[3] = 0;
-        Frame { dimensions: Dimensions { width: 10, height: 1 }, rgba }
+        Frame {
+            dimensions: Dimensions {
+                width: 10,
+                height: 1,
+            },
+            rgba,
+        }
     }
 
     #[test]
@@ -246,9 +300,21 @@ mod tests {
     fn media_covers_shape_and_pans() {
         let c = AnimatedValue::constant;
         // Sumber 2x1 (merah, biru) menutupi bidang 10x1.
-        let source = Frame { dimensions: Dimensions { width: 2, height: 1 }, rgba: vec![255, 0, 0, 255, 0, 0, 255, 255] };
+        let source = Frame {
+            dimensions: Dimensions {
+                width: 2,
+                height: 1,
+            },
+            rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
+        };
         let mut media = fill(FillKind::Media, 1.0);
-        media.media = Some(FillMedia { source_id: "m".into(), start_at: 0, zoom: c(2.0), x: c(0.0), y: c(0.5) });
+        media.media = Some(FillMedia {
+            source_id: "m".into(),
+            start_at: 0,
+            zoom: c(2.0),
+            x: c(0.0),
+            y: c(0.5),
+        });
         let mut left = gray();
         apply_media_fill(&mut left, &source, &media, 0);
         assert_eq!(left.rgba[3], 0);

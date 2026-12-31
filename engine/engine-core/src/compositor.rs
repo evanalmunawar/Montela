@@ -23,14 +23,16 @@ use rayon::prelude::*;
 use crate::chroma::apply_chroma_key;
 use crate::effects::{apply_effects, resolve_effects, ResolvedEffects};
 use crate::mask::{apply_mask, evaluate_mask, Mask};
-use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use crate::media::shape::render_shape_layer_at;
+use crate::media::source::{Dimensions, Frame, FrameDecoder, MediaError};
 use std::sync::Mutex;
 
 use crate::fill::{apply_fill, apply_media_fill, bounds, cover_scale, Fill, FillKind};
 use crate::layer_style::apply_layer_style;
 use crate::media::text::{font_generation, render_text_layer_at};
-use crate::timeline::{Background, BlendMode, Framing, Clip, Project, ShapeLayer, TextLayer, TimeUs, Transform};
+use crate::timeline::{
+    Background, BlendMode, Clip, Framing, Project, ShapeLayer, TextLayer, TimeUs, Transform,
+};
 use crate::transition::{transition_progress, TransitionIn};
 
 /// Menyediakan akses ke `FrameDecoder` berdasarkan `source_id` sebuah clip.
@@ -64,21 +66,36 @@ pub struct Compositor {
 
 impl Compositor {
     pub fn new(output_size: Dimensions) -> Self {
-        Self { output_size, preview_scale: 1.0, full_size: output_size }
+        Self {
+            output_size,
+            preview_scale: 1.0,
+            full_size: output_size,
+        }
     }
 
     /// Compositor preview: kanvas `full_size * scale`.
     pub fn preview(full_size: Dimensions, scale: f64) -> Self {
         let shrink = |v: u32| ((v as f64 * scale).round() as u32).max(1);
-        let output_size = Dimensions { width: shrink(full_size.width), height: shrink(full_size.height) };
-        Self { output_size, preview_scale: scale, full_size }
+        let output_size = Dimensions {
+            width: shrink(full_size.width),
+            height: shrink(full_size.height),
+        };
+        Self {
+            output_size,
+            preview_scale: scale,
+            full_size,
+        }
     }
 
     /// Komposisi `full_size` yang dirender ke ukuran `output_size` (rasio sama),
     /// mis. export 720p dari project 1080p.
     pub fn scaled(full_size: Dimensions, output_size: Dimensions) -> Self {
         let preview_scale = output_size.width as f64 / full_size.width.max(1) as f64;
-        Self { output_size, preview_scale, full_size }
+        Self {
+            output_size,
+            preview_scale,
+            full_size,
+        }
     }
 
     /// Render frame output pada posisi waktu `position` di dalam `project`.
@@ -96,7 +113,11 @@ impl Compositor {
         fill_background(&mut canvas, project.background);
         // Disimpan hanya kalau ada Mask/Exclude: yang dibuang kembali ke latar.
         let masking = project.tracks().iter().any(|track| {
-            !track.hidden && track.clips().iter().any(|clip| matches!(clip.blend, BlendMode::Mask | BlendMode::Exclude))
+            !track.hidden
+                && track
+                    .clips()
+                    .iter()
+                    .any(|clip| matches!(clip.blend, BlendMode::Mask | BlendMode::Exclude))
         });
         let backdrop = masking.then(|| canvas.clone());
 
@@ -134,7 +155,8 @@ impl Compositor {
             };
 
             let relative_time = clip.relative_time(position);
-            let (mut transformed, resolved, anchor_offset) = render_clip_frame(clip, position, self.full_size, self.preview_scale, resolver)?;
+            let (mut transformed, resolved, anchor_offset) =
+                render_clip_frame(clip, position, self.full_size, self.preview_scale, resolver)?;
 
             // Transisi MASUK: selama `duration` pertama clip ini. Clip
             // sebelumnya digambar beku pada frame terakhirnya, jadi clip
@@ -145,7 +167,10 @@ impl Compositor {
                 let progress = transition_progress(relative_time, transition.duration());
                 if progress < 1.0 {
                     let eased = progress * progress * (3.0 - 2.0 * progress);
-                    let (width, height) = (canvas.dimensions.width as f64, canvas.dimensions.height as f64);
+                    let (width, height) = (
+                        canvas.dimensions.width as f64,
+                        canvas.dimensions.height as f64,
+                    );
                     let blur = 0.03 * width.min(height);
                     // Arah dorong: clip baru datang dari sisi ini.
                     let push = match transition {
@@ -169,7 +194,10 @@ impl Compositor {
                                 frame = multiply_opacity(frame, 1.0 - progress);
                             }
                             TransitionIn::Blur { .. } => {
-                                frame = multiply_opacity(blurred(&frame, blur * progress), 1.0 - progress);
+                                frame = multiply_opacity(
+                                    blurred(&frame, blur * progress),
+                                    1.0 - progress,
+                                );
                             }
                             _ => {}
                         }
@@ -194,15 +222,23 @@ impl Compositor {
                             // Membesar dari 130% ke ukuran asli, pusat tetap.
                             let factor = 1.0 + 0.3 * (1.0 - eased);
                             let before = transformed.dimensions;
-                            transformed = multiply_opacity(scale_frame(&transformed, factor), progress);
-                            shift.0 = (before.width as f64 - transformed.dimensions.width as f64) / 2.0;
-                            shift.1 = (before.height as f64 - transformed.dimensions.height as f64) / 2.0;
+                            transformed =
+                                multiply_opacity(scale_frame(&transformed, factor), progress);
+                            shift.0 =
+                                (before.width as f64 - transformed.dimensions.width as f64) / 2.0;
+                            shift.1 =
+                                (before.height as f64 - transformed.dimensions.height as f64) / 2.0;
                         }
                         TransitionIn::Blur { .. } => {
-                            transformed = multiply_opacity(blurred(&transformed, blur * (1.0 - progress)), progress);
+                            transformed = multiply_opacity(
+                                blurred(&transformed, blur * (1.0 - progress)),
+                                progress,
+                            );
                         }
                         TransitionIn::Wipe { .. } => wipe = eased,
-                        TransitionIn::SlideLeft { .. } | TransitionIn::SlideRight { .. } | TransitionIn::SlideUp { .. } => {}
+                        TransitionIn::SlideLeft { .. }
+                        | TransitionIn::SlideRight { .. }
+                        | TransitionIn::SlideUp { .. } => {}
                     }
                 }
             }
@@ -224,7 +260,14 @@ impl Compositor {
             }
             match (&backdrop, clip.blend) {
                 (Some(backdrop), BlendMode::Mask | BlendMode::Exclude) => {
-                    mask_onto(&mut canvas, backdrop, &transformed, x, y, clip.blend == BlendMode::Exclude);
+                    mask_onto(
+                        &mut canvas,
+                        backdrop,
+                        &transformed,
+                        x,
+                        y,
+                        clip.blend == BlendMode::Exclude,
+                    );
                 }
                 _ => blend_onto(&mut canvas, &transformed, x, y, clip.blend),
             }
@@ -268,30 +311,55 @@ fn render_clip_frame(
         if preview_scale != 1.0 && clip.mask.is_none() && clip.effects.is_none() {
             // Preview: gambar teks langsung di ukuran preview (lebih ringan dan halus).
             let shrink = |v: u32| ((v as f64 * preview_scale).round() as u32).max(1);
-            let size = Dimensions { width: shrink(output_size.width), height: shrink(output_size.height) };
+            let size = Dimensions {
+                width: shrink(output_size.width),
+                height: shrink(output_size.height),
+            };
             let mut small = text_layer.clone();
             small.font_size *= preview_scale;
             decoded_scale = preview_scale;
-            filled_text(&small, size, clip.fill.as_ref(), clip.relative_time(position), resolver)?
+            filled_text(
+                &small,
+                size,
+                clip.fill.as_ref(),
+                clip.relative_time(position),
+                resolver,
+            )?
         } else {
-            filled_text(text_layer, output_size, clip.fill.as_ref(), clip.relative_time(position), resolver)?
+            filled_text(
+                text_layer,
+                output_size,
+                clip.fill.as_ref(),
+                clip.relative_time(position),
+                resolver,
+            )?
         }
     } else if let Some(shape) = &clip.shape {
         // Semua ukuran bentuk relatif terhadap kanvas, jadi preview tinggal digambar kecil.
         let size = if preview_scale != 1.0 && clip.mask.is_none() && clip.effects.is_none() {
             let shrink = |v: u32| ((v as f64 * preview_scale).round() as u32).max(1);
             decoded_scale = preview_scale;
-            Dimensions { width: shrink(output_size.width), height: shrink(output_size.height) }
+            Dimensions {
+                width: shrink(output_size.width),
+                height: shrink(output_size.height),
+            }
         } else {
             output_size
         };
-        filled_shape(shape, size, clip.fill.as_ref(), clip.relative_time(position), resolver)?
+        filled_shape(
+            shape,
+            size,
+            clip.fill.as_ref(),
+            clip.relative_time(position),
+            resolver,
+        )?
     } else {
-        let decoder = resolver
-            .resolve(&clip.source_id)
-            .ok_or_else(|| CompositeError::SourceNotResolved {
-                source_id: clip.source_id.clone(),
-            })?;
+        let decoder =
+            resolver
+                .resolve(&clip.source_id)
+                .ok_or_else(|| CompositeError::SourceNotResolved {
+                    source_id: clip.source_id.clone(),
+                })?;
 
         // Posisi di source media: memperhitungkan titik trim (source_in)
         // DAN speed ramping lewat integrasi kurva speed (lihat
@@ -343,7 +411,11 @@ fn render_clip_frame(
         None => with_effects,
     };
     // Bentuk dan teks sudah diisi saat digambar.
-    if let Some(fill) = clip.fill.as_ref().filter(|_| clip.text.is_none() && clip.shape.is_none()) {
+    if let Some(fill) = clip
+        .fill
+        .as_ref()
+        .filter(|_| clip.text.is_none() && clip.shape.is_none())
+    {
         apply_fill(&mut with_effects, fill, relative_time, false);
     }
 
@@ -406,46 +478,89 @@ fn text_frame(layer: &TextLayer, size: Dimensions, time: TimeUs) -> Result<Frame
     if layer.reveal.is_some() {
         return render_text_layer_at(layer, size, time).map_err(CompositeError::Decode);
     }
-    cached(&CACHE, &(font_generation(), layer.clone()), size, || render_text_layer_at(layer, size, time))
+    cached(&CACHE, &(font_generation(), layer.clone()), size, || {
+        render_text_layer_at(layer, size, time)
+    })
 }
 
-fn shape_frame(layer: &ShapeLayer, size: Dimensions, time: TimeUs) -> Result<Frame, CompositeError> {
+fn shape_frame(
+    layer: &ShapeLayer,
+    size: Dimensions,
+    time: TimeUs,
+) -> Result<Frame, CompositeError> {
     static CACHE: RenderCache<ShapeLayer> = Mutex::new(Vec::new());
     if layer.stroke_width.is_some() {
         return render_shape_layer_at(layer, size, time).map_err(CompositeError::Decode);
     }
-    cached(&CACHE, layer, size, || render_shape_layer_at(layer, size, time))
+    cached(&CACHE, layer, size, || {
+        render_shape_layer_at(layer, size, time)
+    })
 }
 
 /// Isi teks/bentuk: warna, gradasi, atau foto/video.
-fn paint(frame: &mut Frame, fill: &Fill, time: TimeUs, resolver: &mut dyn SourceResolver) -> Result<(), CompositeError> {
+fn paint(
+    frame: &mut Frame,
+    fill: &Fill,
+    time: TimeUs,
+    resolver: &mut dyn SourceResolver,
+) -> Result<(), CompositeError> {
     if fill.kind != FillKind::Media {
         apply_fill(frame, fill, time, true);
         return Ok(());
     }
     // Sumber hilang: warna aslinya dibiarkan, preview tetap jalan.
-    let Some(media) = &fill.media else { return Ok(()) };
-    let Some(decoder) = resolver.resolve(&media.source_id) else { return Ok(()) };
+    let Some(media) = &fill.media else {
+        return Ok(());
+    };
+    let Some(decoder) = resolver.resolve(&media.source_id) else {
+        return Ok(());
+    };
     let metadata = decoder.metadata().map_err(CompositeError::Decode)?;
     let (_, _, w, h) = bounds(frame);
     let zoom = media.zoom.value_at(time).unwrap_or(1.0) as f32;
-    let factor = cover_scale((metadata.dimensions.width, metadata.dimensions.height), (w, h), zoom).min(1.0);
+    let factor = cover_scale(
+        (metadata.dimensions.width, metadata.dimensions.height),
+        (w, h),
+        zoom,
+    )
+    .min(1.0);
     // Video pengisi diulang kalau lebih pendek dari klipnya.
     let position = match metadata.duration {
         Some(duration) if duration > 0 => (media.start_at + time) % duration,
         _ => 0,
     };
-    let (source, _) = decoder.decode_at_scaled(position, factor as f64).map_err(CompositeError::Decode)?;
+    let (source, _) = decoder
+        .decode_at_scaled(position, factor as f64)
+        .map_err(CompositeError::Decode)?;
     apply_media_fill(frame, &source, fill, time);
     Ok(())
 }
 
 /// Ukuran bidang yang diisi (lebar, tinggi) pada kanvas penuh; dipakai layar crop.
-pub fn content_size(clip: &Clip, canvas: Dimensions, time: TimeUs) -> Result<(u32, u32), CompositeError> {
+pub fn content_size(
+    clip: &Clip,
+    canvas: Dimensions,
+    time: TimeUs,
+) -> Result<(u32, u32), CompositeError> {
     let frame = if let Some(text) = &clip.text {
-        text_frame(&TextLayer { background: None, ..text.clone() }, canvas, time)?
+        text_frame(
+            &TextLayer {
+                background: None,
+                ..text.clone()
+            },
+            canvas,
+            time,
+        )?
     } else if let Some(shape) = &clip.shape {
-        shape_frame(&ShapeLayer { fill: Some([255; 4]), stroke: None, ..shape.clone() }, canvas, time)?
+        shape_frame(
+            &ShapeLayer {
+                fill: Some([255; 4]),
+                stroke: None,
+                ..shape.clone()
+            },
+            canvas,
+            time,
+        )?
     } else {
         return Ok((canvas.width, canvas.height));
     };
@@ -464,7 +579,10 @@ fn filled_text(
         return text_frame(layer, size, time);
     };
     // Huruf diisi sendiri; kotak latarnya tetap berwarna asli.
-    let glyphs = TextLayer { background: None, ..layer.clone() };
+    let glyphs = TextLayer {
+        background: None,
+        ..layer.clone()
+    };
     let mut frame = text_frame(&glyphs, size, time)?;
     paint(&mut frame, fill, time, resolver)?;
     if layer.background.is_none() {
@@ -488,12 +606,25 @@ fn filled_shape(
         return shape_frame(layer, size, time);
     };
     // Bidang diisi dulu, garisnya digambar di atasnya dengan warnanya sendiri.
-    let area = ShapeLayer { fill: Some([255, 255, 255, 255]), stroke: None, ..layer.clone() };
+    let area = ShapeLayer {
+        fill: Some([255, 255, 255, 255]),
+        stroke: None,
+        ..layer.clone()
+    };
     let mut frame = shape_frame(&area, size, time)?;
     paint(&mut frame, fill, time, resolver)?;
     if layer.stroke.is_some() {
-        let line = ShapeLayer { fill: None, ..layer.clone() };
-        blend_onto(&mut frame, &shape_frame(&line, size, time)?, 0.0, 0.0, BlendMode::Normal);
+        let line = ShapeLayer {
+            fill: None,
+            ..layer.clone()
+        };
+        blend_onto(
+            &mut frame,
+            &shape_frame(&line, size, time)?,
+            0.0,
+            0.0,
+            BlendMode::Normal,
+        );
     }
     Ok(frame)
 }
@@ -503,14 +634,26 @@ fn apply_framing(frame: Frame, framing: &Framing) -> Frame {
     if *framing == Framing::default() {
         return frame;
     }
-    let (width, height) = (frame.dimensions.width as usize, frame.dimensions.height as usize);
+    let (width, height) = (
+        frame.dimensions.width as usize,
+        frame.dimensions.height as usize,
+    );
     let turns = framing.quarter_turns % 4;
-    let (rot_w, rot_h) = if turns % 2 == 1 { (height, width) } else { (width, height) };
-    let cut = |side: usize, fraction: f64| (side as f64 * fraction.clamp(0.0, 1.0)).round() as usize;
+    let (rot_w, rot_h) = if turns % 2 == 1 {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let cut =
+        |side: usize, fraction: f64| (side as f64 * fraction.clamp(0.0, 1.0)).round() as usize;
     let left = cut(rot_w, framing.crop_left).min(rot_w.saturating_sub(1));
     let top = cut(rot_h, framing.crop_top).min(rot_h.saturating_sub(1));
-    let new_w = rot_w.saturating_sub(left + cut(rot_w, framing.crop_right)).max(1);
-    let new_h = rot_h.saturating_sub(top + cut(rot_h, framing.crop_bottom)).max(1);
+    let new_w = rot_w
+        .saturating_sub(left + cut(rot_w, framing.crop_right))
+        .max(1);
+    let new_h = rot_h
+        .saturating_sub(top + cut(rot_h, framing.crop_bottom))
+        .max(1);
 
     let mut rgba = vec![0u8; new_w * new_h * 4];
     for y in 0..new_h {
@@ -534,7 +677,13 @@ fn apply_framing(frame: Frame, framing: &Framing) -> Frame {
             rgba[dst..dst + 4].copy_from_slice(&frame.rgba[src..src + 4]);
         }
     }
-    Frame { dimensions: Dimensions { width: new_w as u32, height: new_h as u32 }, rgba }
+    Frame {
+        dimensions: Dimensions {
+            width: new_w as u32,
+            height: new_h as u32,
+        },
+        rgba,
+    }
 }
 
 /// Cari clip SEBELUMNYA di track yang sama relatif terhadap `clip` --
@@ -640,7 +789,13 @@ fn apply_transform(frame: &Frame, transform: &ResolvedTransform) -> (Frame, Anch
     let (rotated, anchor_offset) = if transform.rotation.rem_euclid(360.0).abs() > f64::EPSILON {
         rotate_frame(&scaled, transform.rotation, anchor_px, anchor_py)
     } else {
-        (scaled, AnchorOffset { x: anchor_px, y: anchor_py })
+        (
+            scaled,
+            AnchorOffset {
+                x: anchor_px,
+                y: anchor_py,
+            },
+        )
     };
 
     let result = if (transform.opacity - 1.0).abs() > f64::EPSILON {
@@ -663,7 +818,12 @@ fn apply_transform(frame: &Frame, transform: &ResolvedTransform) -> (Frame, Anch
 /// Ukuran frame hasil dihitung dari bounding-box rotasi frame ASLI (supaya
 /// sudut-sudutnya tidak terpotong), dan anchor baru dikembalikan relatif ke
 /// pojok kiri-atas bounding-box baru itu.
-fn rotate_frame(frame: &Frame, degrees: f64, anchor_px: f64, anchor_py: f64) -> (Frame, AnchorOffset) {
+fn rotate_frame(
+    frame: &Frame,
+    degrees: f64,
+    anchor_px: f64,
+    anchor_py: f64,
+) -> (Frame, AnchorOffset) {
     let radians = degrees.to_radians();
     let (sin, cos) = radians.sin_cos();
 
@@ -701,29 +861,45 @@ fn rotate_frame(frame: &Frame, degrees: f64, anchor_px: f64, anchor_py: f64) -> 
     let mut rgba = vec![0u8; new_width as usize * new_height as usize * 4];
     // Inverse mapping: untuk tiap pixel tujuan, rotasi BALIK (-degrees) untuk
     // menemukan koordinat di frame asli.
-    rgba.par_chunks_mut(new_width as usize * 4).enumerate().for_each(|(dst_y, row)| {
-        for (dst_x, out) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            // Posisi pixel tujuan relatif anchor baru.
-            let rx = dst_x as f64 - new_anchor_px;
-            let ry = dst_y as f64 - new_anchor_py;
-            // Rotasi balik (transpose matriks rotasi = rotasi dengan sudut negatif).
-            let src_dx = rx * cos + ry * sin;
-            let src_dy = -rx * sin + ry * cos;
-            let src_x = (src_dx + anchor_px).round() as i64;
-            let src_y = (src_dy + anchor_py).round() as i64;
+    rgba.par_chunks_mut(new_width as usize * 4)
+        .enumerate()
+        .for_each(|(dst_y, row)| {
+            for (dst_x, out) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                // Posisi pixel tujuan relatif anchor baru.
+                let rx = dst_x as f64 - new_anchor_px;
+                let ry = dst_y as f64 - new_anchor_py;
+                // Rotasi balik (transpose matriks rotasi = rotasi dengan sudut negatif).
+                let src_dx = rx * cos + ry * sin;
+                let src_dy = -rx * sin + ry * cos;
+                let src_x = (src_dx + anchor_px).round() as i64;
+                let src_y = (src_dy + anchor_py).round() as i64;
 
-            if src_x < 0 || src_y < 0 || src_x >= frame.dimensions.width as i64 || src_y >= frame.dimensions.height as i64 {
-                continue; // Di luar frame asli -- biarkan transparan (sudah diinisialisasi 0).
+                if src_x < 0
+                    || src_y < 0
+                    || src_x >= frame.dimensions.width as i64
+                    || src_y >= frame.dimensions.height as i64
+                {
+                    continue; // Di luar frame asli -- biarkan transparan (sudah diinisialisasi 0).
+                }
+
+                let src_idx =
+                    (src_y as usize * frame.dimensions.width as usize + src_x as usize) * 4;
+                out.copy_from_slice(&frame.rgba[src_idx..src_idx + 4]);
             }
-
-            let src_idx = (src_y as usize * frame.dimensions.width as usize + src_x as usize) * 4;
-            out.copy_from_slice(&frame.rgba[src_idx..src_idx + 4]);
-        }
-    });
+        });
 
     (
-        Frame { dimensions: Dimensions { width: new_width, height: new_height }, rgba },
-        AnchorOffset { x: new_anchor_px, y: new_anchor_py },
+        Frame {
+            dimensions: Dimensions {
+                width: new_width,
+                height: new_height,
+            },
+            rgba,
+        },
+        AnchorOffset {
+            x: new_anchor_px,
+            y: new_anchor_py,
+        },
     )
 }
 
@@ -737,19 +913,27 @@ fn scale_frame(frame: &Frame, factor: f64) -> Frame {
     let mut rgba = vec![0u8; new_width as usize * new_height as usize * 4];
     // Kolom sumber sama untuk semua baris: hitung sekali.
     let columns: Vec<usize> = (0..new_width)
-        .map(|x| ((x as f64 / factor) as u32).min(frame.dimensions.width.saturating_sub(1)) as usize * 4)
+        .map(|x| {
+            ((x as f64 / factor) as u32).min(frame.dimensions.width.saturating_sub(1)) as usize * 4
+        })
         .collect();
     let source_row = frame.dimensions.width as usize * 4;
-    rgba.par_chunks_mut(new_width as usize * 4).enumerate().for_each(|(y, row)| {
-        let src_y = ((y as f64 / factor) as u32).min(frame.dimensions.height.saturating_sub(1)) as usize;
-        let source = &frame.rgba[src_y * source_row..(src_y + 1) * source_row];
-        for (out, &x) in row.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
-            out.copy_from_slice(&source[x..x + 4]);
-        }
-    });
+    rgba.par_chunks_mut(new_width as usize * 4)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let src_y = ((y as f64 / factor) as u32).min(frame.dimensions.height.saturating_sub(1))
+                as usize;
+            let source = &frame.rgba[src_y * source_row..(src_y + 1) * source_row];
+            for (out, &x) in row.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
+                out.copy_from_slice(&source[x..x + 4]);
+            }
+        });
 
     Frame {
-        dimensions: Dimensions { width: new_width, height: new_height },
+        dimensions: Dimensions {
+            width: new_width,
+            height: new_height,
+        },
         rgba,
     }
 }
@@ -757,9 +941,15 @@ fn scale_frame(frame: &Frame, factor: f64) -> Frame {
 /// Kalikan channel alpha tiap pixel dengan `opacity` (0.0..=1.0).
 fn multiply_opacity(mut frame: Frame, opacity: f64) -> Frame {
     let opacity = opacity.clamp(0.0, 1.0);
-    frame.rgba.as_chunks_mut::<4>().0.par_iter_mut().with_min_len(4096).for_each(|pixel| {
-        pixel[3] = (pixel[3] as f64 * opacity).round() as u8;
-    });
+    frame
+        .rgba
+        .as_chunks_mut::<4>()
+        .0
+        .par_iter_mut()
+        .with_min_len(4096)
+        .for_each(|pixel| {
+            pixel[3] = (pixel[3] as f64 * opacity).round() as u8;
+        });
     frame
 }
 
@@ -792,11 +982,19 @@ fn fill_background(canvas: &mut Frame, background: Background) {
     let width = (canvas.dimensions.width as usize).max(1);
     // Ukuran kotak relatif terhadap kanvas, jadi preview sama dengan export.
     let cell = (canvas.dimensions.width.min(canvas.dimensions.height) as usize / 24).max(1);
-    canvas.rgba.as_chunks_mut::<4>().0.par_iter_mut().with_min_len(4096).enumerate().for_each(|(index, pixel)| {
-        let dark = background == Background::Checker && (index % width / cell + index / width / cell) % 2 == 1;
-        let [r, g, b] = if dark { [204, 204, 204] } else { color };
-        *pixel = [r, g, b, 255];
-    });
+    canvas
+        .rgba
+        .as_chunks_mut::<4>()
+        .0
+        .par_iter_mut()
+        .with_min_len(4096)
+        .enumerate()
+        .for_each(|(index, pixel)| {
+            let dark = background == Background::Checker
+                && (index % width / cell + index / width / cell) % 2 == 1;
+            let [r, g, b] = if dark { [204, 204, 204] } else { color };
+            *pixel = [r, g, b, 255];
+        });
 }
 
 /// Blur memakai efek blur yang sudah ada.
@@ -837,7 +1035,11 @@ fn blend_channel(mode: BlendMode, s: f32, d: f32) -> f32 {
         BlendMode::Lighten => s.max(d),
         BlendMode::SoftLight if s <= 0.5 => d - (1.0 - 2.0 * s) * d * (1.0 - d),
         BlendMode::SoftLight => {
-            let g = if d <= 0.25 { ((16.0 * d - 12.0) * d + 4.0) * d } else { d.sqrt() };
+            let g = if d <= 0.25 {
+                ((16.0 * d - 12.0) * d + 4.0) * d
+            } else {
+                d.sqrt()
+            };
             d + (2.0 * s - 1.0) * (g - d)
         }
         BlendMode::Difference => (s - d).abs(),
@@ -875,8 +1077,20 @@ fn blend_channel(mode: BlendMode, s: f32, d: f32) -> f32 {
 /// Campur satu piksel RGB (0..1). Mode warna butuh ketiga channel sekaligus.
 fn blend_rgb(mode: BlendMode, s: [f32; 3], d: [f32; 3]) -> [f32; 3] {
     match mode {
-        BlendMode::DarkerColor => if luminance(s) < luminance(d) { s } else { d },
-        BlendMode::LighterColor => if luminance(s) > luminance(d) { s } else { d },
+        BlendMode::DarkerColor => {
+            if luminance(s) < luminance(d) {
+                s
+            } else {
+                d
+            }
+        }
+        BlendMode::LighterColor => {
+            if luminance(s) > luminance(d) {
+                s
+            } else {
+                d
+            }
+        }
         BlendMode::Hue => set_luminance(set_saturation(s, saturation(d)), luminance(d)),
         BlendMode::Saturation => set_luminance(set_saturation(d, saturation(s)), luminance(d)),
         BlendMode::Color => set_luminance(s, luminance(d)),
@@ -919,18 +1133,36 @@ fn set_luminance(c: [f32; 3], value: f32) -> [f32; 3] {
 
 /// Mask/Exclude: di luar bentuk `overlay` (atau di dalamnya untuk `exclude`)
 /// isi kanvas diganti kembali dengan `backdrop`.
-fn mask_onto(canvas: &mut Frame, backdrop: &Frame, overlay: &Frame, offset_x: f64, offset_y: f64, exclude: bool) {
+fn mask_onto(
+    canvas: &mut Frame,
+    backdrop: &Frame,
+    overlay: &Frame,
+    offset_x: f64,
+    offset_y: f64,
+    exclude: bool,
+) {
     let cw = (canvas.dimensions.width as i64).max(1);
     let ow = overlay.dimensions.width as i64;
     let oh = overlay.dimensions.height as i64;
     let offset_x = offset_x.round() as i64;
     let offset_y = offset_y.round() as i64;
     let below = backdrop.rgba.as_chunks::<4>().0;
-    for (index, (dst, base)) in canvas.rgba.as_chunks_mut::<4>().0.iter_mut().zip(below).enumerate() {
+    for (index, (dst, base)) in canvas
+        .rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(below)
+        .enumerate()
+    {
         let x = index as i64 % cw - offset_x;
         let y = index as i64 / cw - offset_y;
         let inside = x >= 0 && x < ow && y >= 0 && y < oh;
-        let alpha = if inside { overlay.rgba[(y * ow + x) as usize * 4 + 3] as f32 / 255.0 } else { 0.0 };
+        let alpha = if inside {
+            overlay.rgba[(y * ow + x) as usize * 4 + 3] as f32 / 255.0
+        } else {
+            0.0
+        };
         let keep = if exclude { 1.0 - alpha } else { alpha };
         if keep >= 1.0 {
             continue;
@@ -968,17 +1200,26 @@ fn blend_onto(canvas: &mut Frame, overlay: &Frame, offset_x: f64, offset_y: f64,
         return;
     }
 
-    canvas.rgba.par_chunks_mut(cw as usize * 4).enumerate().for_each(|(canvas_y, row)| {
-        let y = canvas_y as i64 - offset_y;
-        if y < 0 || y >= oh {
-            return;
-        }
-        let source = &overlay.rgba[(y * ow + left) as usize * 4..(y * ow + right) as usize * 4];
-        let target = &mut row[(left + offset_x) as usize * 4..(right + offset_x) as usize * 4];
-        for (src, dst) in source.as_chunks::<4>().0.iter().zip(target.as_chunks_mut::<4>().0) {
-            blend_pixel(dst, src, mode);
-        }
-    });
+    canvas
+        .rgba
+        .par_chunks_mut(cw as usize * 4)
+        .enumerate()
+        .for_each(|(canvas_y, row)| {
+            let y = canvas_y as i64 - offset_y;
+            if y < 0 || y >= oh {
+                return;
+            }
+            let source = &overlay.rgba[(y * ow + left) as usize * 4..(y * ow + right) as usize * 4];
+            let target = &mut row[(left + offset_x) as usize * 4..(right + offset_x) as usize * 4];
+            for (src, dst) in source
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(target.as_chunks_mut::<4>().0)
+            {
+                blend_pixel(dst, src, mode);
+            }
+        });
 }
 
 #[inline]
@@ -993,7 +1234,13 @@ fn blend_pixel(dst: &mut [u8; 4], src: &[u8; 4], mode: BlendMode) {
     }
     let src_a = src[3] as f32 / 255.0;
     let backdrop = dst[3] as f32 / 255.0;
-    let unit = |p: &[u8; 4]| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
+    let unit = |p: &[u8; 4]| {
+        [
+            p[0] as f32 / 255.0,
+            p[1] as f32 / 255.0,
+            p[2] as f32 / 255.0,
+        ]
+    };
     let mixed = (mode != BlendMode::Normal).then(|| blend_rgb(mode, unit(src), unit(dst)));
     for channel in 0..3 {
         let mut src_c = src[channel] as f32;
@@ -1037,7 +1284,10 @@ mod tests {
             for _ in 0..pixel_count {
                 rgba.extend_from_slice(&self.rgba);
             }
-            Ok(Frame { dimensions: self.size, rgba })
+            Ok(Frame {
+                dimensions: self.size,
+                rgba,
+            })
         }
     }
 
@@ -1076,7 +1326,10 @@ mod tests {
         fn decode_at(&mut self, position: TimeUs) -> Result<Frame, MediaError> {
             self.requested_positions.borrow_mut().push(position);
             let pixel_count = self.size.width as usize * self.size.height as usize;
-            Ok(Frame { dimensions: self.size, rgba: [255, 0, 0, 255].repeat(pixel_count) })
+            Ok(Frame {
+                dimensions: self.size,
+                rgba: [255, 0, 0, 255].repeat(pixel_count),
+            })
         }
     }
 
@@ -1093,14 +1346,19 @@ mod tests {
     }
 
     fn size() -> Dimensions {
-        Dimensions { width: 4, height: 4 }
+        Dimensions {
+            width: 4,
+            height: 4,
+        }
     }
 
     #[test]
     fn render_at_returns_transparent_canvas_when_no_clip_active() {
         let project = Project::new("Empty");
         let compositor = Compositor::new(size());
-        let mut resolver = TestResolver { decoders: HashMap::new() };
+        let mut resolver = TestResolver {
+            decoders: HashMap::new(),
+        };
 
         let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
         assert_eq!(frame.dimensions, size());
@@ -1111,14 +1369,19 @@ mod tests {
     fn render_at_returns_single_track_frame_unblended() {
         let mut project = Project::new("Test");
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "red", 0, 1_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "red", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(track);
 
         let compositor = Compositor::new(size());
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: size(),
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
@@ -1131,19 +1394,34 @@ mod tests {
         let mut project = Project::new("Test");
 
         let mut bottom = Track::new("t1", TrackKind::Video, "Bottom");
-        bottom.add_clip(Clip::new("c1", "red", 0, 1_000).unwrap()).unwrap();
+        bottom
+            .add_clip(Clip::new("c1", "red", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(bottom);
 
         let mut top = Track::new("t2", TrackKind::Video, "Top");
-        top.add_clip(Clip::new("c2", "blue-half", 0, 1_000).unwrap()).unwrap();
+        top.add_clip(Clip::new("c2", "blue-half", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(top);
 
         let compositor = Compositor::new(size());
         let mut resolver = TestResolver {
             decoders: HashMap::from([
-                ("red".to_string(), SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] }),
+                (
+                    "red".to_string(),
+                    SolidColorDecoder {
+                        size: size(),
+                        rgba: [255, 0, 0, 255],
+                    },
+                ),
                 // Biru dengan alpha 50% — hasil blend harus campuran merah+biru.
-                ("blue-half".to_string(), SolidColorDecoder { size: size(), rgba: [0, 0, 255, 128] }),
+                (
+                    "blue-half".to_string(),
+                    SolidColorDecoder {
+                        size: size(),
+                        rgba: [0, 0, 255, 128],
+                    },
+                ),
             ]),
         };
 
@@ -1160,19 +1438,26 @@ mod tests {
     fn render_at_skips_clips_outside_position() {
         let mut project = Project::new("Test");
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "red", 0, 1_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "red", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(track);
 
         let compositor = Compositor::new(size());
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: size(),
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
         // Posisi 2000 di luar durasi clip (0..1000) -> canvas tetap transparan.
-        let frame = compositor.render_at(&project, 2_000, &mut resolver).unwrap();
+        let frame = compositor
+            .render_at(&project, 2_000, &mut resolver)
+            .unwrap();
         assert!(frame.rgba.iter().all(|&b| b == 0));
     }
 
@@ -1181,19 +1466,34 @@ mod tests {
         let mut project = Project::new("Test");
 
         let mut bottom = Track::new("t1", TrackKind::Video, "Bottom");
-        bottom.add_clip(Clip::new("c1", "red", 0, 1_000).unwrap()).unwrap();
+        bottom
+            .add_clip(Clip::new("c1", "red", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(bottom);
 
         let mut top = Track::new("t2", TrackKind::Video, "Top");
         top.hidden = true;
-        top.add_clip(Clip::new("c2", "blue", 0, 1_000).unwrap()).unwrap();
+        top.add_clip(Clip::new("c2", "blue", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(top);
 
         let compositor = Compositor::new(size());
         let mut resolver = TestResolver {
             decoders: HashMap::from([
-                ("red".to_string(), SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] }),
-                ("blue".to_string(), SolidColorDecoder { size: size(), rgba: [0, 0, 255, 255] }),
+                (
+                    "red".to_string(),
+                    SolidColorDecoder {
+                        size: size(),
+                        rgba: [255, 0, 0, 255],
+                    },
+                ),
+                (
+                    "blue".to_string(),
+                    SolidColorDecoder {
+                        size: size(),
+                        rgba: [0, 0, 255, 255],
+                    },
+                ),
             ]),
         };
 
@@ -1207,11 +1507,15 @@ mod tests {
     fn render_at_errors_when_source_not_resolved() {
         let mut project = Project::new("Test");
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "missing", 0, 1_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "missing", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(track);
 
         let compositor = Compositor::new(size());
-        let mut resolver = TestResolver { decoders: HashMap::new() };
+        let mut resolver = TestResolver {
+            decoders: HashMap::new(),
+        };
 
         let result = compositor.render_at(&project, 0, &mut resolver);
         match result {
@@ -1252,11 +1556,14 @@ mod tests {
         let mut project = Project::new("E2E");
 
         let mut bottom = Track::new("t1", TrackKind::Video, "Background");
-        bottom.add_clip(Clip::new("c1", "photo", 0, 1_000).unwrap()).unwrap();
+        bottom
+            .add_clip(Clip::new("c1", "photo", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(bottom);
 
         let mut top = Track::new("t2", TrackKind::Video, "Watermark");
-        top.add_clip(Clip::new("c2", "watermark", 0, 1_000).unwrap()).unwrap();
+        top.add_clip(Clip::new("c2", "watermark", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(top);
 
         let compositor = Compositor::new(size());
@@ -1266,8 +1573,14 @@ mod tests {
         // hasil harus campuran hijau+merah, bukan hijau murni atau merah murni.
         let r = frame.rgba[0];
         let g = frame.rgba[1];
-        assert!(r > 100, "watermark merah seharusnya terlihat, red channel: {r}");
-        assert!(g > 100, "background hijau seharusnya masih terlihat, green channel: {g}");
+        assert!(
+            r > 100,
+            "watermark merah seharusnya terlihat, red channel: {r}"
+        );
+        assert!(
+            g > 100,
+            "background hijau seharusnya masih terlihat, green channel: {g}"
+        );
 
         let _ = fs::remove_file(&png_path);
         let _ = fs::remove_file(&svg_path);
@@ -1290,7 +1603,10 @@ mod tests {
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "s1".to_string(),
-                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: size(),
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
@@ -1299,11 +1615,17 @@ mod tests {
         // Pixel di baris 0, kolom 0 (dalam area mask) harus tampil. Indexing
         // alpha channel: (row * width + col) * 4 + 3, width=4.
         let left_pixel_alpha = frame.rgba[3];
-        assert_eq!(left_pixel_alpha, 255, "pixel dalam area mask harus tampil penuh");
+        assert_eq!(
+            left_pixel_alpha, 255,
+            "pixel dalam area mask harus tampil penuh"
+        );
 
         // Pixel di baris 0, kolom 3 (di luar area mask) harus tersembunyi.
         let right_pixel_alpha = frame.rgba[3 * 4 + 3];
-        assert_eq!(right_pixel_alpha, 0, "pixel di luar area mask harus tersembunyi");
+        assert_eq!(
+            right_pixel_alpha, 0,
+            "pixel di luar area mask harus tersembunyi"
+        );
     }
 
     /// Test integrasi end-to-end masking dengan custom vector path: clip
@@ -1356,8 +1678,14 @@ mod tests {
         // transparan) — indexing sama seperti test rect mask di atas.
         let left_pixel_alpha = frame.rgba[3];
         let right_pixel_alpha = frame.rgba[3 * 4 + 3];
-        assert_eq!(left_pixel_alpha, 255, "area mask opaque harus menampilkan clip");
-        assert_eq!(right_pixel_alpha, 0, "area mask transparan harus menyembunyikan clip");
+        assert_eq!(
+            left_pixel_alpha, 255,
+            "area mask opaque harus menampilkan clip"
+        );
+        assert_eq!(
+            right_pixel_alpha, 0,
+            "area mask transparan harus menyembunyikan clip"
+        );
 
         let _ = fs::remove_file(&mask_svg_path);
         let _ = fs::remove_file(&png_path);
@@ -1406,8 +1734,15 @@ mod tests {
 
         // Baris 0, kolom 0 (area matte opaque) harus menampilkan clip merah;
         // baris 0, kolom 3 (area matte transparan) harus tersembunyi.
-        assert_eq!(frame.rgba[3], 255, "area matte opaque harus menampilkan clip");
-        assert_eq!(frame.rgba[3 * 4 + 3], 0, "area matte transparan harus menyembunyikan clip");
+        assert_eq!(
+            frame.rgba[3], 255,
+            "area matte opaque harus menampilkan clip"
+        );
+        assert_eq!(
+            frame.rgba[3 * 4 + 3],
+            0,
+            "area matte transparan harus menyembunyikan clip"
+        );
 
         let _ = fs::remove_file(&clip_png_path);
         let _ = fs::remove_file(&matte_png_path);
@@ -1432,7 +1767,18 @@ mod tests {
         // setengah terang) — nama warna CSS/FFmpeg "green" gelap, yang akan
         // membuat ekspektasi hasil blend di bawah jadi salah hitung.
         let status = Command::new("ffmpeg")
-            .args(["-y", "-f", "lavfi", "-i", "color=c=lime:s=4x4:d=1:r=5", "-pix_fmt", "yuv420p", "-c:v", "libx264", mp4_path.to_str().unwrap()])
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=lime:s=4x4:d=1:r=5",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                "libx264",
+                mp4_path.to_str().unwrap(),
+            ])
             .output()
             .expect("binary ffmpeg harus ada di sistem untuk test ini");
         assert!(status.status.success());
@@ -1450,11 +1796,14 @@ mod tests {
         let mut project = Project::new("E2E Video");
 
         let mut bottom = Track::new("t1", TrackKind::Video, "Background Video");
-        bottom.add_clip(Clip::new("c1", "video", 0, 1_000).unwrap()).unwrap();
+        bottom
+            .add_clip(Clip::new("c1", "video", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(bottom);
 
         let mut top = Track::new("t2", TrackKind::Video, "Watermark");
-        top.add_clip(Clip::new("c2", "watermark", 0, 1_000).unwrap()).unwrap();
+        top.add_clip(Clip::new("c2", "watermark", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(top);
 
         let compositor = Compositor::new(size());
@@ -1464,8 +1813,14 @@ mod tests {
         // dengan watermark merah 50% opacity: hasil harus campuran keduanya.
         let r = frame.rgba[0];
         let g = frame.rgba[1];
-        assert!(r > 80, "watermark merah seharusnya terlihat, red channel: {r}");
-        assert!(g > 80, "background video hijau seharusnya masih terlihat, green channel: {g}");
+        assert!(
+            r > 80,
+            "watermark merah seharusnya terlihat, red channel: {r}"
+        );
+        assert!(
+            g > 80,
+            "background video hijau seharusnya masih terlihat, green channel: {g}"
+        );
 
         let _ = fs::remove_file(&mp4_path);
         let _ = fs::remove_file(&svg_path);
@@ -1485,7 +1840,10 @@ mod tests {
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: size(),
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
@@ -1493,7 +1851,10 @@ mod tests {
         // Merah solid 100% alpha di-blend dengan opacity clip 50% di atas
         // canvas transparan: hasil alpha akhir harus ~50%, bukan 100%.
         let a = frame.rgba[3];
-        assert!((110..145).contains(&a), "alpha seharusnya ~50% (127), got {a}");
+        assert!(
+            (110..145).contains(&a),
+            "alpha seharusnya ~50% (127), got {a}"
+        );
     }
 
     #[test]
@@ -1509,14 +1870,20 @@ mod tests {
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: size(),
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
         let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
         // Digeser 2px ke kanan: pixel paling kiri (x=0,y=0) harus tetap
         // transparan (canvas kosong), bukan merah.
-        assert_eq!(frame.rgba[3], 0, "pixel di x=0 seharusnya masih transparan setelah digeser");
+        assert_eq!(
+            frame.rgba[3], 0,
+            "pixel di x=0 seharusnya masih transparan setelah digeser"
+        );
         // Pixel di x=2 (offset) harus merah solid.
         let shifted_idx = 2 * 4;
         assert_eq!(&frame.rgba[shifted_idx..shifted_idx + 4], &[255, 0, 0, 255]);
@@ -1532,11 +1899,17 @@ mod tests {
         project.add_track(track);
 
         // Canvas lebih besar supaya hasil scale 2x (dari 4x4 jadi 8x8) muat.
-        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let compositor = Compositor::new(Dimensions {
+            width: 10,
+            height: 10,
+        });
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: size(),
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
@@ -1545,7 +1918,11 @@ mod tests {
         // scale) harus tetap merah (masih dalam jangkauan setelah di-scale),
         // sedangkan tanpa scale (ukuran asli 4x4) pixel x=7 akan transparan.
         let idx = 7 * 4;
-        assert_eq!(&frame.rgba[idx..idx + 4], &[255, 0, 0, 255], "area yang di-scale 2x seharusnya mencapai x=7");
+        assert_eq!(
+            &frame.rgba[idx..idx + 4],
+            &[255, 0, 0, 255],
+            "area yang di-scale 2x seharusnya mencapai x=7"
+        );
     }
 
     #[test]
@@ -1562,11 +1939,20 @@ mod tests {
         track.add_clip(clip).unwrap();
         project.add_track(track);
 
-        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let compositor = Compositor::new(Dimensions {
+            width: 10,
+            height: 10,
+        });
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: Dimensions { width: 4, height: 2 }, rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: Dimensions {
+                        width: 4,
+                        height: 2,
+                    },
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
@@ -1577,8 +1963,16 @@ mod tests {
         // langsung ke `rotate_frame`, lebih mudah diverifikasi daripada
         // lewat seluruh pipeline render_at).
         let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
-        let has_red_pixel = frame.rgba.as_chunks::<4>().0.iter().any(|p| p == &[255, 0, 0, 255]);
-        assert!(has_red_pixel, "hasil rotasi seharusnya tetap mengandung pixel merah solid");
+        let has_red_pixel = frame
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p == &[255, 0, 0, 255]);
+        assert!(
+            has_red_pixel,
+            "hasil rotasi seharusnya tetap mengandung pixel merah solid"
+        );
     }
 
     #[test]
@@ -1587,12 +1981,21 @@ mod tests {
         // -- bounding-box hasilnya harus mendekati 2x4 (lebar & tinggi
         // tertukar, karena rotasi 90 derajat tepat).
         let frame = Frame {
-            dimensions: Dimensions { width: 4, height: 2 },
+            dimensions: Dimensions {
+                width: 4,
+                height: 2,
+            },
             rgba: vec![255u8; 4 * 2 * 4],
         };
         let (rotated, anchor_offset) = rotate_frame(&frame, 90.0, 2.0, 1.0);
-        assert_eq!(rotated.dimensions.width, 2, "lebar hasil rotasi 90 derajat dari frame 4x2 seharusnya ~2");
-        assert_eq!(rotated.dimensions.height, 4, "tinggi hasil rotasi 90 derajat dari frame 4x2 seharusnya ~4");
+        assert_eq!(
+            rotated.dimensions.width, 2,
+            "lebar hasil rotasi 90 derajat dari frame 4x2 seharusnya ~2"
+        );
+        assert_eq!(
+            rotated.dimensions.height, 4,
+            "tinggi hasil rotasi 90 derajat dari frame 4x2 seharusnya ~4"
+        );
         // Anchor baru harus tetap di titik tengah bounding-box baru (karena
         // anchor asli juga di tengah frame asli).
         assert!((anchor_offset.x - 1.0).abs() < 0.001);
@@ -1618,12 +2021,18 @@ mod tests {
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: size(),
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
         let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
-        assert_eq!(frame.rgba[3], 0, "pixel di x=0 seharusnya masih transparan setelah digeser");
+        assert_eq!(
+            frame.rgba[3], 0,
+            "pixel di x=0 seharusnya masih transparan setelah digeser"
+        );
         let shifted_idx = 2 * 4;
         assert_eq!(&frame.rgba[shifted_idx..shifted_idx + 4], &[255, 0, 0, 255]);
     }
@@ -1635,14 +2044,19 @@ mod tests {
         // sebelum fitur transform ditambahkan.
         let mut project = Project::new("Test");
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "red", 0, 1_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "red", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(track);
 
         let compositor = Compositor::new(size());
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: size(), rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: size(),
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
@@ -1666,7 +2080,10 @@ mod tests {
         let mut resolver = RecordingResolver {
             decoders: HashMap::from([(
                 "vid".to_string(),
-                RecordingDecoder { size: size(), requested_positions: std::cell::RefCell::new(Vec::new()) },
+                RecordingDecoder {
+                    size: size(),
+                    requested_positions: std::cell::RefCell::new(Vec::new()),
+                },
             )]),
         };
 
@@ -1695,17 +2112,32 @@ mod tests {
         track.add_clip(clip).unwrap();
         project.add_track(track);
 
-        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let compositor = Compositor::new(Dimensions {
+            width: 10,
+            height: 10,
+        });
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "orange".to_string(),
-                SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [255, 128, 0, 255] },
+                SolidColorDecoder {
+                    size: Dimensions {
+                        width: 10,
+                        height: 10,
+                    },
+                    rgba: [255, 128, 0, 255],
+                },
             )]),
         };
 
         let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
-        assert_eq!(frame.rgba[0], frame.rgba[1], "grayscale penuh: R harus sama dengan G di output akhir");
-        assert_eq!(frame.rgba[1], frame.rgba[2], "grayscale penuh: G harus sama dengan B di output akhir");
+        assert_eq!(
+            frame.rgba[0], frame.rgba[1],
+            "grayscale penuh: R harus sama dengan G di output akhir"
+        );
+        assert_eq!(
+            frame.rgba[1], frame.rgba[2],
+            "grayscale penuh: G harus sama dengan B di output akhir"
+        );
     }
 
     /// Test integrasi crossfade: dua clip warna solid berbeda (merah lalu
@@ -1729,26 +2161,55 @@ mod tests {
 
         project.add_track(track);
 
-        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let compositor = Compositor::new(Dimensions {
+            width: 10,
+            height: 10,
+        });
         let mut resolver = TestResolver {
             decoders: HashMap::from([
-                ("red".to_string(), SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [255, 0, 0, 255] }),
-                ("blue".to_string(), SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [0, 0, 255, 255] }),
+                (
+                    "red".to_string(),
+                    SolidColorDecoder {
+                        size: Dimensions {
+                            width: 10,
+                            height: 10,
+                        },
+                        rgba: [255, 0, 0, 255],
+                    },
+                ),
+                (
+                    "blue".to_string(),
+                    SolidColorDecoder {
+                        size: Dimensions {
+                            width: 10,
+                            height: 10,
+                        },
+                        rgba: [0, 0, 255, 255],
+                    },
+                ),
             ]),
         };
 
         // Posisi 1200 = 200us ke dalam window transisi 400us milik clip
         // kedua (progress 50%) -- hasil blend harus mengandung komponen
         // merah DAN biru, bukan salah satu murni.
-        let frame = compositor.render_at(&project, 1_200, &mut resolver).unwrap();
+        let frame = compositor
+            .render_at(&project, 1_200, &mut resolver)
+            .unwrap();
         let pixel = &frame.rgba[0..4];
         assert!(pixel[0] > 0, "harus ada sisa komponen merah (clip sebelumnya) saat progress transisi di tengah, didapat R={}", pixel[0]);
         assert!(pixel[2] > 0, "harus ada komponen biru (clip saat ini) saat progress transisi di tengah, didapat B={}", pixel[2]);
 
         // Di luar window transisi (progress 100%, cukup jauh dari awal clip
         // kedua), hasil harus murni biru -- transisi sudah selesai.
-        let frame_after = compositor.render_at(&project, 1_900, &mut resolver).unwrap();
-        assert_eq!(&frame_after.rgba[0..4], &[0, 0, 255, 255], "setelah window transisi selesai, harus murni biru");
+        let frame_after = compositor
+            .render_at(&project, 1_900, &mut resolver)
+            .unwrap();
+        assert_eq!(
+            &frame_after.rgba[0..4],
+            &[0, 0, 255, 255],
+            "setelah window transisi selesai, harus murni biru"
+        );
     }
 
     /// Test fade-from-black: clip tanpa clip sebelumnya di track (clip
@@ -1766,21 +2227,36 @@ mod tests {
         track.add_clip(clip).unwrap();
         project.add_track(track);
 
-        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let compositor = Compositor::new(Dimensions {
+            width: 10,
+            height: 10,
+        });
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: Dimensions {
+                        width: 10,
+                        height: 10,
+                    },
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
         // Tepat di posisi 0 (awal clip, progress transisi 0%): alpha harus 0.
         let frame_start = compositor.render_at(&project, 0, &mut resolver).unwrap();
-        assert_eq!(frame_start.rgba[3], 0, "di awal fade-from-black, alpha harus 0 (belum terlihat)");
+        assert_eq!(
+            frame_start.rgba[3], 0,
+            "di awal fade-from-black, alpha harus 0 (belum terlihat)"
+        );
 
         // Di akhir window transisi (500us): alpha sudah penuh (opaque).
         let frame_end = compositor.render_at(&project, 500, &mut resolver).unwrap();
-        assert_eq!(frame_end.rgba[3], 255, "setelah window fade selesai, alpha harus penuh (255)");
+        assert_eq!(
+            frame_end.rgba[3], 255,
+            "setelah window fade selesai, alpha harus penuh (255)"
+        );
     }
 
     /// Test fade-to-black: clip dengan `transition_out`, opacity harus turun
@@ -1796,22 +2272,38 @@ mod tests {
         track.add_clip(clip).unwrap();
         project.add_track(track);
 
-        let compositor = Compositor::new(Dimensions { width: 10, height: 10 });
+        let compositor = Compositor::new(Dimensions {
+            width: 10,
+            height: 10,
+        });
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
-                SolidColorDecoder { size: Dimensions { width: 10, height: 10 }, rgba: [255, 0, 0, 255] },
+                SolidColorDecoder {
+                    size: Dimensions {
+                        width: 10,
+                        height: 10,
+                    },
+                    rgba: [255, 0, 0, 255],
+                },
             )]),
         };
 
         // Sebelum window fade-out dimulai (500us pertama dari 1000us total,
         // window fade dimulai di t=500): alpha masih penuh.
         let frame_before = compositor.render_at(&project, 300, &mut resolver).unwrap();
-        assert_eq!(frame_before.rgba[3], 255, "sebelum window fade-to-black, alpha harus masih penuh");
+        assert_eq!(
+            frame_before.rgba[3], 255,
+            "sebelum window fade-to-black, alpha harus masih penuh"
+        );
 
         // Tepat di akhir clip (t=999, 1us sebelum habis): alpha mendekati 0.
         let frame_end = compositor.render_at(&project, 999, &mut resolver).unwrap();
-        assert!(frame_end.rgba[3] < 10, "di akhir clip, alpha harus mendekati 0 (hampir sepenuhnya fade), didapat {}", frame_end.rgba[3]);
+        assert!(
+            frame_end.rgba[3] < 10,
+            "di akhir clip, alpha harus mendekati 0 (hampir sepenuhnya fade), didapat {}",
+            frame_end.rgba[3]
+        );
     }
 
     /// Test integrasi end-to-end clip teks: compositor merender `TextLayer`
@@ -1844,14 +2336,22 @@ mod tests {
             .unwrap();
         project.add_track(track);
 
-        let compositor = Compositor::new(Dimensions { width: 50, height: 30 });
+        let compositor = Compositor::new(Dimensions {
+            width: 50,
+            height: 30,
+        });
         // Resolver kosong -- kalau compositor keliru memanggil resolve()
         // untuk clip teks, test ini akan gagal dengan SourceNotResolved.
-        let mut resolver = TestResolver { decoders: HashMap::new() };
+        let mut resolver = TestResolver {
+            decoders: HashMap::new(),
+        };
 
         let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
         let has_visible_pixel = frame.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 10);
-        assert!(has_visible_pixel, "teks seharusnya menghasilkan pixel yang terlihat di canvas output");
+        assert!(
+            has_visible_pixel,
+            "teks seharusnya menghasilkan pixel yang terlihat di canvas output"
+        );
     }
 
     /// Test integrasi: clip teks di track atas di-blend di atas clip media
@@ -1864,7 +2364,9 @@ mod tests {
         let mut project = Project::new("Test");
 
         let mut bottom = Track::new("t1", TrackKind::Video, "Background");
-        bottom.add_clip(Clip::new("c1", "red", 0, 1_000).unwrap()).unwrap();
+        bottom
+            .add_clip(Clip::new("c1", "red", 0, 1_000).unwrap())
+            .unwrap();
         project.add_track(bottom);
 
         let mut top = Track::new("t2", TrackKind::Text, "Teks");
@@ -1883,15 +2385,22 @@ mod tests {
             block: false,
             reveal: None,
         };
-        top.add_clip(Clip::new_text("c2", 0, 1_000, text).unwrap()).unwrap();
+        top.add_clip(Clip::new_text("c2", 0, 1_000, text).unwrap())
+            .unwrap();
         project.add_track(top);
 
-        let compositor = Compositor::new(Dimensions { width: 60, height: 30 });
+        let compositor = Compositor::new(Dimensions {
+            width: 60,
+            height: 30,
+        });
         let mut resolver = TestResolver {
             decoders: HashMap::from([(
                 "red".to_string(),
                 SolidColorDecoder {
-                    size: Dimensions { width: 60, height: 30 },
+                    size: Dimensions {
+                        width: 60,
+                        height: 30,
+                    },
                     rgba: [255, 0, 0, 255],
                 },
             )]),
@@ -1900,7 +2409,11 @@ mod tests {
         let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
         // Background merah harus tetap terlihat di pojok (area tanpa teks),
         // membuktikan background tidak tertimpa penuh oleh canvas teks.
-        assert_eq!(&frame.rgba[0..4], &[255, 0, 0, 255], "background merah seharusnya tetap terlihat di pojok");
+        assert_eq!(
+            &frame.rgba[0..4],
+            &[255, 0, 0, 255],
+            "background merah seharusnya tetap terlihat di pojok"
+        );
     }
 
     #[test]
@@ -1911,14 +2424,19 @@ mod tests {
         // yang belum pernah di-keyframe speed-nya tidak berubah perilaku.
         let mut project = Project::new("Test");
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "vid", 100, 1_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "vid", 100, 1_000).unwrap())
+            .unwrap();
         project.add_track(track);
 
         let compositor = Compositor::new(size());
         let mut resolver = RecordingResolver {
             decoders: HashMap::from([(
                 "vid".to_string(),
-                RecordingDecoder { size: size(), requested_positions: std::cell::RefCell::new(Vec::new()) },
+                RecordingDecoder {
+                    size: size(),
+                    requested_positions: std::cell::RefCell::new(Vec::new()),
+                },
             )]),
         };
 
@@ -1933,23 +2451,47 @@ mod tests {
     fn framing_rotates_flips_and_crops() {
         // 2x1: merah | biru.
         let frame = || Frame {
-            dimensions: Dimensions { width: 2, height: 1 },
+            dimensions: Dimensions {
+                width: 2,
+                height: 1,
+            },
             rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
         };
         let red = [255, 0, 0, 255];
-        let turned = apply_framing(frame(), &Framing { quarter_turns: 1, ..Default::default() });
+        let turned = apply_framing(
+            frame(),
+            &Framing {
+                quarter_turns: 1,
+                ..Default::default()
+            },
+        );
         assert_eq!((turned.dimensions.width, turned.dimensions.height), (1, 2));
         assert_eq!(&turned.rgba[0..4], &red);
-        let flipped = apply_framing(frame(), &Framing { flip_horizontal: true, ..Default::default() });
+        let flipped = apply_framing(
+            frame(),
+            &Framing {
+                flip_horizontal: true,
+                ..Default::default()
+            },
+        );
         assert_eq!(&flipped.rgba[4..8], &red);
-        let cropped = apply_framing(frame(), &Framing { crop_left: 0.5, ..Default::default() });
+        let cropped = apply_framing(
+            frame(),
+            &Framing {
+                crop_left: 0.5,
+                ..Default::default()
+            },
+        );
         assert_eq!(cropped.dimensions.width, 1);
         assert_eq!(&cropped.rgba[0..4], &[0, 0, 255, 255]);
     }
 
     #[test]
     fn preview_scale_matches_full_render_layout() {
-        let size = Dimensions { width: 8, height: 8 };
+        let size = Dimensions {
+            width: 8,
+            height: 8,
+        };
         let mut registry = crate::media::registry::SourceRegistry::new(size);
         registry.register_raw_rgba("s", 4, 4, [255u8, 0, 0, 255].repeat(16));
         let mut clip = Clip::new("c", "s", 0, 1_000_000).unwrap();
@@ -1959,13 +2501,29 @@ mod tests {
         let mut project = Project::new("p");
         project.add_track(track);
 
-        let frame = Compositor::preview(size, 0.5).render_at(&project, 0, &mut registry).unwrap();
-        assert_eq!(frame.dimensions, Dimensions { width: 4, height: 4 });
+        let frame = Compositor::preview(size, 0.5)
+            .render_at(&project, 0, &mut registry)
+            .unwrap();
+        assert_eq!(
+            frame.dimensions,
+            Dimensions {
+                width: 4,
+                height: 4
+            }
+        );
         let alpha = |x: usize, y: usize| frame.rgba[(y * 4 + x) * 4 + 3];
-        assert_eq!((alpha(1, 0), alpha(2, 0), alpha(3, 1), alpha(2, 2)), (0, 255, 255, 0));
+        assert_eq!(
+            (alpha(1, 0), alpha(2, 0), alpha(3, 1), alpha(2, 2)),
+            (0, 255, 255, 0)
+        );
 
-        let small = Dimensions { width: 4, height: 4 };
-        let exported = Compositor::scaled(size, small).render_at(&project, 0, &mut registry).unwrap();
+        let small = Dimensions {
+            width: 4,
+            height: 4,
+        };
+        let exported = Compositor::scaled(size, small)
+            .render_at(&project, 0, &mut registry)
+            .unwrap();
         assert_eq!(exported.rgba, frame.rgba);
     }
 
@@ -1977,10 +2535,22 @@ mod tests {
         assert_eq!(blend_channel(BlendMode::Subtract, 0.75, 0.5), 0.0);
         assert_eq!(blend_channel(BlendMode::HardLight, 0.25, 0.5), 0.25);
 
-        let size = Dimensions { width: 2, height: 1 };
-        let solid = |rgba: [u8; 8]| Frame { dimensions: size, rgba: rgba.to_vec() };
+        let size = Dimensions {
+            width: 2,
+            height: 1,
+        };
+        let solid = |rgba: [u8; 8]| Frame {
+            dimensions: size,
+            rgba: rgba.to_vec(),
+        };
         let backdrop = solid([9, 9, 9, 255, 9, 9, 9, 255]);
-        let shape = Frame { dimensions: Dimensions { width: 1, height: 1 }, rgba: vec![0, 0, 0, 255] };
+        let shape = Frame {
+            dimensions: Dimensions {
+                width: 1,
+                height: 1,
+            },
+            rgba: vec![0, 0, 0, 255],
+        };
         for (exclude, expected) in [(false, [200, 9]), (true, [9, 200])] {
             let mut canvas = solid([200, 200, 200, 255, 200, 200, 200, 255]);
             mask_onto(&mut canvas, &backdrop, &shape, 0.0, 0.0, exclude);
@@ -1993,21 +2563,45 @@ mod tests {
         assert_eq!(blend_channel(BlendMode::Multiply, 0.5, 0.5), 0.25);
         assert_eq!(blend_channel(BlendMode::Screen, 0.5, 0.5), 0.75);
         assert_eq!(blend_channel(BlendMode::SoftLight, 0.5, 0.3), 0.3);
-        let size = Dimensions { width: 1, height: 1 };
-        let pixel = |rgba: [u8; 4]| Frame { dimensions: size, rgba: rgba.to_vec() };
+        let size = Dimensions {
+            width: 1,
+            height: 1,
+        };
+        let pixel = |rgba: [u8; 4]| Frame {
+            dimensions: size,
+            rgba: rgba.to_vec(),
+        };
         let mut canvas = pixel([200, 100, 0, 255]);
-        blend_onto(&mut canvas, &pixel([0, 255, 255, 255]), 0.0, 0.0, BlendMode::Multiply);
+        blend_onto(
+            &mut canvas,
+            &pixel([0, 255, 255, 255]),
+            0.0,
+            0.0,
+            BlendMode::Multiply,
+        );
         assert_eq!(canvas.rgba, [0, 100, 0, 255]);
         // Tanpa lapisan bawah, warna aslinya yang tampil.
         let mut empty = pixel([0, 0, 0, 0]);
-        blend_onto(&mut empty, &pixel([10, 20, 30, 255]), 0.0, 0.0, BlendMode::Multiply);
+        blend_onto(
+            &mut empty,
+            &pixel([10, 20, 30, 255]),
+            0.0,
+            0.0,
+            BlendMode::Multiply,
+        );
         assert_eq!(empty.rgba, [10, 20, 30, 255]);
     }
 
     #[test]
     fn wipe_hides_pixels_right_of_the_edge() {
-        let size = Dimensions { width: 4, height: 1 };
-        let mut frame = Frame { dimensions: size, rgba: vec![255; 16] };
+        let size = Dimensions {
+            width: 4,
+            height: 1,
+        };
+        let mut frame = Frame {
+            dimensions: size,
+            rgba: vec![255; 16],
+        };
         wipe_from_left(&mut frame, 0.0, 2.0);
         let alpha: Vec<u8> = frame.rgba.chunks(4).map(|p| p[3]).collect();
         assert_eq!(alpha, [255, 255, 0, 0]);
@@ -2017,8 +2611,13 @@ mod tests {
     fn background_fills_canvas_and_checker_alternates() {
         let mut project = Project::new("bg");
         project.background = Background::Checker;
-        let compositor = Compositor::new(Dimensions { width: 48, height: 48 });
-        let mut resolver = TestResolver { decoders: HashMap::new() };
+        let compositor = Compositor::new(Dimensions {
+            width: 48,
+            height: 48,
+        });
+        let mut resolver = TestResolver {
+            decoders: HashMap::new(),
+        };
         let frame = compositor.render_at(&project, 0, &mut resolver).unwrap();
         assert_eq!(&frame.rgba[0..4], [255, 255, 255, 255]);
         assert_eq!(&frame.rgba[8..12], [204, 204, 204, 255]);

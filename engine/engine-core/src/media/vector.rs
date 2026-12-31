@@ -47,7 +47,8 @@ impl VectorDecoder {
         if !path.exists() {
             return Err(MediaError::NotFound(path.display().to_string()));
         }
-        let bytes = std::fs::read(path).map_err(|e| MediaError::MetadataReadFailed(e.to_string()))?;
+        let bytes =
+            std::fs::read(path).map_err(|e| MediaError::MetadataReadFailed(e.to_string()))?;
         Ok(Self::from_bytes(bytes))
     }
 
@@ -108,19 +109,31 @@ impl FrameDecoder for VectorDecoder {
 
 /// Rasterisasi SVG jadi PNG transparan dengan rasio aslinya; sisi terpanjang
 /// `max_side` pixel. `font_dir` dipakai untuk teks di dalam SVG.
-pub fn svg_to_png(bytes: &[u8], max_side: u32, font_dir: Option<&str>) -> Result<Vec<u8>, MediaError> {
-    let mut options = Options { font_family: "Roboto".to_string(), ..Options::default() };
+pub fn svg_to_png(
+    bytes: &[u8],
+    max_side: u32,
+    font_dir: Option<&str>,
+) -> Result<Vec<u8>, MediaError> {
+    let mut options = Options {
+        font_family: "Roboto".to_string(),
+        ..Options::default()
+    };
     if let Some(dir) = font_dir {
         options.fontdb_mut().load_fonts_dir(dir);
     }
-    let tree = Tree::from_data(bytes, &options).map_err(|e| MediaError::UnsupportedFormat(e.to_string()))?;
+    let tree = Tree::from_data(bytes, &options)
+        .map_err(|e| MediaError::UnsupportedFormat(e.to_string()))?;
     let size = tree.size();
     let scale = max_side as f32 / size.width().max(size.height());
     let side = |v: f32| ((v * scale).round() as u32).max(1);
     let (width, height) = (side(size.width()), side(size.height()));
     let mut pixmap = tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| MediaError::DecodeFailed("ukuran SVG tidak valid".to_string()))?;
-    resvg::render(&tree, Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    resvg::render(
+        &tree,
+        Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
 
     let image = image::RgbaImage::from_raw(width, height, unpremultiply(pixmap.take()))
         .ok_or_else(|| MediaError::DecodeFailed("buffer SVG tidak valid".to_string()))?;
@@ -178,17 +191,32 @@ mod tests {
 
         let meta = decoder.metadata().unwrap();
         assert_eq!(meta.kind, MediaKind::Vector);
-        assert_eq!(meta.dimensions, Dimensions { width: 10, height: 10 });
+        assert_eq!(
+            meta.dimensions,
+            Dimensions {
+                width: 10,
+                height: 10
+            }
+        );
         assert_eq!(meta.duration, None);
     }
 
     #[test]
     fn decode_rasterizes_to_requested_target_size() {
         let mut decoder = VectorDecoder::from_bytes(SAMPLE_SVG.as_bytes().to_vec())
-            .with_target_size(Dimensions { width: 20, height: 20 });
+            .with_target_size(Dimensions {
+                width: 20,
+                height: 20,
+            });
 
         let frame = decoder.decode_at(0).unwrap();
-        assert_eq!(frame.dimensions, Dimensions { width: 20, height: 20 });
+        assert_eq!(
+            frame.dimensions,
+            Dimensions {
+                width: 20,
+                height: 20
+            }
+        );
         assert_eq!(frame.rgba.len(), 20 * 20 * 4);
         // Pixel di tengah persegi merah harus didominasi channel merah.
         let center_offset = (10 * 20 + 10) * 4;
@@ -211,7 +239,10 @@ mod tests {
     fn decode_output_is_straight_alpha_not_premultiplied() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#ff0000" fill-opacity="0.5"/></svg>"##;
         let mut decoder =
-            VectorDecoder::from_bytes(svg.as_bytes().to_vec()).with_target_size(Dimensions { width: 4, height: 4 });
+            VectorDecoder::from_bytes(svg.as_bytes().to_vec()).with_target_size(Dimensions {
+                width: 4,
+                height: 4,
+            });
         let frame = decoder.decode_at(0).unwrap();
 
         // Merah solid dengan alpha ~50%: straight alpha -> R mendekati 255,
@@ -233,7 +264,10 @@ mod tests {
         let mut from_path = VectorDecoder::new(&path).unwrap();
         let mut from_bytes = VectorDecoder::from_bytes(SAMPLE_SVG.as_bytes().to_vec());
 
-        assert_eq!(from_path.decode_at(0).unwrap().rgba, from_bytes.decode_at(0).unwrap().rgba);
+        assert_eq!(
+            from_path.decode_at(0).unwrap().rgba,
+            from_bytes.decode_at(0).unwrap().rgba
+        );
 
         let _ = fs::remove_file(&path);
     }

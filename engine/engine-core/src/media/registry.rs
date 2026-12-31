@@ -93,10 +93,17 @@ impl ResolvedDecoder {
 enum PendingSource {
     #[cfg(not(target_arch = "wasm32"))]
     Path(PathBuf),
-    Bytes { bytes: Vec<u8>, extension: String },
+    Bytes {
+        bytes: Vec<u8>,
+        extension: String,
+    },
     /// Satu frame RGBA yang sudah di-decode di LUAR engine ini (lihat
     /// `rawframe.rs`) -- dipakai video di WASM, lihat `register_raw_rgba`.
-    RawRgba { width: u32, height: u32, rgba: Vec<u8> },
+    RawRgba {
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
 }
 
 /// Registry source media untuk satu project: memetakan `source_id` ke
@@ -165,8 +172,10 @@ impl SourceRegistry {
     /// `resolve`. Hanya tersedia di native (non-WASM).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn register(&mut self, source_id: impl Into<String>, path: impl AsRef<Path>) {
-        self.sources
-            .insert(source_id.into(), PendingSource::Path(path.as_ref().to_path_buf()));
+        self.sources.insert(
+            source_id.into(),
+            PendingSource::Path(path.as_ref().to_path_buf()),
+        );
     }
 
     /// Daftarkan sebuah source media lewat bytes in-memory, dengan
@@ -177,7 +186,12 @@ impl SourceRegistry {
     /// browser): source media berasal dari file yang di-drop/dipilih user,
     /// dibaca jadi bytes lewat JS (mis. `File.arrayBuffer()`), lalu
     /// diserahkan ke sini.
-    pub fn register_bytes(&mut self, source_id: impl Into<String>, extension: impl Into<String>, bytes: impl Into<Vec<u8>>) {
+    pub fn register_bytes(
+        &mut self,
+        source_id: impl Into<String>,
+        extension: impl Into<String>,
+        bytes: impl Into<Vec<u8>>,
+    ) {
         self.sources.insert(
             source_id.into(),
             PendingSource::Bytes {
@@ -199,7 +213,13 @@ impl SourceRegistry {
     /// `rgba` harus berpanjang persis `width * height * 4` (RGBA8) -- kalau
     /// tidak, `resolve` untuk source ini akan mengembalikan `None` alih-alih
     /// panic, lihat `RawFrameDecoder::new_checked`.
-    pub fn register_raw_rgba(&mut self, source_id: impl Into<String>, width: u32, height: u32, rgba: impl Into<Vec<u8>>) {
+    pub fn register_raw_rgba(
+        &mut self,
+        source_id: impl Into<String>,
+        width: u32,
+        height: u32,
+        rgba: impl Into<Vec<u8>>,
+    ) {
         let source_id = source_id.into();
         self.sources.insert(
             source_id.clone(),
@@ -231,9 +251,11 @@ impl SourceResolver for SourceRegistry {
                 #[cfg(not(target_arch = "wasm32"))]
                 PendingSource::Path(path) => match classify_path(path) {
                     FileKind::Image => ResolvedDecoder::Image(ImageDecoder::new(path).ok()?),
-                    FileKind::Vector => {
-                        ResolvedDecoder::Vector(VectorDecoder::new(path).ok()?.with_target_size(self.vector_target_size))
-                    }
+                    FileKind::Vector => ResolvedDecoder::Vector(
+                        VectorDecoder::new(path)
+                            .ok()?
+                            .with_target_size(self.vector_target_size),
+                    ),
                     #[cfg(feature = "ffmpeg")]
                     FileKind::Video => ResolvedDecoder::Video(FfmpegVideoDecoder::new(path)),
                     #[cfg(not(feature = "ffmpeg"))]
@@ -241,9 +263,12 @@ impl SourceResolver for SourceRegistry {
                     FileKind::Unsupported => return None,
                 },
                 PendingSource::Bytes { bytes, extension } => match classify_extension(extension) {
-                    FileKind::Image => ResolvedDecoder::Image(ImageDecoder::from_bytes(bytes.clone())),
+                    FileKind::Image => {
+                        ResolvedDecoder::Image(ImageDecoder::from_bytes(bytes.clone()))
+                    }
                     FileKind::Vector => ResolvedDecoder::Vector(
-                        VectorDecoder::from_bytes(bytes.clone()).with_target_size(self.vector_target_size),
+                        VectorDecoder::from_bytes(bytes.clone())
+                            .with_target_size(self.vector_target_size),
                     ),
                     // Video dari bytes FILE in-memory (bukan frame yang sudah
                     // di-decode -- itu jalur RawRgba di bawah) belum
@@ -253,17 +278,21 @@ impl SourceResolver for SourceRegistry {
                     FileKind::Video => return None,
                     FileKind::Unsupported => return None,
                 },
-                PendingSource::RawRgba { width, height, rgba } => {
-                    match RawFrameDecoder::new_checked(*width, *height, rgba.clone()) {
-                        Ok(decoder) => ResolvedDecoder::RawFrame(decoder),
-                        Err(_) => return None,
-                    }
-                }
+                PendingSource::RawRgba {
+                    width,
+                    height,
+                    rgba,
+                } => match RawFrameDecoder::new_checked(*width, *height, rgba.clone()) {
+                    Ok(decoder) => ResolvedDecoder::RawFrame(decoder),
+                    Err(_) => return None,
+                },
             };
             self.decoders.insert(source_id.to_string(), decoder);
         }
 
-        self.decoders.get_mut(source_id).map(|d| d.as_frame_decoder())
+        self.decoders
+            .get_mut(source_id)
+            .map(|d| d.as_frame_decoder())
     }
 }
 
@@ -293,10 +322,13 @@ impl AudioSourceResolver for SourceRegistry {
                 PendingSource::Path(path) => path.clone(),
                 PendingSource::Bytes { .. } | PendingSource::RawRgba { .. } => return None,
             };
-            self.audio_decoders.insert(source_id.to_string(), FfmpegAudioDecoder::new(path));
+            self.audio_decoders
+                .insert(source_id.to_string(), FfmpegAudioDecoder::new(path));
         }
 
-        self.audio_decoders.get_mut(source_id).map(|d| d as &mut dyn AudioDecoder)
+        self.audio_decoders
+            .get_mut(source_id)
+            .map(|d| d as &mut dyn AudioDecoder)
     }
 }
 
@@ -306,7 +338,10 @@ mod tests {
     use std::fs;
 
     fn target_size() -> Dimensions {
-        Dimensions { width: 8, height: 8 }
+        Dimensions {
+            width: 8,
+            height: 8,
+        }
     }
 
     #[test]
@@ -338,7 +373,13 @@ mod tests {
 
         let decoder = registry.resolve("s1").expect("should resolve to a decoder");
         let frame = decoder.decode_at(0).unwrap();
-        assert_eq!(frame.dimensions, Dimensions { width: 2, height: 2 });
+        assert_eq!(
+            frame.dimensions,
+            Dimensions {
+                width: 2,
+                height: 2
+            }
+        );
 
         let _ = fs::remove_file(&path);
     }
@@ -396,8 +437,11 @@ mod tests {
     fn register_bytes_resolves_image_decoder_without_touching_disk() {
         let img = ::image::RgbaImage::from_pixel(2, 2, ::image::Rgba([255, 0, 255, 255]));
         let mut png_bytes: Vec<u8> = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), ::image::ImageFormat::Png)
-            .unwrap();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            ::image::ImageFormat::Png,
+        )
+        .unwrap();
 
         let mut registry = SourceRegistry::new(target_size());
         assert!(!registry.contains("s1"));
@@ -406,7 +450,13 @@ mod tests {
 
         let decoder = registry.resolve("s1").expect("should resolve to a decoder");
         let frame = decoder.decode_at(0).unwrap();
-        assert_eq!(frame.dimensions, Dimensions { width: 2, height: 2 });
+        assert_eq!(
+            frame.dimensions,
+            Dimensions {
+                width: 2,
+                height: 2
+            }
+        );
         assert_eq!(&frame.rgba[0..4], &[255, 0, 255, 255]);
     }
 
@@ -436,7 +486,18 @@ mod tests {
 
         let path = std::env::temp_dir().join("montela_test_registry_video.mp4");
         let status = Command::new("ffmpeg")
-            .args(["-y", "-f", "lavfi", "-i", "color=c=green:s=8x8:d=1:r=5", "-pix_fmt", "yuv420p", "-c:v", "libx264", path.to_str().unwrap()])
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=green:s=8x8:d=1:r=5",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                "libx264",
+                path.to_str().unwrap(),
+            ])
             .output()
             .expect("binary ffmpeg harus ada di sistem untuk test ini");
         assert!(status.status.success());
@@ -444,9 +505,17 @@ mod tests {
         let mut registry = SourceRegistry::new(target_size());
         registry.register("s1", &path);
 
-        let decoder = registry.resolve("s1").expect("mp4 harus di-resolve jadi video decoder saat feature ffmpeg aktif");
+        let decoder = registry
+            .resolve("s1")
+            .expect("mp4 harus di-resolve jadi video decoder saat feature ffmpeg aktif");
         let frame = decoder.decode_at(0).unwrap();
-        assert_eq!(frame.dimensions, Dimensions { width: 8, height: 8 });
+        assert_eq!(
+            frame.dimensions,
+            Dimensions {
+                width: 8,
+                height: 8
+            }
+        );
 
         let _ = fs::remove_file(&path);
     }
@@ -457,9 +526,17 @@ mod tests {
         let rgba = vec![9, 8, 7, 255, 6, 5, 4, 255];
         registry.register_raw_rgba("s1", 2, 1, rgba.clone());
 
-        let decoder = registry.resolve("s1").expect("should resolve to a raw frame decoder");
+        let decoder = registry
+            .resolve("s1")
+            .expect("should resolve to a raw frame decoder");
         let frame = decoder.decode_at(0).unwrap();
-        assert_eq!(frame.dimensions, Dimensions { width: 2, height: 1 });
+        assert_eq!(
+            frame.dimensions,
+            Dimensions {
+                width: 2,
+                height: 1
+            }
+        );
         assert_eq!(frame.rgba, rgba);
     }
 
@@ -477,7 +554,9 @@ mod tests {
         registry.resolve("s1").unwrap(); // cache decoder frame pertama
 
         registry.register_raw_rgba("s1", 1, 1, vec![2, 2, 2, 255]);
-        let decoder = registry.resolve("s1").expect("should resolve to the replaced frame");
+        let decoder = registry
+            .resolve("s1")
+            .expect("should resolve to the replaced frame");
         let frame = decoder.decode_at(0).unwrap();
         assert_eq!(frame.rgba, vec![2, 2, 2, 255]);
     }
@@ -489,7 +568,11 @@ mod tests {
         // ekstensinya tapi belum ada decoder pengganti (WebCodecs, rencana),
         // jadi resolve harus None, bukan panic atau decoder yang salah.
         let path = std::env::temp_dir().join("montela_test_registry_video_no_ffmpeg.mp4");
-        fs::write(&path, b"fake mp4 content, isinya tidak penting untuk test ini").unwrap();
+        fs::write(
+            &path,
+            b"fake mp4 content, isinya tidak penting untuk test ini",
+        )
+        .unwrap();
 
         let mut registry = SourceRegistry::new(target_size());
         registry.register("s1", &path);
@@ -502,7 +585,10 @@ mod tests {
     fn android_video_extensions_are_accepted() {
         // Semua ekstensi video yang diterima impor Android.
         for extension in ["mp4", "mov", "mkv", "webm", "WEBM", "avi", "3gp"] {
-            assert!(matches!(classify_extension(extension), FileKind::Video), "{extension}");
+            assert!(
+                matches!(classify_extension(extension), FileKind::Video),
+                "{extension}"
+            );
         }
     }
 }

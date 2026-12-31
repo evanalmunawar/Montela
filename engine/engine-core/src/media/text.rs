@@ -19,10 +19,10 @@
 //! environment (server CI, browser WASM) -- lihat `FONT_INTER_VARIABLE`.
 //! Custom font upload oleh user adalah peningkatan lanjutan (belum ada).
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
 use resvg::tiny_skia;
 use resvg::usvg::{fontdb, Options, Transform as UsvgTransform, Tree};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use super::source::{Dimensions, Frame, MediaError};
 use crate::timeline::{RevealKind, TextAlign, TextLayer, TimeUs};
@@ -44,9 +44,14 @@ pub fn render_text_layer(layer: &TextLayer, target_size: Dimensions) -> Result<F
 
 /// Seperti [`render_text_layer`], pada waktu `time` (relatif ke awal klip)
 /// supaya animasi per huruf ikut bergerak.
-pub fn render_text_layer_at(layer: &TextLayer, target_size: Dimensions, time: TimeUs) -> Result<Frame, MediaError> {
+pub fn render_text_layer_at(
+    layer: &TextLayer,
+    target_size: Dimensions,
+    time: TimeUs,
+) -> Result<Frame, MediaError> {
     // Lebar blok teks hanya perlu diukur untuk kotak latar dan rata blok.
-    let needs_width = layer.background.is_some() || (layer.block && layer.align != TextAlign::Center);
+    let needs_width =
+        layer.background.is_some() || (layer.block && layer.align != TextAlign::Center);
     let block_width = if needs_width {
         let probe = TextLayer {
             align: TextAlign::Center,
@@ -57,11 +62,17 @@ pub fn render_text_layer_at(layer: &TextLayer, target_size: Dimensions, time: Ti
             reveal: None,
             ..layer.clone()
         };
-        parse(&build_svg(&probe, target_size, 0.0, 0))?.root().abs_bounding_box().width() as f64
+        parse(&build_svg(&probe, target_size, 0.0, 0))?
+            .root()
+            .abs_bounding_box()
+            .width() as f64
     } else {
         0.0
     };
-    rasterize(&build_svg(layer, target_size, block_width, time), target_size)
+    rasterize(
+        &build_svg(layer, target_size, block_width, time),
+        target_size,
+    )
 }
 
 fn parse(svg: &str) -> Result<Tree, MediaError> {
@@ -69,7 +80,8 @@ fn parse(svg: &str) -> Result<Tree, MediaError> {
         fontdb: fonts().read().unwrap().clone(),
         ..Options::default()
     };
-    Tree::from_str(svg, &options).map_err(|e| MediaError::DecodeFailed(format!("Gagal parse SVG: {e}")))
+    Tree::from_str(svg, &options)
+        .map_err(|e| MediaError::DecodeFailed(format!("Gagal parse SVG: {e}")))
 }
 
 /// Gambar dokumen SVG ke frame seukuran `target_size`.
@@ -86,7 +98,10 @@ pub(super) fn rasterize(svg: &str, target_size: Dimensions) -> Result<Frame, Med
 
 /// Atribut SVG `fill`/`stroke` beserta opacity-nya.
 pub(super) fn paint(name: &str, [r, g, b, a]: [u8; 4]) -> String {
-    format!(r##"{name}="#{r:02x}{g:02x}{b:02x}" {name}-opacity="{}""##, a as f64 / 255.0)
+    format!(
+        r##"{name}="#{r:02x}{g:02x}{b:02x}" {name}-opacity="{}""##,
+        a as f64 / 255.0
+    )
 }
 
 /// Font dimuat sekali saja, bukan tiap frame.
@@ -140,16 +155,38 @@ fn build_svg(layer: &TextLayer, target_size: Dimensions, block_width: f64, time:
     let size = layer.font_size;
     let center = width as f64 / 2.0;
     let (anchor, x) = match layer.align {
-        TextAlign::Left => ("start", if layer.block { center - block_width / 2.0 } else { 0.0 }),
+        TextAlign::Left => (
+            "start",
+            if layer.block {
+                center - block_width / 2.0
+            } else {
+                0.0
+            },
+        ),
         TextAlign::Center => ("middle", center),
-        TextAlign::Right => ("end", if layer.block { center + block_width / 2.0 } else { width as f64 }),
+        TextAlign::Right => (
+            "end",
+            if layer.block {
+                center + block_width / 2.0
+            } else {
+                width as f64
+            },
+        ),
     };
 
     let weight = if layer.bold { "700" } else { "400" };
     let style = if layer.italic { "italic" } else { "normal" };
-    let family = layer.font.as_deref().unwrap_or("Inter").replace(['\'', '"'], "");
+    let family = layer
+        .font
+        .as_deref()
+        .unwrap_or("Inter")
+        .replace(['\'', '"'], "");
     // Tanpa file tebal (termasuk font variable): tebalkan dengan garis tepi.
-    let embolden = if layer.bold && !has_bold_face(&family) { size * 0.035 } else { 0.0 };
+    let embolden = if layer.bold && !has_bold_face(&family) {
+        size * 0.035
+    } else {
+        0.0
+    };
     let family = escape_xml(&family);
 
     let lines: Vec<&str> = layer.content.split('\n').collect();
@@ -178,20 +215,31 @@ fn build_svg(layer: &TextLayer, target_size: Dimensions, block_width: f64, time:
     let mut glyphs = String::new();
     if let Some(outline) = layer.outline {
         // Setengah garis tertutup isi huruf, jadi lebarnya digandakan.
-        glyphs += &draw(&format!(
-            r#"{} {} stroke-width="{}" stroke-linejoin="round""#,
-            paint("fill", outline.color),
-            paint("stroke", outline.color),
-            outline.width * size * 2.0 + embolden,
-        ), outline.color[3] as f64 / 255.0, outline.color[3] as f64 / 255.0);
+        glyphs += &draw(
+            &format!(
+                r#"{} {} stroke-width="{}" stroke-linejoin="round""#,
+                paint("fill", outline.color),
+                paint("stroke", outline.color),
+                outline.width * size * 2.0 + embolden,
+            ),
+            outline.color[3] as f64 / 255.0,
+            outline.color[3] as f64 / 255.0,
+        );
     }
     let stroke = if embolden > 0.0 {
-        format!(r#" {} stroke-width="{embolden}""#, paint("stroke", layer.color))
+        format!(
+            r#" {} stroke-width="{embolden}""#,
+            paint("stroke", layer.color)
+        )
     } else {
         String::new()
     };
     let alpha = layer.color[3] as f64 / 255.0;
-    glyphs += &draw(&format!("{}{stroke}", paint("fill", layer.color)), alpha, alpha);
+    glyphs += &draw(
+        &format!("{}{stroke}", paint("fill", layer.color)),
+        alpha,
+        alpha,
+    );
 
     if let Some(shadow) = layer.shadow {
         let [r, g, b, a] = shadow.color;
@@ -216,7 +264,9 @@ fn build_svg(layer: &TextLayer, target_size: Dimensions, block_width: f64, time:
         )
     });
 
-    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{background}{glyphs}</svg>"#)
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{background}{glyphs}</svg>"#
+    )
 }
 
 /// Keadaan satu huruf: seberapa tampak (0..1) dan geser turunnya dalam pixel.
@@ -230,9 +280,16 @@ struct Letter {
 fn reveal_letters(layer: &TextLayer, lines: &[&str], time: TimeUs) -> Option<Vec<Vec<Letter>>> {
     let reveal = layer.reveal.as_ref()?;
     let size = layer.font_size;
-    let progress = reveal.progress.value_at(time).unwrap_or(1.0).clamp(0.0, 1.0);
+    let progress = reveal
+        .progress
+        .value_at(time)
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0);
     let total: usize = lines.iter().map(|line| line.chars().count()).sum();
-    let words: usize = lines.iter().map(|line| line.split_whitespace().count()).sum();
+    let words: usize = lines
+        .iter()
+        .map(|line| line.split_whitespace().count())
+        .sum();
     let (mut letter, mut word) = (0usize, 0usize);
     let result = lines
         .iter()
@@ -251,22 +308,34 @@ fn reveal_letters(layer: &TextLayer, lines: &[&str], time: TimeUs) -> Option<Vec
                     match reveal.kind {
                         RevealKind::Typewriter => {
                             let shown = (progress * total as f64 + 1e-9).floor() as usize;
-                            Letter { alpha: if i < shown { 1.0 } else { 0.0 }, dy: 0.0 }
+                            Letter {
+                                alpha: if i < shown { 1.0 } else { 0.0 },
+                                dy: 0.0,
+                            }
                         }
                         RevealKind::Rise => {
                             // Tiga huruf bergerak bersamaan.
-                            let alpha = ((progress * (total + 2) as f64 - i as f64) / 3.0).clamp(0.0, 1.0);
-                            Letter { alpha, dy: (1.0 - alpha).powi(2) * size * 0.6 }
+                            let alpha =
+                                ((progress * (total + 2) as f64 - i as f64) / 3.0).clamp(0.0, 1.0);
+                            Letter {
+                                alpha,
+                                dy: (1.0 - alpha).powi(2) * size * 0.6,
+                            }
                         }
                         RevealKind::Words => {
                             // Spasi ikut kata sebelumnya, tidak terlihat juga.
                             let index = word.saturating_sub(1);
                             let alpha = (progress * words as f64 - index as f64).clamp(0.0, 1.0);
-                            Letter { alpha, dy: (1.0 - alpha).powi(2) * size * 0.3 }
+                            Letter {
+                                alpha,
+                                dy: (1.0 - alpha).powi(2) * size * 0.3,
+                            }
                         }
                         RevealKind::Wave => {
                             let turns = time as f64 / reveal.period.max(1) as f64;
-                            let dy = (std::f64::consts::TAU * turns - i as f64 * 0.5).sin() * size * 0.15;
+                            let dy = (std::f64::consts::TAU * turns - i as f64 * 0.5).sin()
+                                * size
+                                * 0.15;
                             Letter { alpha: 1.0, dy }
                         }
                     }
@@ -286,7 +355,11 @@ fn spans(line: &str, letters: &[Letter], fill_alpha: f64, stroke_alpha: f64) -> 
         .map(|(c, letter)| {
             let dy = letter.dy - previous;
             previous = letter.dy;
-            let hidden = if letter.alpha <= 0.0 { r#" visibility="hidden""# } else { "" };
+            let hidden = if letter.alpha <= 0.0 {
+                r#" visibility="hidden""#
+            } else {
+                ""
+            };
             format!(
                 r#"<tspan dy="{dy}" fill-opacity="{}" stroke-opacity="{}"{hidden}>{}</tspan>"#,
                 fill_alpha * letter.alpha,
@@ -350,7 +423,10 @@ mod tests {
     }
 
     fn visible(layer: &TextLayer, time: i64) -> usize {
-        let size = Dimensions { width: 200, height: 60 };
+        let size = Dimensions {
+            width: 200,
+            height: 60,
+        };
         let frame = render_text_layer_at(layer, size, time).unwrap();
         frame.rgba.chunks(4).filter(|p| p[3] > 0).count()
     }
@@ -365,7 +441,11 @@ mod tests {
             progress.add_keyframe(Keyframe::new(1000, 1.0, Easing::Linear));
             let mut text = layer("halo dunia");
             text.font_size = 24.0;
-            text.reveal = Some(TextReveal { kind, progress, period: 0 });
+            text.reveal = Some(TextReveal {
+                kind,
+                progress,
+                period: 0,
+            });
             let (none, half, full) = (visible(&text, 0), visible(&text, 500), visible(&text, 1000));
             assert_eq!(none, 0, "{kind:?}");
             assert!(half > 0 && half < full, "{kind:?}: {half} {full}");
@@ -377,8 +457,15 @@ mod tests {
         use crate::timeline::TextReveal;
         let mut text = layer("halo dunia");
         text.font_size = 24.0;
-        text.reveal = Some(TextReveal { kind: RevealKind::Wave, progress: Default::default(), period: 1000 });
-        let size = Dimensions { width: 200, height: 60 };
+        text.reveal = Some(TextReveal {
+            kind: RevealKind::Wave,
+            progress: Default::default(),
+            period: 1000,
+        });
+        let size = Dimensions {
+            width: 200,
+            height: 60,
+        };
         let a = render_text_layer_at(&text, size, 0).unwrap();
         let b = render_text_layer_at(&text, size, 250).unwrap();
         assert_ne!(a.rgba, b.rgba);
@@ -386,8 +473,21 @@ mod tests {
 
     #[test]
     fn render_text_layer_produces_frame_at_target_size() {
-        let frame = render_text_layer(&layer("Hi"), Dimensions { width: 40, height: 20 }).unwrap();
-        assert_eq!(frame.dimensions, Dimensions { width: 40, height: 20 });
+        let frame = render_text_layer(
+            &layer("Hi"),
+            Dimensions {
+                width: 40,
+                height: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            frame.dimensions,
+            Dimensions {
+                width: 40,
+                height: 20
+            }
+        );
         assert_eq!(frame.rgba.len(), 40 * 20 * 4);
     }
 
@@ -395,14 +495,31 @@ mod tests {
     fn render_text_layer_draws_visible_pixels_for_nonempty_text() {
         // Teks merah solid di kanvas kosong -- harus ada pixel dengan alpha
         // signifikan di suatu tempat (bukan semuanya transparan).
-        let frame = render_text_layer(&layer("A"), Dimensions { width: 50, height: 30 }).unwrap();
+        let frame = render_text_layer(
+            &layer("A"),
+            Dimensions {
+                width: 50,
+                height: 30,
+            },
+        )
+        .unwrap();
         let has_visible_pixel = frame.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 10);
-        assert!(has_visible_pixel, "teks seharusnya menghasilkan pixel yang terlihat");
+        assert!(
+            has_visible_pixel,
+            "teks seharusnya menghasilkan pixel yang terlihat"
+        );
     }
 
     #[test]
     fn render_text_layer_empty_string_produces_fully_transparent_frame() {
-        let frame = render_text_layer(&layer(""), Dimensions { width: 20, height: 20 }).unwrap();
+        let frame = render_text_layer(
+            &layer(""),
+            Dimensions {
+                width: 20,
+                height: 20,
+            },
+        )
+        .unwrap();
         assert!(frame.rgba.iter().all(|&b| b == 0));
     }
 
@@ -410,15 +527,31 @@ mod tests {
     fn render_text_layer_escapes_xml_special_characters() {
         // Konten dengan karakter spesial XML tidak boleh membuat parse SVG
         // gagal (dulu bisa merusak struktur dokumen kalau tidak di-escape).
-        let result = render_text_layer(&layer("<b>&\"'"), Dimensions { width: 50, height: 20 });
-        assert!(result.is_ok(), "konten dengan karakter spesial XML harus tetap bisa di-render");
+        let result = render_text_layer(
+            &layer("<b>&\"'"),
+            Dimensions {
+                width: 50,
+                height: 20,
+            },
+        );
+        assert!(
+            result.is_ok(),
+            "konten dengan karakter spesial XML harus tetap bisa di-render"
+        );
     }
 
     #[test]
     fn render_text_layer_output_is_straight_alpha_not_premultiplied() {
         let mut l = layer("A");
         l.color = [255, 0, 0, 128]; // merah, alpha ~50%
-        let frame = render_text_layer(&l, Dimensions { width: 50, height: 30 }).unwrap();
+        let frame = render_text_layer(
+            &l,
+            Dimensions {
+                width: 50,
+                height: 30,
+            },
+        )
+        .unwrap();
 
         // Cari pixel yang paling terlihat (alpha tertinggi) -- straight alpha
         // berarti channel merahnya harus tetap tinggi (~255), bukan teredam
@@ -431,7 +564,11 @@ mod tests {
             .max_by_key(|p| p[3])
             .unwrap();
         if pixel[3] > 50 {
-            assert!(pixel[0] > 200, "R harus straight alpha (~255), didapat: {}", pixel[0]);
+            assert!(
+                pixel[0] > 200,
+                "R harus straight alpha (~255), didapat: {}",
+                pixel[0]
+            );
         }
     }
 
@@ -442,7 +579,14 @@ mod tests {
         l.font = Some(family);
         l.font_size = 20.0;
         let ink = |l: &TextLayer| {
-            let frame = render_text_layer(l, Dimensions { width: 60, height: 30 }).unwrap();
+            let frame = render_text_layer(
+                l,
+                Dimensions {
+                    width: 60,
+                    height: 30,
+                },
+            )
+            .unwrap();
             frame.rgba.chunks(4).map(|p| p[3] as u64).sum::<u64>()
         };
         let regular = ink(&l);
@@ -456,7 +600,15 @@ mod tests {
         let mut l = layer("X");
         l.bold = true;
         l.italic = true;
-        let svg = build_svg(&l, Dimensions { width: 10, height: 10 }, 0.0, 0);
+        let svg = build_svg(
+            &l,
+            Dimensions {
+                width: 10,
+                height: 10,
+            },
+            0.0,
+            0,
+        );
         assert!(svg.contains("font-weight=\"700\""));
         assert!(svg.contains("font-style=\"italic\""));
     }
@@ -465,13 +617,40 @@ mod tests {
     fn build_svg_maps_text_align_to_svg_anchor() {
         let mut l = layer("X");
         l.align = TextAlign::Left;
-        assert!(build_svg(&l, Dimensions { width: 10, height: 10 }, 0.0, 0).contains("text-anchor=\"start\""));
+        assert!(build_svg(
+            &l,
+            Dimensions {
+                width: 10,
+                height: 10
+            },
+            0.0,
+            0
+        )
+        .contains("text-anchor=\"start\""));
 
         l.align = TextAlign::Right;
-        assert!(build_svg(&l, Dimensions { width: 10, height: 10 }, 0.0, 0).contains("text-anchor=\"end\""));
+        assert!(build_svg(
+            &l,
+            Dimensions {
+                width: 10,
+                height: 10
+            },
+            0.0,
+            0
+        )
+        .contains("text-anchor=\"end\""));
 
         l.align = TextAlign::Center;
-        assert!(build_svg(&l, Dimensions { width: 10, height: 10 }, 0.0, 0).contains("text-anchor=\"middle\""));
+        assert!(build_svg(
+            &l,
+            Dimensions {
+                width: 10,
+                height: 10
+            },
+            0.0,
+            0
+        )
+        .contains("text-anchor=\"middle\""));
     }
 }
 
@@ -482,7 +661,10 @@ mod style_tests {
 
     #[test]
     fn renders_multiline_outline_shadow_and_background() {
-        let size = Dimensions { width: 300, height: 200 };
+        let size = Dimensions {
+            width: 300,
+            height: 200,
+        };
         let painted = |layer: &TextLayer| {
             let frame = render_text_layer(layer, size).unwrap();
             frame.rgba.chunks(4).filter(|p| p[3] > 0).count()
@@ -492,10 +674,18 @@ mod style_tests {
         layer.content = "Ab\nCd".to_string();
         let two_lines = painted(&layer);
         assert!(two_lines > plain);
-        layer.outline = Some(Stroke { color: [255, 0, 0, 255], width: 0.1 });
+        layer.outline = Some(Stroke {
+            color: [255, 0, 0, 255],
+            width: 0.1,
+        });
         let outlined = painted(&layer);
         assert!(outlined > two_lines);
-        layer.shadow = Some(TextShadow { color: [0, 0, 0, 255], dx: 0.2, dy: 0.2, blur: 0.05 });
+        layer.shadow = Some(TextShadow {
+            color: [0, 0, 0, 255],
+            dx: 0.2,
+            dy: 0.2,
+            blur: 0.05,
+        });
         assert!(painted(&layer) > outlined);
         layer.background = Some([0, 0, 0, 255]);
         layer.block = true;

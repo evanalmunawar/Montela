@@ -15,6 +15,7 @@ mod history;
 mod layout;
 mod model;
 mod motion;
+mod ops;
 
 pub use edit::{Editor, MIN_CLIP_US};
 pub use layout::{
@@ -23,6 +24,7 @@ pub use layout::{
 };
 pub use model::{Clip, Document, Track};
 pub use motion::{pose_at, Canvas, Pose};
+pub use ops::STYLE_PARTS;
 
 #[cfg(test)]
 mod tests;

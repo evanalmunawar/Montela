@@ -53,7 +53,12 @@ struct Band {
 
 /// Gambar border dan bayangan. Frame diperbesar merata ke segala arah;
 /// angka kedua adalah tambahan di tiap sisi (pixel).
-pub fn apply_layer_style(frame: &Frame, style: &LayerStyle, time: TimeUs, scale: f64) -> (Frame, usize) {
+pub fn apply_layer_style(
+    frame: &Frame,
+    style: &LayerStyle,
+    time: TimeUs,
+    scale: f64,
+) -> (Frame, usize) {
     let value = |v: &AnimatedValue<f64>| v.value_at(time).unwrap_or(0.0);
 
     let (mut outer, mut inner) = (Vec::new(), Vec::new());
@@ -66,18 +71,27 @@ pub fn apply_layer_style(frame: &Frame, style: &LayerStyle, time: TimeUs, scale:
             BorderPosition::Center => (width / 2.0, width / 2.0),
         };
         if out > 0.0 {
-            outer.push(Band { from: outer_edge, to: outer_edge + out, color: border.color });
+            outer.push(Band {
+                from: outer_edge,
+                to: outer_edge + out,
+                color: border.color,
+            });
             outer_edge += out;
         }
         if in_ > 0.0 {
-            inner.push(Band { from: inner_edge, to: inner_edge + in_, color: border.color });
+            inner.push(Band {
+                from: inner_edge,
+                to: inner_edge + in_,
+                color: border.color,
+            });
             inner_edge += in_;
         }
     }
 
     let shadow = style.shadow.as_ref().map(|s| {
         let blur = (value(&s.blur) * scale).clamp(0.0, 400.0);
-        let offset = |v: &AnimatedValue<f64>| (value(v) * scale).clamp(-2000.0, 2000.0).round() as i64;
+        let offset =
+            |v: &AnimatedValue<f64>| (value(v) * scale).clamp(-2000.0, 2000.0).round() as i64;
         let alpha = value(&s.alpha).clamp(0.0, 1.0) as f32 * s.color[3] as f32 / 255.0;
         (s.color, blur, offset(&s.x), offset(&s.y), alpha)
     });
@@ -86,9 +100,14 @@ pub fn apply_layer_style(frame: &Frame, style: &LayerStyle, time: TimeUs, scale:
         return (frame.clone(), 0);
     }
 
-    let reach = shadow.map_or(0, |(_, blur, x, y, _)| blur.ceil() as usize + x.unsigned_abs().max(y.unsigned_abs()) as usize);
+    let reach = shadow.map_or(0, |(_, blur, x, y, _)| {
+        blur.ceil() as usize + x.unsigned_abs().max(y.unsigned_abs()) as usize
+    });
     let pad = outer_edge.ceil() as usize + reach + 1;
-    let (w, h) = (frame.dimensions.width as usize, frame.dimensions.height as usize);
+    let (w, h) = (
+        frame.dimensions.width as usize,
+        frame.dimensions.height as usize,
+    );
     let (pw, ph) = (w + pad * 2, h + pad * 2);
     let mut layer = vec![[0.0f32; 4]; pw * ph];
     let source = frame.rgba.as_chunks::<4>().0;
@@ -103,44 +122,58 @@ pub fn apply_layer_style(frame: &Frame, style: &LayerStyle, time: TimeUs, scale:
 
     let solid: Vec<bool> = layer.iter().map(|p| p[3] >= 0.5).collect();
     // Seberapa penuh pixel berjarak `d` dari tepi tertutup pita `band`.
-    let cover = |band: &Band, d: f32| (band.to - d + 1.0).clamp(0.0, 1.0) * (d - band.from).clamp(0.0, 1.0);
+    let cover =
+        |band: &Band, d: f32| (band.to - d + 1.0).clamp(0.0, 1.0) * (d - band.from).clamp(0.0, 1.0);
     let paint = |color: [u8; 4], coverage: f32| {
         let a = color[3] as f32 / 255.0 * coverage;
-        [color[0] as f32 * a, color[1] as f32 * a, color[2] as f32 * a, a]
+        [
+            color[0] as f32 * a,
+            color[1] as f32 * a,
+            color[2] as f32 * a,
+            a,
+        ]
     };
 
     let geometry = geometry(&layer);
     if !inner.is_empty() {
         let distance = geometry.inside(&solid, pw, ph);
-        layer.par_iter_mut().zip(distance).zip(&solid).for_each(|((pixel, &d), &is_solid)| {
-            if !is_solid {
-                return;
-            }
-            for band in &inner {
-                let mut border = paint(band.color, cover(band, d));
-                // Border dalam tidak keluar dari bentuk aslinya.
-                let shape = pixel[3];
-                border.iter_mut().for_each(|c| *c *= shape);
-                let keep = 1.0 - band.color[3] as f32 / 255.0 * cover(band, d);
-                for c in 0..3 {
-                    pixel[c] = border[c] + pixel[c] * keep;
+        layer
+            .par_iter_mut()
+            .zip(distance)
+            .zip(&solid)
+            .for_each(|((pixel, &d), &is_solid)| {
+                if !is_solid {
+                    return;
                 }
-            }
-        });
+                for band in &inner {
+                    let mut border = paint(band.color, cover(band, d));
+                    // Border dalam tidak keluar dari bentuk aslinya.
+                    let shape = pixel[3];
+                    border.iter_mut().for_each(|c| *c *= shape);
+                    let keep = 1.0 - band.color[3] as f32 / 255.0 * cover(band, d);
+                    for c in 0..3 {
+                        pixel[c] = border[c] + pixel[c] * keep;
+                    }
+                }
+            });
     }
 
     if !outer.is_empty() {
         let distance = geometry.outside(&solid, pw, ph);
-        layer.par_iter_mut().zip(distance).zip(&solid).for_each(|((pixel, &d), &is_solid)| {
-            // Di dalam bentuk hanya tepi halusnya yang diisi dari belakang.
-            if is_solid && (pixel[3] >= 1.0 || d >= 0.0) {
-                return;
-            }
-            let d = if is_solid { 1.0 } else { d };
-            for band in &outer {
-                over_under(pixel, paint(band.color, cover(band, d)));
-            }
-        });
+        layer
+            .par_iter_mut()
+            .zip(distance)
+            .zip(&solid)
+            .for_each(|((pixel, &d), &is_solid)| {
+                // Di dalam bentuk hanya tepi halusnya yang diisi dari belakang.
+                if is_solid && (pixel[3] >= 1.0 || d >= 0.0) {
+                    return;
+                }
+                let d = if is_solid { 1.0 } else { d };
+                for band in &outer {
+                    over_under(pixel, paint(band.color, cover(band, d)));
+                }
+            });
     }
 
     if let Some((color, blur, dx, dy, alpha)) = shadow {
@@ -158,13 +191,31 @@ pub fn apply_layer_style(frame: &Frame, style: &LayerStyle, time: TimeUs, scale:
     }
 
     let mut rgba = vec![0u8; pw * ph * 4];
-    rgba.as_chunks_mut::<4>().0.par_iter_mut().zip(&layer).for_each(|(out, p)| {
-        if p[3] > 0.0 {
-            let un = |c: f32| (c / p[3]).round().clamp(0.0, 255.0) as u8;
-            *out = [un(p[0]), un(p[1]), un(p[2]), (p[3] * 255.0).round().min(255.0) as u8];
-        }
-    });
-    (Frame { dimensions: Dimensions { width: pw as u32, height: ph as u32 }, rgba }, pad)
+    rgba.as_chunks_mut::<4>()
+        .0
+        .par_iter_mut()
+        .zip(&layer)
+        .for_each(|(out, p)| {
+            if p[3] > 0.0 {
+                let un = |c: f32| (c / p[3]).round().clamp(0.0, 255.0) as u8;
+                *out = [
+                    un(p[0]),
+                    un(p[1]),
+                    un(p[2]),
+                    (p[3] * 255.0).round().min(255.0) as u8,
+                ];
+            }
+        });
+    (
+        Frame {
+            dimensions: Dimensions {
+                width: pw as u32,
+                height: ph as u32,
+            },
+            rgba,
+        },
+        pad,
+    )
 }
 
 /// Hasil hitungan mahal yang hanya bergantung pada bentuk (alpha). Untuk
@@ -196,7 +247,10 @@ fn geometry(layer: &[[f32; 4]]) -> Arc<Geometry> {
     static CACHE: Mutex<Vec<Arc<Geometry>>> = Mutex::new(Vec::new());
     let alpha: Vec<u8> = layer.iter().map(|p| (p[3] * 255.0).round() as u8).collect();
     let mut entries = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(found) = entries.iter().find(|g| g.size == alpha.len() && g.alpha == alpha) {
+    if let Some(found) = entries
+        .iter()
+        .find(|g| g.size == alpha.len() && g.alpha == alpha)
+    {
         return found.clone();
     }
     if entries.len() >= GEOMETRY_CACHE {
@@ -213,7 +267,14 @@ fn geometry(layer: &[[f32; 4]]) -> Arc<Geometry> {
     created
 }
 
-fn shadow_mask(layer: &[[f32; 4]], pw: usize, ph: usize, dx: i64, dy: i64, radius: usize) -> Vec<f32> {
+fn shadow_mask(
+    layer: &[[f32; 4]],
+    pw: usize,
+    ph: usize,
+    dx: i64,
+    dy: i64,
+    radius: usize,
+) -> Vec<f32> {
     let mut mask = vec![0.0f32; pw * ph];
     for y in 0..ph {
         let sy = y as i64 - dy;
@@ -250,13 +311,20 @@ fn over_under(pixel: &mut [f32; 4], under: [f32; 4]) {
 /// bentuk ditandai -1 saat `target` true.
 fn distances(solid: &[bool], w: usize, h: usize, target: bool) -> Vec<f32> {
     const FAR: f32 = 1e12;
-    let start: Vec<f32> = solid.iter().map(|&s| if s == target { 0.0 } else { FAR }).collect();
+    let start: Vec<f32> = solid
+        .iter()
+        .map(|&s| if s == target { 0.0 } else { FAR })
+        .collect();
     let columns = transpose(&start, w, h);
     let mut pass = vec![0.0f32; w * h];
-    pass.par_chunks_mut(h).zip(columns.par_chunks(h)).for_each(|(out, column)| parabolas(column, out));
+    pass.par_chunks_mut(h)
+        .zip(columns.par_chunks(h))
+        .for_each(|(out, column)| parabolas(column, out));
     let rows = transpose(&pass, h, w);
     let mut out = vec![0.0f32; w * h];
-    out.par_chunks_mut(w).zip(rows.par_chunks(w)).for_each(|(out, row)| parabolas(row, out));
+    out.par_chunks_mut(w)
+        .zip(rows.par_chunks(w))
+        .for_each(|(out, row)| parabolas(row, out));
     out.par_iter_mut().for_each(|d| *d = d.sqrt());
     if target {
         for y in 0..h {
@@ -282,7 +350,9 @@ fn parabolas(f: &[f32], out: &mut [f32]) {
     let mut z = vec![0.0f32; n + 1];
     let mut k = 0;
     (z[0], z[1]) = (f32::NEG_INFINITY, f32::INFINITY);
-    let cross = |q: usize, p: usize| ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2 * q - 2 * p) as f32;
+    let cross = |q: usize, p: usize| {
+        ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2 * q - 2 * p) as f32
+    };
     for q in 1..n {
         let mut s = cross(q, v[k]);
         while s <= z[k] {
@@ -306,19 +376,21 @@ fn parabolas(f: &[f32], out: &mut [f32]) {
 /// Rata-rata bergerak mendatar.
 fn box_blur(input: &[f32], w: usize, _h: usize, radius: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; input.len()];
-    out.par_chunks_mut(w).zip(input.par_chunks(w)).for_each(|(out, row)| {
-        let window = (radius * 2 + 1) as f32;
-        let mut sum: f32 = row.iter().take(radius + 1).sum();
-        for x in 0..w {
-            out[x] = sum / window;
-            if x + radius + 1 < w {
-                sum += row[x + radius + 1];
+    out.par_chunks_mut(w)
+        .zip(input.par_chunks(w))
+        .for_each(|(out, row)| {
+            let window = (radius * 2 + 1) as f32;
+            let mut sum: f32 = row.iter().take(radius + 1).sum();
+            for x in 0..w {
+                out[x] = sum / window;
+                if x + radius + 1 < w {
+                    sum += row[x + radius + 1];
+                }
+                if x >= radius {
+                    sum -= row[x - radius];
+                }
             }
-            if x >= radius {
-                sum -= row[x - radius];
-            }
-        }
-    });
+        });
     out
 }
 
@@ -339,7 +411,13 @@ mod tests {
 
     /// Kotak merah 10x10.
     fn square() -> Frame {
-        Frame { dimensions: Dimensions { width: 10, height: 10 }, rgba: [255, 0, 0, 255].repeat(100) }
+        Frame {
+            dimensions: Dimensions {
+                width: 10,
+                height: 10,
+            },
+            rgba: [255, 0, 0, 255].repeat(100),
+        }
     }
 
     fn pixel(frame: &Frame, pad: usize, x: i64, y: i64) -> [u8; 4] {
@@ -348,7 +426,11 @@ mod tests {
     }
 
     fn border(position: BorderPosition, color: [u8; 4], width: f64) -> Border {
-        Border { position, color, width: AnimatedValue::constant(width) }
+        Border {
+            position,
+            color,
+            width: AnimatedValue::constant(width),
+        }
     }
 
     #[test]
@@ -356,7 +438,10 @@ mod tests {
         let blue = [0, 0, 255, 255];
         let green = [0, 255, 0, 255];
         let style = LayerStyle {
-            borders: vec![border(BorderPosition::Outside, blue, 2.0), border(BorderPosition::Outside, green, 2.0)],
+            borders: vec![
+                border(BorderPosition::Outside, blue, 2.0),
+                border(BorderPosition::Outside, green, 2.0),
+            ],
             shadow: None,
         };
         let (frame, pad) = apply_layer_style(&square(), &style, 0, 1.0);
@@ -364,7 +449,10 @@ mod tests {
         assert_eq!(pixel(&frame, pad, -1, 5), blue);
         assert_eq!(pixel(&frame, pad, -3, 5), green);
 
-        let style = LayerStyle { borders: vec![border(BorderPosition::Inside, blue, 2.0)], shadow: None };
+        let style = LayerStyle {
+            borders: vec![border(BorderPosition::Inside, blue, 2.0)],
+            shadow: None,
+        };
         let (frame, pad) = apply_layer_style(&square(), &style, 0, 1.0);
         assert_eq!(pixel(&frame, pad, 0, 5), blue);
         assert_eq!(pixel(&frame, pad, 1, 5), blue);
@@ -381,7 +469,10 @@ mod tests {
             x: AnimatedValue::constant(4.0),
             y: AnimatedValue::constant(0.0),
         };
-        let style = LayerStyle { borders: Vec::new(), shadow: Some(shadow) };
+        let style = LayerStyle {
+            borders: Vec::new(),
+            shadow: Some(shadow),
+        };
         let (frame, pad) = apply_layer_style(&square(), &style, 0, 1.0);
         assert_eq!(pixel(&frame, pad, 5, 5), [255, 0, 0, 255]);
         assert_eq!(pixel(&frame, pad, 12, 5), [0, 0, 0, 255]);

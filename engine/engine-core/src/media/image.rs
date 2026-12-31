@@ -36,7 +36,11 @@ impl ImageDecoder {
     /// crate `image`). Satu-satunya cara di target WASM; di native ini juga
     /// dipakai di belakang layar oleh `new`.
     pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Self {
-        Self { bytes: bytes.into(), id: next_id(), small: None }
+        Self {
+            bytes: bytes.into(),
+            id: next_id(),
+            small: None,
+        }
     }
 
     /// Baca gambar dari path di disk. Hanya tersedia di native (non-WASM) —
@@ -47,7 +51,8 @@ impl ImageDecoder {
         if !path.exists() {
             return Err(MediaError::NotFound(path.display().to_string()));
         }
-        let bytes = std::fs::read(path).map_err(|e| MediaError::MetadataReadFailed(e.to_string()))?;
+        let bytes =
+            std::fs::read(path).map_err(|e| MediaError::MetadataReadFailed(e.to_string()))?;
         Ok(Self::from_bytes(bytes))
     }
 }
@@ -74,21 +79,33 @@ impl FrameDecoder for ImageDecoder {
         Ok(to_frame(self.load()?.as_ref()))
     }
 
-    fn decode_at_scaled(&mut self, _position: TimeUs, factor: f64) -> Result<(Frame, f64), MediaError> {
+    fn decode_at_scaled(
+        &mut self,
+        _position: TimeUs,
+        factor: f64,
+    ) -> Result<(Frame, f64), MediaError> {
         if !(factor > 0.0 && factor < 1.0) {
             return Ok((to_frame(self.load()?.as_ref()), 1.0));
         }
         // Dibulatkan ke atas per seperempat oktaf, supaya zoom beranimasi
         // tidak mengecilkan ulang tiap frame.
         let factor = 2f64.powf((factor.log2() * 4.0).ceil() / 4.0).min(1.0);
-        if self.small.as_ref().is_none_or(|(cached, _)| *cached != factor) {
+        if self
+            .small
+            .as_ref()
+            .is_none_or(|(cached, _)| *cached != factor)
+        {
             let full = self.load()?;
             let full = full.as_ref();
             let shrink = |v: u32| ((v as f64 * factor).round() as u32).max(1);
-            let small = image::imageops::thumbnail(full, shrink(full.width()), shrink(full.height()));
+            let small =
+                image::imageops::thumbnail(full, shrink(full.width()), shrink(full.height()));
             self.small = Some((factor, small));
         }
-        Ok((to_frame(&self.small.as_ref().expect("baru diisi").1), factor))
+        Ok((
+            to_frame(&self.small.as_ref().expect("baru diisi").1),
+            factor,
+        ))
     }
 }
 
@@ -109,7 +126,8 @@ impl ImageDecoder {
         if let Some((_, image)) = cache.iter().find(|(id, _)| *id == self.id) {
             return Ok(image.clone());
         }
-        let img = image::load_from_memory(&self.bytes).map_err(|e| MediaError::DecodeFailed(e.to_string()))?;
+        let img = image::load_from_memory(&self.bytes)
+            .map_err(|e| MediaError::DecodeFailed(e.to_string()))?;
         let image = Arc::new(img.to_rgba8());
         if cache.len() >= FULL_CACHE_SIZE {
             cache.remove(0);
@@ -121,7 +139,10 @@ impl ImageDecoder {
 
 fn to_frame(image: &image::RgbaImage) -> Frame {
     let (width, height) = image.dimensions();
-    Frame { dimensions: Dimensions { width, height }, rgba: image.as_raw().clone() }
+    Frame {
+        dimensions: Dimensions { width, height },
+        rgba: image.as_raw().clone(),
+    }
 }
 
 #[cfg(test)]
@@ -139,7 +160,10 @@ mod tests {
     #[test]
     fn metadata_fails_for_garbage_bytes() {
         let decoder = ImageDecoder::from_bytes(b"bukan gambar sama sekali".to_vec());
-        assert!(matches!(decoder.metadata(), Err(MediaError::MetadataReadFailed(_))));
+        assert!(matches!(
+            decoder.metadata(),
+            Err(MediaError::MetadataReadFailed(_))
+        ));
     }
 
     #[test]
@@ -154,11 +178,23 @@ mod tests {
         let mut decoder = ImageDecoder::new(&path).unwrap();
         let meta = decoder.metadata().unwrap();
         assert_eq!(meta.kind, MediaKind::Image);
-        assert_eq!(meta.dimensions, Dimensions { width: 4, height: 3 });
+        assert_eq!(
+            meta.dimensions,
+            Dimensions {
+                width: 4,
+                height: 3
+            }
+        );
         assert_eq!(meta.duration, None);
 
         let frame = decoder.decode_at(0).unwrap();
-        assert_eq!(frame.dimensions, Dimensions { width: 4, height: 3 });
+        assert_eq!(
+            frame.dimensions,
+            Dimensions {
+                width: 4,
+                height: 3
+            }
+        );
         assert_eq!(frame.rgba.len(), 4 * 3 * 4);
         // Pixel pertama harus merah solid (R=255, G=0, B=0, A=255).
         assert_eq!(&frame.rgba[0..4], &[255, 0, 0, 255]);
@@ -172,12 +208,21 @@ mod tests {
     fn decode_from_bytes_works_without_filesystem() {
         let img = ::image::RgbaImage::from_pixel(2, 2, ::image::Rgba([0, 255, 0, 255]));
         let mut png_bytes: Vec<u8> = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), ::image::ImageFormat::Png)
-            .unwrap();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            ::image::ImageFormat::Png,
+        )
+        .unwrap();
 
         let mut decoder = ImageDecoder::from_bytes(png_bytes);
         let meta = decoder.metadata().unwrap();
-        assert_eq!(meta.dimensions, Dimensions { width: 2, height: 2 });
+        assert_eq!(
+            meta.dimensions,
+            Dimensions {
+                width: 2,
+                height: 2
+            }
+        );
 
         let frame = decoder.decode_at(0).unwrap();
         assert_eq!(&frame.rgba[0..4], &[0, 255, 0, 255]);

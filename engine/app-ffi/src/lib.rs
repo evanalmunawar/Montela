@@ -3,6 +3,7 @@
 
 mod app;
 mod export;
+mod input;
 mod output;
 mod sound;
 
@@ -20,6 +21,7 @@ pub struct Handle {
     app: Mutex<App>,
     sound: Sound,
     exporter: Exporter,
+    recording: Mutex<Option<input::Recording>>,
 }
 
 impl Handle {
@@ -130,6 +132,47 @@ pub unsafe extern "C" fn montela_stop(handle: *const Handle) {
 #[no_mangle]
 pub unsafe extern "C" fn montela_position(handle: *const Handle) -> i64 {
     catch_unwind(AssertUnwindSafe(|| (*handle).sound.position_us())).unwrap_or(-1)
+}
+
+/// Mulai merekam mikrofon ke `path` (WAV). 0 = jalan, -1 = gagal.
+///
+/// # Safety
+/// `handle` dari [`montela_new`], `path` teks UTF-8 berakhiran nol.
+#[no_mangle]
+pub unsafe extern "C" fn montela_record_start(handle: *const Handle, path: *const c_char) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let path = CStr::from_ptr(path).to_string_lossy();
+        let recording = input::Recording::start(std::path::Path::new(path.as_ref()));
+        match recording {
+            Ok(recording) => {
+                let mut slot = (*handle)
+                    .recording
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                *slot = Some(recording);
+                0
+            }
+            Err(_) => -1,
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+/// Selesaikan rekaman. Mengembalikan panjangnya (mikrodetik) atau -1.
+///
+/// # Safety
+/// `handle` dari [`montela_new`].
+#[no_mangle]
+pub unsafe extern "C" fn montela_record_stop(handle: *const Handle) -> i64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let recording = (*handle)
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        recording.and_then(|r| r.finish().ok()).unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
 }
 
 /// Panggil sebelum [`montela_export`] supaya batal dan progress mulai bersih.

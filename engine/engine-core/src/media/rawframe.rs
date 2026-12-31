@@ -43,7 +43,11 @@ impl RawFrameDecoder {
     /// salah dari JS (mis. ukuran canvas tidak sesuai klaim width/height)
     /// gagal secara eksplisit saat registrasi, bukan panic/out-of-bounds
     /// belakangan saat decode_at dipanggil compositor.
-    pub fn new_checked(width: u32, height: u32, rgba: impl Into<Vec<u8>>) -> Result<Self, MediaError> {
+    pub fn new_checked(
+        width: u32,
+        height: u32,
+        rgba: impl Into<Vec<u8>>,
+    ) -> Result<Self, MediaError> {
         let rgba = rgba.into();
         let expected_len = (width as usize) * (height as usize) * 4;
         if rgba.len() != expected_len {
@@ -87,7 +91,13 @@ mod tests {
         let frame_a = decoder.decode_at(0).unwrap();
         let frame_b = decoder.decode_at(999_999).unwrap();
 
-        assert_eq!(frame_a.dimensions, Dimensions { width: 2, height: 1 });
+        assert_eq!(
+            frame_a.dimensions,
+            Dimensions {
+                width: 2,
+                height: 1
+            }
+        );
         assert_eq!(frame_a.rgba, rgba);
         assert_eq!(frame_b.rgba, rgba);
     }

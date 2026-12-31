@@ -38,9 +38,9 @@ pub mod audio;
 pub mod image;
 pub mod rawframe;
 pub mod registry;
+pub mod shape;
 pub mod source;
 pub mod text;
-pub mod shape;
 pub mod vector;
 pub mod video;
 

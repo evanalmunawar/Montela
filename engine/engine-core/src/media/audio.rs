@@ -71,11 +71,11 @@ pub trait AudioDecoder {
 mod ffmpeg_decoder {
     use std::path::{Path, PathBuf};
 
-    use ffmpeg_next as ffmpeg;
     use ffmpeg::format::sample::{Sample as SampleFormat, Type as SampleType};
     use ffmpeg::media::Type as MediaType;
     use ffmpeg::software::resampling::context::Context as ResamplingContext;
     use ffmpeg::util::channel_layout::ChannelLayout;
+    use ffmpeg_next as ffmpeg;
 
     use super::{AudioData, AudioDecoder, AudioError, AudioMetadata};
     use crate::timeline::TimeUs;
@@ -107,7 +107,9 @@ mod ffmpeg_decoder {
             if INIT_RESULT {
                 Ok(())
             } else {
-                Err(AudioError::DecodeFailed("Gagal inisialisasi FFmpeg".to_string()))
+                Err(AudioError::DecodeFailed(
+                    "Gagal inisialisasi FFmpeg".to_string(),
+                ))
             }
         }
     }
@@ -140,22 +142,25 @@ mod ffmpeg_decoder {
             ensure_ffmpeg_initialized()?;
 
             let input = self.open()?;
-            let stream = input
-                .streams()
-                .best(MediaType::Audio)
-                .ok_or_else(|| AudioError::UnsupportedFormat("Tidak ada audio stream".to_string()))?;
+            let stream = input.streams().best(MediaType::Audio).ok_or_else(|| {
+                AudioError::UnsupportedFormat("Tidak ada audio stream".to_string())
+            })?;
 
             let decoder_ctx = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
-                .map_err(|e| AudioError::MetadataReadFailed(format!("Parameter codec tidak valid: {e}")))?;
-            let audio_decoder = decoder_ctx
-                .decoder()
-                .audio()
-                .map_err(|e| AudioError::MetadataReadFailed(format!("Codec audio tidak didukung: {e}")))?;
+                .map_err(|e| {
+                    AudioError::MetadataReadFailed(format!("Parameter codec tidak valid: {e}"))
+                })?;
+            let audio_decoder = decoder_ctx.decoder().audio().map_err(|e| {
+                AudioError::MetadataReadFailed(format!("Codec audio tidak didukung: {e}"))
+            })?;
 
             let duration = if stream.duration() > 0 {
                 Some(timebase_to_us(stream.duration(), stream.time_base()))
             } else if input.duration() > 0 {
-                Some(timebase_to_us(input.duration(), ffmpeg::Rational(1, ffmpeg::ffi::AV_TIME_BASE)))
+                Some(timebase_to_us(
+                    input.duration(),
+                    ffmpeg::Rational(1, ffmpeg::ffi::AV_TIME_BASE),
+                ))
             } else {
                 None
             };
@@ -182,13 +187,13 @@ mod ffmpeg_decoder {
 
             let decoder_ctx = {
                 let stream = input.stream(stream_index).unwrap();
-                ffmpeg::codec::context::Context::from_parameters(stream.parameters())
-                    .map_err(|e| AudioError::DecodeFailed(format!("Parameter codec tidak valid: {e}")))?
+                ffmpeg::codec::context::Context::from_parameters(stream.parameters()).map_err(
+                    |e| AudioError::DecodeFailed(format!("Parameter codec tidak valid: {e}")),
+                )?
             };
-            let mut audio_decoder = decoder_ctx
-                .decoder()
-                .audio()
-                .map_err(|e| AudioError::DecodeFailed(format!("Codec audio tidak didukung: {e}")))?;
+            let mut audio_decoder = decoder_ctx.decoder().audio().map_err(|e| {
+                AudioError::DecodeFailed(format!("Codec audio tidak didukung: {e}"))
+            })?;
 
             let dst_channel_layout = ChannelLayout::default(TARGET_CHANNELS as i32);
 
@@ -215,38 +220,42 @@ mod ffmpeg_decoder {
 
             let mut interleaved: Vec<f32> = Vec::new();
 
-            let mut push_resampled_frame = |decoded: &mut ffmpeg::frame::Audio| -> Result<(), AudioError> {
-                // PENTING: `swr_convert_frame` (dipanggil lewat `run()` di
-                // bawah) membandingkan channel layout BITMASK aktual pada
-                // frame terhadap config yang dipakai saat resampler dibuat
-                // (`swr_init`), BUKAN cuma channel count. Untuk sebagian
-                // codec/container (terutama PCM/WAV), frame hasil decode
-                // punya channel_layout kosong (0x0) walau channel count-nya
-                // benar -- kalau dibiarkan, itu tidak cocok dengan layout
-                // (non-zero) yang dipakai resampler, dan `run()` gagal
-                // dengan error "Input changed" walau tidak ada yang
-                // benar-benar berubah. Set ulang channel_layout frame di
-                // sini (diturunkan dari channel count yang sama persis
-                // dipakai membuat resampler di atas) sebelum `run()`.
-                decoded.set_channel_layout(src_channel_layout);
+            let mut push_resampled_frame =
+                |decoded: &mut ffmpeg::frame::Audio| -> Result<(), AudioError> {
+                    // PENTING: `swr_convert_frame` (dipanggil lewat `run()` di
+                    // bawah) membandingkan channel layout BITMASK aktual pada
+                    // frame terhadap config yang dipakai saat resampler dibuat
+                    // (`swr_init`), BUKAN cuma channel count. Untuk sebagian
+                    // codec/container (terutama PCM/WAV), frame hasil decode
+                    // punya channel_layout kosong (0x0) walau channel count-nya
+                    // benar -- kalau dibiarkan, itu tidak cocok dengan layout
+                    // (non-zero) yang dipakai resampler, dan `run()` gagal
+                    // dengan error "Input changed" walau tidak ada yang
+                    // benar-benar berubah. Set ulang channel_layout frame di
+                    // sini (diturunkan dari channel count yang sama persis
+                    // dipakai membuat resampler di atas) sebelum `run()`.
+                    decoded.set_channel_layout(src_channel_layout);
 
-                let mut resampled = ffmpeg::frame::Audio::empty();
-                resampler
-                    .run(decoded, &mut resampled)
-                    .map_err(|e| AudioError::DecodeFailed(format!("Gagal resample audio: {e}")))?;
+                    let mut resampled = ffmpeg::frame::Audio::empty();
+                    resampler.run(decoded, &mut resampled).map_err(|e| {
+                        AudioError::DecodeFailed(format!("Gagal resample audio: {e}"))
+                    })?;
 
-                // Format Packed (interleaved): satu plane (index 0) berisi
-                // semua channel berselang-seling, bukan per-channel plane
-                // terpisah seperti Planar -- jadi `data(0)` sudah langsung
-                // dalam urutan [L0, R0, L1, R1, ...] yang diinginkan
-                // `AudioData::samples`.
-                let sample_count = resampled.samples() * TARGET_CHANNELS as usize;
-                let raw: &[f32] = unsafe {
-                    std::slice::from_raw_parts(resampled.data(0).as_ptr() as *const f32, sample_count)
+                    // Format Packed (interleaved): satu plane (index 0) berisi
+                    // semua channel berselang-seling, bukan per-channel plane
+                    // terpisah seperti Planar -- jadi `data(0)` sudah langsung
+                    // dalam urutan [L0, R0, L1, R1, ...] yang diinginkan
+                    // `AudioData::samples`.
+                    let sample_count = resampled.samples() * TARGET_CHANNELS as usize;
+                    let raw: &[f32] = unsafe {
+                        std::slice::from_raw_parts(
+                            resampled.data(0).as_ptr() as *const f32,
+                            sample_count,
+                        )
+                    };
+                    interleaved.extend_from_slice(raw);
+                    Ok(())
                 };
-                interleaved.extend_from_slice(raw);
-                Ok(())
-            };
 
             for (stream, packet) in input.packets() {
                 if stream.index() != stream_index {
@@ -286,7 +295,8 @@ mod ffmpeg_decoder {
     /// ini (beberapa baris aritmatika) tidak sepadan untuk dipindah ke
     /// modul shared hanya demi menghindari 1 duplikasi antara 2 decoder.
     fn timebase_to_us(value: i64, time_base: ffmpeg::Rational) -> TimeUs {
-        let us_per_tb_unit = (time_base.numerator() as f64 / time_base.denominator() as f64) * 1_000_000.0;
+        let us_per_tb_unit =
+            (time_base.numerator() as f64 / time_base.denominator() as f64) * 1_000_000.0;
         (value as f64 * us_per_tb_unit).round() as TimeUs
     }
 
@@ -338,7 +348,9 @@ mod ffmpeg_decoder {
 
             assert!(meta.channels >= 1);
             assert!(meta.sample_rate > 0);
-            let duration = meta.duration.expect("audio test punya durasi 2 detik, harus terbaca");
+            let duration = meta
+                .duration
+                .expect("audio test punya durasi 2 detik, harus terbaca");
             assert!(
                 (1_700_000..=2_300_000).contains(&duration),
                 "durasi seharusnya ~2 juta us, got {duration}"
@@ -383,7 +395,10 @@ mod ffmpeg_decoder {
             // regresi silence (semua nol) tanpa salah gagal pada amplitude
             // rendah yang memang valid untuk sumber test ini.
             let has_signal = data.samples.iter().any(|s| s.abs() > 0.03);
-            assert!(has_signal, "hasil decode tidak boleh silence untuk sine wave input");
+            assert!(
+                has_signal,
+                "hasil decode tidak boleh silence untuk sine wave input"
+            );
 
             let _ = std::fs::remove_file(&path);
         }

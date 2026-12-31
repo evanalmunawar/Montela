@@ -27,16 +27,32 @@ pub enum TransitionIn {
     /// clip sebelumnya di track yang sama (clip ini yang pertama), berlaku
     /// seperti `FadeFromBlack` sebagai fallback -- lihat
     /// `compositor.rs::resolve_transition_in_frame`.
-    Crossfade { duration: TimeUs },
+    Crossfade {
+        duration: TimeUs,
+    },
     /// Clip ini fade-in dari hitam (opacity 0 -> 1) selama `duration` di
     /// awal clip, tanpa melibatkan clip lain sama sekali.
-    FadeFromBlack { duration: TimeUs },
-    SlideLeft { duration: TimeUs },
-    SlideRight { duration: TimeUs },
-    SlideUp { duration: TimeUs },
-    Zoom { duration: TimeUs },
-    Wipe { duration: TimeUs },
-    Blur { duration: TimeUs },
+    FadeFromBlack {
+        duration: TimeUs,
+    },
+    SlideLeft {
+        duration: TimeUs,
+    },
+    SlideRight {
+        duration: TimeUs,
+    },
+    SlideUp {
+        duration: TimeUs,
+    },
+    Zoom {
+        duration: TimeUs,
+    },
+    Wipe {
+        duration: TimeUs,
+    },
+    Blur {
+        duration: TimeUs,
+    },
 }
 
 impl TransitionIn {
@@ -49,8 +65,7 @@ impl TransitionIn {
             | TransitionIn::SlideUp { duration }
             | TransitionIn::Zoom { duration }
             | TransitionIn::Wipe { duration }
-            | TransitionIn::Blur { duration }
-            => *duration,
+            | TransitionIn::Blur { duration } => *duration,
         }
     }
 }
@@ -114,7 +129,10 @@ mod tests {
     #[test]
     fn transition_in_duration_extracts_correctly() {
         assert_eq!(TransitionIn::Crossfade { duration: 500 }.duration(), 500);
-        assert_eq!(TransitionIn::FadeFromBlack { duration: 300 }.duration(), 300);
+        assert_eq!(
+            TransitionIn::FadeFromBlack { duration: 300 }.duration(),
+            300
+        );
     }
 
     #[test]

@@ -53,7 +53,9 @@ impl Easing {
                     1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
                 }
             }
-            Easing::CubicBezier(x1, y1, x2, y2) => cubic_bezier_y_at_x(t, *x1 as f64, *y1 as f64, *x2 as f64, *y2 as f64),
+            Easing::CubicBezier(x1, y1, x2, y2) => {
+                cubic_bezier_y_at_x(t, *x1 as f64, *y1 as f64, *x2 as f64, *y2 as f64)
+            }
         }
     }
 }
@@ -139,7 +141,9 @@ pub struct AnimatedValue<T> {
 
 impl<T: Interpolate> AnimatedValue<T> {
     pub fn new() -> Self {
-        Self { keyframes: Vec::new() }
+        Self {
+            keyframes: Vec::new(),
+        }
     }
 
     /// Buat `AnimatedValue` dengan nilai konstan tunggal (tanpa animasi).
@@ -174,7 +178,12 @@ impl<T: Interpolate> AnimatedValue<T> {
             .map(|k| Keyframe::new(k.at - split_at, k.value, k.easing))
             .collect();
         if let Some(value) = value_at_split {
-            let easing = self.keyframes.iter().find(|k| k.at > split_at).map(|k| k.easing).unwrap_or(Easing::Linear);
+            let easing = self
+                .keyframes
+                .iter()
+                .find(|k| k.at > split_at)
+                .map(|k| k.easing)
+                .unwrap_or(Easing::Linear);
             shifted.insert(0, Keyframe::new(0, value, easing));
         }
         Self { keyframes: shifted }
@@ -215,7 +224,11 @@ impl<T: Interpolate> AnimatedValue<T> {
         let next = &self.keyframes[next_idx];
 
         let span = (next.at - prev.at) as f64;
-        let raw_t = if span > 0.0 { (t - prev.at) as f64 / span } else { 0.0 };
+        let raw_t = if span > 0.0 {
+            (t - prev.at) as f64 / span
+        } else {
+            0.0
+        };
         let eased_t = prev.easing.apply(raw_t);
 
         Some(T::lerp(prev.value, next.value, eased_t))
@@ -332,7 +345,10 @@ mod tests {
         // Pada t=25% waktu, ease-in harus menghasilkan nilai < 25% (lebih lambat
         // dari linear di awal).
         let v = anim.value_at(250).unwrap();
-        assert!(v < 25.0, "ease-in seharusnya lebih lambat dari linear di awal, got {v}");
+        assert!(
+            v < 25.0,
+            "ease-in seharusnya lebih lambat dari linear di awal, got {v}"
+        );
     }
 
     #[test]
@@ -344,7 +360,10 @@ mod tests {
         // Pada t=25% waktu, ease-out harus menghasilkan nilai > 25% (lebih cepat
         // dari linear di awal).
         let v = anim.value_at(250).unwrap();
-        assert!(v > 25.0, "ease-out seharusnya lebih cepat dari linear di awal, got {v}");
+        assert!(
+            v > 25.0,
+            "ease-out seharusnya lebih cepat dari linear di awal, got {v}"
+        );
     }
 
     #[test]
@@ -356,7 +375,10 @@ mod tests {
         for t in [0, 100, 300, 500, 700, 999, 1_000] {
             let expected = t as f64 / 10.0;
             let got = anim.value_at(t).unwrap();
-            assert!((got - expected).abs() < 1e-9, "t={t}: expected {expected}, got {got}");
+            assert!(
+                (got - expected).abs() < 1e-9,
+                "t={t}: expected {expected}, got {got}"
+            );
         }
     }
 
@@ -364,7 +386,11 @@ mod tests {
     fn cubic_bezier_linear_equivalent_matches_plain_linear() {
         // cubic-bezier(0,0,1,1) secara matematis setara dengan garis lurus.
         let mut anim: AnimatedValue<f64> = AnimatedValue::new();
-        anim.add_keyframe(Keyframe::new(0, 0.0, Easing::CubicBezier(0.0, 0.0, 1.0, 1.0)));
+        anim.add_keyframe(Keyframe::new(
+            0,
+            0.0,
+            Easing::CubicBezier(0.0, 0.0, 1.0, 1.0),
+        ));
         anim.add_keyframe(Keyframe::new(1_000, 100.0, Easing::Linear));
 
         let v = anim.value_at(500).unwrap();
@@ -393,7 +419,10 @@ mod tests {
         // dengan waktu timeline yang berlalu (playback normal).
         let anim = AnimatedValue::constant(1.0);
         let result = anim.integrate(0, 1_000);
-        assert!((result - 1_000.0).abs() < 0.5, "expected ~1000.0, got {result}");
+        assert!(
+            (result - 1_000.0).abs() < 0.5,
+            "expected ~1000.0, got {result}"
+        );
     }
 
     #[test]
@@ -402,7 +431,10 @@ mod tests {
         // maju 2000us (dua kali lebih cepat dari playback normal).
         let anim = AnimatedValue::constant(2.0);
         let result = anim.integrate(0, 1_000);
-        assert!((result - 2_000.0).abs() < 1.0, "expected ~2000.0, got {result}");
+        assert!(
+            (result - 2_000.0).abs() < 1.0,
+            "expected ~2000.0, got {result}"
+        );
     }
 
     #[test]
@@ -411,14 +443,21 @@ mod tests {
         // waktu timeline yang berlalu.
         let anim = AnimatedValue::constant(0.5);
         let result = anim.integrate(0, 1_000);
-        assert!((result - 500.0).abs() < 0.5, "expected ~500.0, got {result}");
+        assert!(
+            (result - 500.0).abs() < 0.5,
+            "expected ~500.0, got {result}"
+        );
     }
 
     #[test]
     fn integrate_returns_zero_for_empty_or_backwards_range() {
         let anim = AnimatedValue::constant(1.0);
         assert_eq!(anim.integrate(1_000, 1_000), 0.0);
-        assert_eq!(anim.integrate(1_000, 500), 0.0, "range mundur harus menghasilkan 0, bukan negatif");
+        assert_eq!(
+            anim.integrate(1_000, 500),
+            0.0,
+            "range mundur harus menghasilkan 0, bukan negatif"
+        );
     }
 
     #[test]
@@ -432,8 +471,14 @@ mod tests {
         anim.add_keyframe(Keyframe::new(1_000, 3.0, Easing::Linear));
 
         let result = anim.integrate(0, 1_000);
-        assert!(result > 1_000.0 && result < 3_000.0, "expected between 1000 and 3000, got {result}");
+        assert!(
+            result > 1_000.0 && result < 3_000.0,
+            "expected between 1000 and 3000, got {result}"
+        );
         // Untuk speed linear 1x->3x, rata-ratanya 2x, jadi hasil harus ~2000.
-        assert!((result - 2_000.0).abs() < 20.0, "expected ~2000.0 untuk ramp linear, got {result}");
+        assert!(
+            (result - 2_000.0).abs() < 20.0,
+            "expected ~2000.0 untuk ramp linear, got {result}"
+        );
     }
 }

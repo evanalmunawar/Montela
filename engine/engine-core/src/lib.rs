@@ -13,9 +13,9 @@ pub mod chroma;
 pub mod compositor;
 // Export project jadi file video (MP4 H.264+AAC) -- native only (butuh
 // filesystem + encoder FFmpeg), sama pola seperti project_file.rs.
+pub mod effects;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod export;
-pub mod effects;
 pub mod fill;
 pub mod keyframe;
 pub mod layer_style;

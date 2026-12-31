@@ -275,7 +275,8 @@ fn stretch(clip: &Clip, source: &DecodedSource, frames: usize) -> Vec<f32> {
                 0.5 - 0.5 * (std::f32::consts::TAU * k as f32 / WINDOW as f32).cos()
             };
             for ch in 0..channels {
-                out[(out_start + k) * channels + ch] += source.samples[at as usize * channels + ch] * weight;
+                out[(out_start + k) * channels + ch] +=
+                    source.samples[at as usize * channels + ch] * weight;
             }
         }
         previous = Some(start);
@@ -568,9 +569,15 @@ mod tests {
             clip.speed = crate::keyframe::AnimatedValue::constant(speed);
             let out = stretch(&clip, &source, MIXDOWN_SAMPLE_RATE as usize / 2);
             let left: Vec<f32> = out.iter().step_by(channels).copied().collect();
-            let crossings = left.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+            let crossings = left
+                .windows(2)
+                .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+                .count();
             // Tetap ~440 Hz selama 0,5 detik, dan tidak ada lubang suara.
-            assert!((200..=240).contains(&crossings), "speed {speed}: {crossings}");
+            assert!(
+                (200..=240).contains(&crossings),
+                "speed {speed}: {crossings}"
+            );
             assert!(left.chunks(2000).all(|c| c.iter().any(|v| v.abs() > 0.7)));
         }
     }

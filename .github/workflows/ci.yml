@@ -879,7 +879,11 @@ jobs:
           main=android/app/src/main/kotlin/my/id/montela/montela_studio/MainActivity.kt
           test -f "$main"
           cp native/android/MainActivity.kt "$main"
-          sed -i 's/android:label="montela_studio"/android:label="Montela Flutter"/' android/app/src/main/AndroidManifest.xml
+          manifest=android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="montela_studio"/android:label="Montela Flutter"/' "$manifest"
+          # Unduh font dan rekam suara.
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application|' "$manifest"
+          grep -q RECORD_AUDIO "$manifest"
 
       - name: Analisis Dart
         working-directory: flutter_app
@@ -994,7 +998,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vcpkg-cache
-          key: vcpkg-ffmpeg-x64-c40aaa40-x264
+          key: vcpkg-ffmpeg-x64-c40aaa40-x264-lame
           # Paket lain di cache lama tidak perlu dikompilasi ulang.
           restore-keys: vcpkg-ffmpeg-x64-
 
@@ -1011,8 +1015,8 @@ jobs:
           $overlayDir = "$env:RUNNER_TEMP\vcpkg-overlay-ports\ffmpeg"
           New-Item -ItemType Directory -Force -Path $overlayDir | Out-Null
           git -C $vcpkgRoot archive c40aaa40e075d25ef1e812daa7333778890b6b0d | tar -x -C $overlayDir
-          # x264 (GPL) untuk encoder H.264 saat ekspor.
-          vcpkg install "ffmpeg[x264]:x64-windows" --overlay-ports="$overlayDir"
+          # x264 (GPL) untuk ekspor H.264, mp3lame untuk ekspor MP3.
+          vcpkg install "ffmpeg[x264,mp3lame]:x64-windows" --overlay-ports="$overlayDir"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           echo "FFMPEG_DIR=$vcpkgRoot\installed\x64-windows" >> $env:GITHUB_ENV
 

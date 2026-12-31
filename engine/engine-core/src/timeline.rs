@@ -530,7 +530,12 @@ fn default_volume() -> AnimatedValue<f64> {
 }
 
 impl Clip {
-    pub fn new(id: impl Into<Id>, source_id: impl Into<Id>, start_at: TimeUs, duration: TimeUs) -> Result<Self, TimelineError> {
+    pub fn new(
+        id: impl Into<Id>,
+        source_id: impl Into<Id>,
+        start_at: TimeUs,
+        duration: TimeUs,
+    ) -> Result<Self, TimelineError> {
         if duration <= 0 {
             return Err(TimelineError::InvalidDuration);
         }
@@ -562,7 +567,12 @@ impl Clip {
     /// (lihat dokumentasi `Clip::text`, tidak dipakai untuk resolve decoder),
     /// `text` langsung diisi. Dipakai supaya pemanggil tidak perlu
     /// memikirkan `source_id` palsu untuk clip teks secara manual.
-    pub fn new_text(id: impl Into<Id>, start_at: TimeUs, duration: TimeUs, text: TextLayer) -> Result<Self, TimelineError> {
+    pub fn new_text(
+        id: impl Into<Id>,
+        start_at: TimeUs,
+        duration: TimeUs,
+        text: TextLayer,
+    ) -> Result<Self, TimelineError> {
         let id = id.into();
         let mut clip = Self::new(id.clone(), format!("text:{id}"), start_at, duration)?;
         clip.text = Some(text);
@@ -622,9 +632,15 @@ impl Clip {
     ///   di titik potong, bukan di awal asli) -- keduanya tidak lagi
     ///   berbatasan dengan clip tetangga ASLI yang jadi alasan transisi itu
     ///   dipasang.
-    pub fn split_at(&self, split_at: TimeUs, new_right_id: impl Into<Id>) -> Result<(Clip, Clip), TimelineError> {
+    pub fn split_at(
+        &self,
+        split_at: TimeUs,
+        new_right_id: impl Into<Id>,
+    ) -> Result<(Clip, Clip), TimelineError> {
         if split_at <= 0 || split_at >= self.duration {
-            return Err(TimelineError::SplitPointOutsideClip { clip_id: self.id.clone() });
+            return Err(TimelineError::SplitPointOutsideClip {
+                clip_id: self.id.clone(),
+            });
         }
 
         let mut left = self.clone();
@@ -856,7 +872,11 @@ impl Project {
     /// diberikan, ada referensi yang tidak ditemukan, atau `group_id` sudah
     /// dipakai grup lain yang ada (untuk mencegah tertukar/gabung tanpa
     /// sengaja — panggil `ungroup` dulu kalau memang mau membentuk ulang).
-    pub fn group_clips(&mut self, group_id: impl Into<Id>, refs: &[(Id, Id)]) -> Result<(), TimelineError> {
+    pub fn group_clips(
+        &mut self,
+        group_id: impl Into<Id>,
+        refs: &[(Id, Id)],
+    ) -> Result<(), TimelineError> {
         if refs.len() < 2 {
             return Err(TimelineError::GroupNeedsAtLeastTwoClips);
         }
@@ -990,7 +1010,9 @@ impl Project {
             let mut moved_clip = original_clip.clone();
             moved_clip.start_at += delta;
 
-            let insert_result = self.track_mut(track_id).and_then(|t| t.add_clip(moved_clip));
+            let insert_result = self
+                .track_mut(track_id)
+                .and_then(|t| t.add_clip(moved_clip));
 
             if let Err(_overlap_err) = insert_result {
                 let failing_clip_id = original_clip.id.clone();
@@ -1014,7 +1036,9 @@ impl Project {
                     }
                 }
 
-                return Err(TimelineError::GroupMoveWouldOverlap { clip_id: failing_clip_id });
+                return Err(TimelineError::GroupMoveWouldOverlap {
+                    clip_id: failing_clip_id,
+                });
             }
 
             inserted_with_new_position.push(original_clip.id.clone());
@@ -1062,8 +1086,14 @@ mod tests {
 
     #[test]
     fn clip_rejects_zero_or_negative_duration() {
-        assert_eq!(Clip::new("c1", "src1", 0, 0), Err(TimelineError::InvalidDuration));
-        assert_eq!(Clip::new("c1", "src1", 0, -5), Err(TimelineError::InvalidDuration));
+        assert_eq!(
+            Clip::new("c1", "src1", 0, 0),
+            Err(TimelineError::InvalidDuration)
+        );
+        assert_eq!(
+            Clip::new("c1", "src1", 0, -5),
+            Err(TimelineError::InvalidDuration)
+        );
     }
 
     #[test]
@@ -1075,15 +1105,21 @@ mod tests {
     #[test]
     fn track_accepts_non_overlapping_clips() {
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap()).unwrap();
-        track.add_clip(Clip::new("c2", "src1", 1_000, 1_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap())
+            .unwrap();
+        track
+            .add_clip(Clip::new("c2", "src1", 1_000, 1_000).unwrap())
+            .unwrap();
         assert_eq!(track.clips().len(), 2);
     }
 
     #[test]
     fn track_rejects_overlapping_clips() {
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap())
+            .unwrap();
         let result = track.add_clip(Clip::new("c2", "src1", 500, 1_000).unwrap());
         assert_eq!(
             result,
@@ -1097,18 +1133,27 @@ mod tests {
     #[test]
     fn track_remove_clip_works_and_errors_on_missing() {
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap())
+            .unwrap();
         track.remove_clip("c1").unwrap();
         assert!(track.clips().is_empty());
-        assert_eq!(track.remove_clip("c1"), Err(TimelineError::ClipNotFound("c1".to_string())));
+        assert_eq!(
+            track.remove_clip("c1"),
+            Err(TimelineError::ClipNotFound("c1".to_string()))
+        );
     }
 
     #[test]
     fn project_duration_is_max_clip_end() {
         let mut project = Project::new("Test Project");
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap()).unwrap();
-        track.add_clip(Clip::new("c2", "src1", 2_000, 3_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "src1", 0, 1_000).unwrap())
+            .unwrap();
+        track
+            .add_clip(Clip::new("c2", "src1", 2_000, 3_000).unwrap())
+            .unwrap();
         project.add_track(track);
         assert_eq!(project.duration(), 5_000);
     }
@@ -1134,13 +1179,21 @@ mod tests {
         let mut project = Project::new("Test");
 
         let mut video = Track::new("video", TrackKind::Video, "Video");
-        video.add_clip(Clip::new("v1", "src", 0, 1_000).unwrap()).unwrap();
-        video.add_clip(Clip::new("v2", "src", 5_000, 1_000).unwrap()).unwrap();
+        video
+            .add_clip(Clip::new("v1", "src", 0, 1_000).unwrap())
+            .unwrap();
+        video
+            .add_clip(Clip::new("v2", "src", 5_000, 1_000).unwrap())
+            .unwrap();
         project.add_track(video);
 
         let mut audio = Track::new("audio", TrackKind::Audio, "Audio");
-        audio.add_clip(Clip::new("a1", "src", 0, 1_000).unwrap()).unwrap();
-        audio.add_clip(Clip::new("a2", "src", 5_000, 1_000).unwrap()).unwrap();
+        audio
+            .add_clip(Clip::new("a1", "src", 0, 1_000).unwrap())
+            .unwrap();
+        audio
+            .add_clip(Clip::new("a2", "src", 5_000, 1_000).unwrap())
+            .unwrap();
         project.add_track(audio);
 
         project
@@ -1150,16 +1203,46 @@ mod tests {
     fn group_clips_sets_same_group_id_across_tracks() {
         let mut project = project_with_two_tracks_two_clips_each();
         project
-            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .group_clips(
+                "g1",
+                &[
+                    ("video".to_string(), "v1".to_string()),
+                    ("audio".to_string(), "a1".to_string()),
+                ],
+            )
             .unwrap();
 
-        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
-        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
+        let v1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "video")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "v1")
+            .unwrap();
+        let a1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "audio")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "a1")
+            .unwrap();
         assert_eq!(v1.group_id.as_deref(), Some("g1"));
         assert_eq!(a1.group_id.as_deref(), Some("g1"));
 
         // Clip yang tidak direferensikan tidak ikut ter-group.
-        let v2 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v2").unwrap();
+        let v2 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "video")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "v2")
+            .unwrap();
         assert_eq!(v2.group_id, None);
     }
 
@@ -1175,13 +1258,24 @@ mod tests {
         let mut project = project_with_two_tracks_two_clips_each();
         let result = project.group_clips(
             "g1",
-            &[("video".to_string(), "v1".to_string()), ("video".to_string(), "does-not-exist".to_string())],
+            &[
+                ("video".to_string(), "v1".to_string()),
+                ("video".to_string(), "does-not-exist".to_string()),
+            ],
         );
         assert!(result.is_err());
 
         // Atomic: v1 TIDAK boleh ter-group walau referensi pertamanya valid,
         // karena referensi kedua gagal.
-        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
+        let v1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "video")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "v1")
+            .unwrap();
         assert_eq!(v1.group_id, None);
     }
 
@@ -1189,24 +1283,61 @@ mod tests {
     fn group_clips_fails_if_group_id_already_used() {
         let mut project = project_with_two_tracks_two_clips_each();
         project
-            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .group_clips(
+                "g1",
+                &[
+                    ("video".to_string(), "v1".to_string()),
+                    ("audio".to_string(), "a1".to_string()),
+                ],
+            )
             .unwrap();
 
-        let result = project.group_clips("g1", &[("video".to_string(), "v2".to_string()), ("audio".to_string(), "a2".to_string())]);
-        assert_eq!(result, Err(TimelineError::GroupIdAlreadyExists("g1".to_string())));
+        let result = project.group_clips(
+            "g1",
+            &[
+                ("video".to_string(), "v2".to_string()),
+                ("audio".to_string(), "a2".to_string()),
+            ],
+        );
+        assert_eq!(
+            result,
+            Err(TimelineError::GroupIdAlreadyExists("g1".to_string()))
+        );
     }
 
     #[test]
     fn ungroup_clears_group_id_from_all_members() {
         let mut project = project_with_two_tracks_two_clips_each();
         project
-            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .group_clips(
+                "g1",
+                &[
+                    ("video".to_string(), "v1".to_string()),
+                    ("audio".to_string(), "a1".to_string()),
+                ],
+            )
             .unwrap();
 
         project.ungroup("g1").unwrap();
 
-        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
-        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
+        let v1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "video")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "v1")
+            .unwrap();
+        let a1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "audio")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "a1")
+            .unwrap();
         assert_eq!(v1.group_id, None);
         assert_eq!(a1.group_id, None);
     }
@@ -1214,32 +1345,69 @@ mod tests {
     #[test]
     fn ungroup_fails_for_nonexistent_group() {
         let mut project = project_with_two_tracks_two_clips_each();
-        assert_eq!(project.ungroup("does-not-exist"), Err(TimelineError::GroupNotFound("does-not-exist".to_string())));
+        assert_eq!(
+            project.ungroup("does-not-exist"),
+            Err(TimelineError::GroupNotFound("does-not-exist".to_string()))
+        );
     }
 
     #[test]
     fn group_members_lists_all_clips_across_tracks() {
         let mut project = project_with_two_tracks_two_clips_each();
         project
-            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .group_clips(
+                "g1",
+                &[
+                    ("video".to_string(), "v1".to_string()),
+                    ("audio".to_string(), "a1".to_string()),
+                ],
+            )
             .unwrap();
 
         let mut members = project.group_members("g1");
         members.sort();
-        assert_eq!(members, vec![("audio".to_string(), "a1".to_string()), ("video".to_string(), "v1".to_string())]);
+        assert_eq!(
+            members,
+            vec![
+                ("audio".to_string(), "a1".to_string()),
+                ("video".to_string(), "v1".to_string())
+            ]
+        );
     }
 
     #[test]
     fn move_group_shifts_all_members_by_delta_across_tracks() {
         let mut project = project_with_two_tracks_two_clips_each();
         project
-            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .group_clips(
+                "g1",
+                &[
+                    ("video".to_string(), "v1".to_string()),
+                    ("audio".to_string(), "a1".to_string()),
+                ],
+            )
             .unwrap();
 
         project.move_group("g1", 2_000).unwrap();
 
-        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
-        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
+        let v1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "video")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "v1")
+            .unwrap();
+        let a1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "audio")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "a1")
+            .unwrap();
         assert_eq!(v1.start_at, 2_000);
         assert_eq!(a1.start_at, 2_000);
         // group_id tetap melekat setelah dipindah.
@@ -1250,14 +1418,28 @@ mod tests {
     fn move_group_rejects_negative_resulting_position_and_changes_nothing() {
         let mut project = project_with_two_tracks_two_clips_each();
         project
-            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .group_clips(
+                "g1",
+                &[
+                    ("video".to_string(), "v1".to_string()),
+                    ("audio".to_string(), "a1".to_string()),
+                ],
+            )
             .unwrap();
 
         let result = project.move_group("g1", -5_000); // v1/a1 start_at=0, delta=-5000 -> negatif
         assert_eq!(result, Err(TimelineError::InvalidDuration));
 
         // Tidak ada yang berubah sama sekali.
-        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
+        let v1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "video")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "v1")
+            .unwrap();
         assert_eq!(v1.start_at, 0);
     }
 
@@ -1269,21 +1451,60 @@ mod tests {
         // termasuk a1 yang sendirinya tidak akan overlap di track audio.
         let mut project = project_with_two_tracks_two_clips_each();
         project
-            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .group_clips(
+                "g1",
+                &[
+                    ("video".to_string(), "v1".to_string()),
+                    ("audio".to_string(), "a1".to_string()),
+                ],
+            )
             .unwrap();
 
         let result = project.move_group("g1", 5_000);
-        assert!(matches!(result, Err(TimelineError::GroupMoveWouldOverlap { .. })));
+        assert!(matches!(
+            result,
+            Err(TimelineError::GroupMoveWouldOverlap { .. })
+        ));
 
         // Atomic: baik v1 MAUPUN a1 harus tetap di posisi semula (0), bukan
         // hanya v1 yang gagal sementara a1 sudah terlanjur pindah.
-        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
-        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
-        assert_eq!(v1.start_at, 0, "v1 harus tetap di posisi semula setelah move_group dibatalkan");
-        assert_eq!(a1.start_at, 0, "a1 (anggota grup lain yg sempat berhasil pindah) harus di-restore juga");
+        let v1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "video")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "v1")
+            .unwrap();
+        let a1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "audio")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "a1")
+            .unwrap();
+        assert_eq!(
+            v1.start_at, 0,
+            "v1 harus tetap di posisi semula setelah move_group dibatalkan"
+        );
+        assert_eq!(
+            a1.start_at, 0,
+            "a1 (anggota grup lain yg sempat berhasil pindah) harus di-restore juga"
+        );
 
         // Clip non-anggota (v2) juga tidak boleh berubah.
-        let v2 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v2").unwrap();
+        let v2 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "video")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "v2")
+            .unwrap();
         assert_eq!(v2.start_at, 5_000);
     }
 
@@ -1294,7 +1515,13 @@ mod tests {
         // saat dipindah bersama.
         let mut project = project_with_two_tracks_two_clips_each();
         project
-            .group_clips("g1", &[("video".to_string(), "v1".to_string()), ("audio".to_string(), "a1".to_string())])
+            .group_clips(
+                "g1",
+                &[
+                    ("video".to_string(), "v1".to_string()),
+                    ("audio".to_string(), "a1".to_string()),
+                ],
+            )
             .unwrap();
 
         // v1 dan a1 sama-sama start_at=0..1000 (sudah bertampalan secara
@@ -1303,8 +1530,24 @@ mod tests {
         let result = project.move_group("g1", 1_000);
         assert!(result.is_ok());
 
-        let v1 = project.tracks().iter().find(|t| t.id == "video").unwrap().clips().iter().find(|c| c.id == "v1").unwrap();
-        let a1 = project.tracks().iter().find(|t| t.id == "audio").unwrap().clips().iter().find(|c| c.id == "a1").unwrap();
+        let v1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "video")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "v1")
+            .unwrap();
+        let a1 = project
+            .tracks()
+            .iter()
+            .find(|t| t.id == "audio")
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id == "a1")
+            .unwrap();
         assert_eq!(v1.start_at, 1_000);
         assert_eq!(a1.start_at, 1_000);
     }
@@ -1312,14 +1555,19 @@ mod tests {
     #[test]
     fn move_group_fails_for_nonexistent_group() {
         let mut project = project_with_two_tracks_two_clips_each();
-        assert_eq!(project.move_group("does-not-exist", 1_000), Err(TimelineError::GroupNotFound("does-not-exist".to_string())));
+        assert_eq!(
+            project.move_group("does-not-exist", 1_000),
+            Err(TimelineError::GroupNotFound("does-not-exist".to_string()))
+        );
     }
 
     #[test]
     fn split_clip_produces_two_adjacent_clips_without_gap() {
         let mut project = Project::new("Test");
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "src1", 1_000, 4_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "src1", 1_000, 4_000).unwrap())
+            .unwrap();
         project.add_track(track);
 
         // Playhead absolut di 3_000 = posisi relatif 2_000 dari awal clip (start_at 1_000).
@@ -1363,18 +1611,24 @@ mod tests {
     fn split_clip_rejects_split_point_outside_clip_range() {
         let mut project = Project::new("Test");
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
-        track.add_clip(Clip::new("c1", "src1", 1_000, 4_000).unwrap()).unwrap();
+        track
+            .add_clip(Clip::new("c1", "src1", 1_000, 4_000).unwrap())
+            .unwrap();
         project.add_track(track);
 
         // Posisi absolut 1_000 = relatif 0 (persis di awal clip) -> ditolak.
         assert_eq!(
             project.split_clip("t1", "c1", 1_000, "c1-right"),
-            Err(TimelineError::SplitPointOutsideClip { clip_id: "c1".to_string() })
+            Err(TimelineError::SplitPointOutsideClip {
+                clip_id: "c1".to_string()
+            })
         );
         // Posisi absolut 5_000 = relatif 4_000 (persis di akhir clip) -> ditolak.
         assert_eq!(
             project.split_clip("t1", "c1", 5_000, "c1-right"),
-            Err(TimelineError::SplitPointOutsideClip { clip_id: "c1".to_string() })
+            Err(TimelineError::SplitPointOutsideClip {
+                clip_id: "c1".to_string()
+            })
         );
     }
 
@@ -1424,8 +1678,12 @@ mod tests {
         let mut track = Track::new("t1", TrackKind::Video, "Video 1");
         let mut clip = Clip::new("c1", "src1", 0, 4_000).unwrap();
         // Opacity fade dari 0.0 (t=0) ke 1.0 (t=2_000), lalu konstan 1.0 sampai akhir.
-        clip.transform.opacity.add_keyframe(Keyframe::new(0, 0.0, Easing::Linear));
-        clip.transform.opacity.add_keyframe(Keyframe::new(2_000, 1.0, Easing::Linear));
+        clip.transform
+            .opacity
+            .add_keyframe(Keyframe::new(0, 0.0, Easing::Linear));
+        clip.transform
+            .opacity
+            .add_keyframe(Keyframe::new(2_000, 1.0, Easing::Linear));
         track.add_clip(clip).unwrap();
         project.add_track(track);
 
@@ -1437,7 +1695,10 @@ mod tests {
         // Clip kanan harus mulai dengan opacity ~0.5 (nilai di titik potong),
         // bukan melompat balik ke 0.0 (nilai keyframe awal clip asli).
         let opacity_at_right_start = right.transform.opacity.value_at(0).unwrap();
-        assert!((opacity_at_right_start - 0.5).abs() < 1e-9, "opacity di awal clip kanan = {opacity_at_right_start}, diharapkan ~0.5");
+        assert!(
+            (opacity_at_right_start - 0.5).abs() < 1e-9,
+            "opacity di awal clip kanan = {opacity_at_right_start}, diharapkan ~0.5"
+        );
     }
 
     #[test]
@@ -1454,8 +1715,10 @@ mod tests {
         let mut track = Track::new("t1", TrackKind::Audio, "Audio 1");
         let mut clip = Clip::new("c1", "src1", 0, 4_000).unwrap();
         // Fade-out volume: konstan 1.0 sampai t=2_000, lalu turun ke 0.0 di t=4_000.
-        clip.volume.add_keyframe(Keyframe::new(2_000, 1.0, Easing::Linear));
-        clip.volume.add_keyframe(Keyframe::new(4_000, 0.0, Easing::Linear));
+        clip.volume
+            .add_keyframe(Keyframe::new(2_000, 1.0, Easing::Linear));
+        clip.volume
+            .add_keyframe(Keyframe::new(4_000, 0.0, Easing::Linear));
         track.add_clip(clip).unwrap();
         project.add_track(track);
 
@@ -1465,6 +1728,9 @@ mod tests {
         let clips = project.tracks()[0].clips();
         let right = clips.iter().find(|c| c.id == "c1-right").unwrap();
         let volume_at_right_start = right.volume.value_at(0).unwrap();
-        assert!((volume_at_right_start - 0.5).abs() < 1e-9, "volume di awal clip kanan = {volume_at_right_start}, diharapkan ~0.5");
+        assert!(
+            (volume_at_right_start - 0.5).abs() < 1e-9,
+            "volume di awal clip kanan = {volume_at_right_start}, diharapkan ~0.5"
+        );
     }
 }
