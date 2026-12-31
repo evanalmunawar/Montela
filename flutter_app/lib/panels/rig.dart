@@ -2,7 +2,6 @@
 import 'package:flutter/material.dart';
 
 import '../controller.dart';
-import '../project.dart';
 import '../widgets.dart';
 
 /// Pilih null yang diikuti klip terpilih.
