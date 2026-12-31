@@ -119,6 +119,26 @@ fn interpolate(keys: &[MotionKey], base: Pose, at: i64) -> Pose {
     }
 }
 
+/// Ubah posisi dasar dan semua penanda lewat `map`.
+pub fn map_poses(clip: &mut Clip, map: impl Fn(Pose) -> Pose) {
+    let keyed = keys(clip);
+    set_base(clip, map(base_pose(clip)));
+    let Some(list) = clip.extra.get_mut("ui_keys").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for (entry, key) in list.iter_mut().zip(keyed) {
+        let pose = map(key.pose);
+        for (name, value) in [
+            ("x", pose.x),
+            ("y", pose.y),
+            ("scale", pose.scale),
+            ("rotation", pose.rotation),
+        ] {
+            entry[name] = value.into();
+        }
+    }
+}
+
 /// Posisi klip pada `offset` dari awalnya.
 pub fn pose_at(clip: &Clip, offset: i64) -> Pose {
     interpolate(&keys(clip), base_pose(clip), offset)

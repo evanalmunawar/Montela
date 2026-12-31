@@ -229,3 +229,83 @@ fn sound_freeze_and_mp3() {
     assert!(std::fs::metadata(path).unwrap().len() > 1000);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn null_and_camera() {
+    let dir = folder("kamera");
+    let mut app = App::default();
+    call(
+        &mut app,
+        json!({"cmd": "create", "root": dir, "name": "K", "width": 1080, "height": 1080}),
+    );
+    let add = |app: &mut App, data: Value| {
+        let reply = call(app, json!({"cmd": "add_layer", "at": 0, "data": data}));
+        reply["selected"].as_str().unwrap().to_string()
+    };
+    let square = add(
+        &mut app,
+        json!({"shape": {"path": "M 0 0 L 100 0 L 100 100 L 0 100 Z", "size": 0.5,
+            "stretch": 1.0, "fill": [255, 0, 0, 255]}}),
+    );
+    let anchor = add(&mut app, json!({"rig": "Null"}));
+    let other = add(&mut app, json!({"rig": "Null"}));
+    // Frame preview 270 px; persegi mengisi 67..202.
+    let red = |app: &mut App, x: u32| {
+        let frame = app.render(100_000, 270).unwrap();
+        let at = ((frame.height / 2 * frame.width + x) * 4) as usize;
+        frame.rgba[at] > 200
+    };
+    let pose = |app: &mut App, id: &str, x: f64, scale: f64, y: f64| {
+        call(
+            app,
+            json!({"cmd": "set_pose", "id": id, "at": 100_000, "x": x, "y": y,
+                "scale": scale, "rotation": 0.0, "opacity": 1.0, "now": 0}),
+        )
+    };
+
+    // Menautkan tidak membuat klip melompat.
+    let link = json!({"cmd": "parent", "ids": [square], "parent": anchor, "at": 100_000});
+    let reply = call(&mut app, link.clone());
+    assert_eq!(find(&reply, &square)["data"]["parent"], anchor.as_str());
+    assert!(red(&mut app, 135) && !red(&mut app, 230));
+
+    // Null digeser 400 px (100 px di preview): pengikut ikut.
+    pose(&mut app, &anchor, 400.0, 1.0, 0.0);
+    assert!(!red(&mut app, 135) && red(&mut app, 230));
+    let world = call(
+        &mut app,
+        json!({"cmd": "pose_at", "id": square, "at": 100_000}),
+    );
+    let x = world["pose"]["x"].as_f64().unwrap();
+    assert!((world["pose"]["world"]["x"].as_f64().unwrap() - x - 400.0).abs() < 1e-6);
+
+    // Melepas tautan: klip tetap di tempatnya.
+    let reply = call(
+        &mut app,
+        json!({"cmd": "parent", "ids": [square], "at": 100_000}),
+    );
+    assert!(find(&reply, &square)["data"]["parent"].is_null());
+    assert!(!red(&mut app, 135) && red(&mut app, 230));
+
+    // Tautan melingkar ditolak.
+    call(
+        &mut app,
+        json!({"cmd": "parent", "ids": [anchor], "parent": other, "at": 0}),
+    );
+    let reply =
+        app.call(&json!({"cmd": "parent", "ids": [other], "parent": anchor, "at": 0}).to_string());
+    assert!(reply.contains("melingkar"), "{reply}");
+
+    // Kamera zoom 2x di tengah: persegi memenuhi layar; klip terkunci tidak ikut.
+    call(&mut app, json!({"cmd": "parent", "ids": [square], "at": 0}));
+    pose(&mut app, &square, 0.0, 1.0, 0.0);
+    let camera = add(&mut app, json!({"rig": "Camera"}));
+    assert!(!red(&mut app, 20));
+    pose(&mut app, &camera, -540.0, 2.0, -540.0);
+    assert!(red(&mut app, 20));
+    call(
+        &mut app,
+        json!({"cmd": "patch", "ids": [square], "set": {"ignore_camera": true}}),
+    );
+    assert!(!red(&mut app, 20) && red(&mut app, 135));
+}

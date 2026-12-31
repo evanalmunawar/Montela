@@ -132,6 +132,54 @@ impl Editor {
         });
     }
 
+    /// Tautkan klip ke null `parent`, dengan `bind` = posisi null saat ini
+    /// supaya klip tidak melompat. `parent` None melepas tautan; `keep`
+    /// menerapkan gerak warisan ke klip itu sendiri supaya tetap di tempat.
+    pub fn set_parent(
+        &mut self,
+        ids: &[&str],
+        parent: Option<(&str, Value)>,
+        keep: impl Fn(&mut Clip),
+    ) -> Result<(), String> {
+        if let Some((parent, _)) = &parent {
+            let doc = self.document();
+            let target = doc.clip(parent).ok_or("Induk tidak ditemukan")?;
+            if target.extra.get("rig").and_then(Value::as_str) != Some("Null") {
+                return Err("Induk harus null object".into());
+            }
+            // Null tidak boleh mengikuti turunannya sendiri.
+            let mut next = Some(parent.to_string());
+            for _ in 0..=doc.tracks.iter().map(|t| t.clips.len()).sum::<usize>() {
+                let Some(id) = next else { break };
+                if ids.contains(&id.as_str()) {
+                    return Err("Tautan akan melingkar".into());
+                }
+                next = doc
+                    .clip(&id)
+                    .and_then(|c| c.extra.get("parent")?.as_str().map(String::from));
+            }
+        }
+        self.change(None, |tracks| {
+            for track in tracks {
+                let audio = track.is_audio();
+                for clip in &mut track.clips {
+                    if audio || !ids.contains(&clip.id.as_str()) {
+                        continue;
+                    }
+                    if clip.extra.remove("parent").is_some() {
+                        keep(clip);
+                        clip.extra.remove("parent_bind");
+                    }
+                    if let Some((parent, bind)) = &parent {
+                        clip.extra.insert("parent".into(), (*parent).into());
+                        clip.extra.insert("parent_bind".into(), bind.clone());
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
     /// Klip teks atau bentuk di `start`, pada baris sejenis yang kosong di situ.
     pub fn add_layer(
         &mut self,
@@ -139,7 +187,9 @@ impl Editor {
         duration: i64,
         extra: Map<String, Value>,
     ) -> Option<String> {
-        let (source, kind, name, row_kind) = if extra.contains_key("text") {
+        let (source, kind, name, row_kind) = if extra.contains_key("rig") {
+            ("rig", "Video", "Null & kamera", "Rig")
+        } else if extra.contains_key("text") {
             ("text", "Text", "Teks", "Text")
         } else if extra.contains_key("shape") {
             ("shape", "Video", "Bentuk", "Shape")

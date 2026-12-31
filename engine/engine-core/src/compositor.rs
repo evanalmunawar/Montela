@@ -153,10 +153,22 @@ impl Compositor {
             let Some(clip) = active_clip_at(track.clips(), position) else {
                 continue;
             };
+            if clip.rig.is_some() {
+                continue;
+            }
+            // Induk dan kamera dihitung pada waktu sekarang, juga untuk frame
+            // beku klip sebelumnya saat transisi.
+            let full = (self.full_size.width as f64, self.full_size.height as f64);
 
             let relative_time = clip.relative_time(position);
-            let (mut transformed, resolved, anchor_offset) =
-                render_clip_frame(clip, position, self.full_size, self.preview_scale, resolver)?;
+            let (mut transformed, resolved, anchor_offset) = render_clip_frame(
+                clip,
+                position,
+                self.full_size,
+                self.preview_scale,
+                crate::rig::inherited(project, clip, position, full),
+                resolver,
+            )?;
 
             // Transisi MASUK: selama `duration` pertama clip ini. Clip
             // sebelumnya digambar beku pada frame terakhirnya, jadi clip
@@ -187,6 +199,7 @@ impl Compositor {
                             previous.end_at().saturating_sub(1).max(previous.start_at),
                             self.full_size,
                             self.preview_scale,
+                            crate::rig::inherited(project, previous, position, full),
                             resolver,
                         )?;
                         match transition {
@@ -288,6 +301,7 @@ fn render_clip_frame(
     position: TimeUs,
     output_size: Dimensions,
     preview_scale: f64,
+    inherited: crate::rig::Place,
     resolver: &mut dyn SourceResolver,
 ) -> Result<(Frame, ResolvedTransform, AnchorOffset), CompositeError> {
     // Clip teks (`clip.text: Some(..)`) dirender langsung dari
@@ -301,7 +315,9 @@ fn render_clip_frame(
     // Preview: video boleh langsung dikecilkan saat decode. Tidak dipakai
     // kalau ada mask/efek, karena keduanya dihitung dalam pixel source.
     let wanted_scale = if preview_scale != 1.0 && clip.mask.is_none() {
-        resolve_transform(&clip.transform, clip.relative_time(position)).scale * preview_scale
+        resolve_transform(&clip.transform, clip.relative_time(position)).scale
+            * inherited.scale
+            * preview_scale
     } else {
         1.0
     };
@@ -420,12 +436,43 @@ fn render_clip_frame(
     }
 
     let mut resolved = resolve_transform(&clip.transform, relative_time);
+    let mut center_pivot = clip.transform.center_pivot;
+    if inherited != crate::rig::Place::IDENTITY {
+        // Pusat klip (sebelum pengecilan decoder) dipindah oleh induk/kamera,
+        // lalu klip diletakkan berporos di pusat barunya.
+        let size = (
+            with_effects.dimensions.width as f64 / decoded_scale,
+            with_effects.dimensions.height as f64 / decoded_scale,
+        );
+        if center_pivot {
+            resolved.anchor_x = 0.5;
+            resolved.anchor_y = 0.5;
+            resolved.position_x += size.0 * resolved.scale / 2.0;
+            resolved.position_y += size.1 * resolved.scale / 2.0;
+        }
+        let turn = crate::rig::Place {
+            x: resolved.position_x,
+            y: resolved.position_y,
+            scale: 1.0,
+            rotation: resolved.rotation,
+        };
+        let center = turn.apply((
+            (0.5 - resolved.anchor_x) * size.0 * resolved.scale,
+            (0.5 - resolved.anchor_y) * size.1 * resolved.scale,
+        ));
+        (resolved.position_x, resolved.position_y) = inherited.apply(center);
+        resolved.scale *= inherited.scale;
+        resolved.rotation += inherited.rotation;
+        resolved.anchor_x = 0.5;
+        resolved.anchor_y = 0.5;
+        center_pivot = false;
+    }
     resolved.position_x *= preview_scale;
     resolved.position_y *= preview_scale;
     resolved.scale *= preview_scale;
     // Bagian yang sudah dikecilkan decoder tidak dikecilkan lagi.
     resolved.scale /= decoded_scale;
-    if clip.transform.center_pivot {
+    if center_pivot {
         // Pusat frame yang sudah di-scale jadi titik putar; posisinya digeser
         // setengah ukuran supaya `position_x/y` tetap berarti pojok kiri-atas.
         resolved.anchor_x = 0.5;

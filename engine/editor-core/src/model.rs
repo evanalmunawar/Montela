@@ -58,9 +58,13 @@ impl Track {
         self.kind == AUDIO
     }
 
-    /// Baris bentuk punya jenis sendiri di UI walau di engine tergolong Video.
+    /// Baris bentuk dan null/kamera punya jenis sendiri di UI walau di engine
+    /// tergolong Video.
     pub(crate) fn row_kind(&self) -> &str {
-        if !self.clips.is_empty() && self.clips.iter().all(|c| c.extra.contains_key("shape")) {
+        if !self.clips.is_empty() && self.clips.iter().all(|c| c.extra.contains_key("rig")) {
+            "Rig"
+        } else if !self.clips.is_empty() && self.clips.iter().all(|c| c.extra.contains_key("shape"))
+        {
             "Shape"
         } else {
             &self.kind

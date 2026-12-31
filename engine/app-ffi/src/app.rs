@@ -5,16 +5,35 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use montela_editor_core::{
-    display_tracks, pose_at, Clip, Document, Editor, Pose, Track, STYLE_PARTS,
+    display_tracks, map_poses, pose_at, Clip, Document, Editor, Pose, Track, STYLE_PARTS,
 };
 use montela_engine_core::compositor::Compositor;
 use montela_engine_core::media::image::ImageDecoder;
 use montela_engine_core::media::{Dimensions, FrameDecoder, MediaMetadata, SourceRegistry};
+use montela_engine_core::rig;
 use montela_engine_core::timeline::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::sound::Snapshot;
+
+/// Posisi klip (`x`, `y` = pojok kiri-atas frame berukuran `size`) sesudah
+/// transform turunan.
+fn moved(pose: Pose, size: (f64, f64), over: rig::Place) -> Pose {
+    let center = (
+        pose.x + size.0 * pose.scale / 2.0,
+        pose.y + size.1 * pose.scale / 2.0,
+    );
+    let (x, y) = over.apply(center);
+    let scale = pose.scale * over.scale;
+    Pose {
+        x: x - size.0 * scale / 2.0,
+        y: y - size.1 * scale / 2.0,
+        scale,
+        rotation: pose.rotation + over.rotation,
+        opacity: pose.opacity,
+    }
+}
 
 const IMAGE_US: i64 = 5_000_000;
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
@@ -146,6 +165,13 @@ pub enum Command {
     /// Posisi klip pada waktu `at` (tidak mengubah apa-apa).
     PoseAt {
         id: String,
+        at: i64,
+    },
+    /// Tautkan klip ke null object; `parent` kosong = lepas tautan.
+    Parent {
+        ids: Vec<String>,
+        #[serde(default)]
+        parent: Option<String>,
         at: i64,
     },
     SetPose {
@@ -357,7 +383,10 @@ impl OpenProject {
     /// Ukuran frame klip pada skala 1 (dipakai animasi yang membesar dari tengah).
     fn frame_of(&self, clip: &Clip) -> (f64, f64) {
         let canvas = (self.output.width as f64, self.output.height as f64);
-        if clip.extra.contains_key("text") || clip.extra.contains_key("shape") {
+        if ["text", "shape", "rig"]
+            .iter()
+            .any(|k| clip.extra.contains_key(*k))
+        {
             return canvas;
         }
         let Some(media) = self
@@ -566,16 +595,61 @@ impl OpenProject {
             .ok_or("klip tidak ditemukan")?;
         let pose = pose_at(clip, (at - clip.start_at).clamp(0, clip.duration));
         let (width, height) = self.frame_of(clip);
+        // Posisi di layar setelah induk dan kamera, untuk menggeser lewat preview.
+        let project = self.preview_project()?;
+        let canvas = (self.output.width as f64, self.output.height as f64);
+        let over = project
+            .tracks()
+            .iter()
+            .flat_map(|t| t.clips())
+            .find(|c| c.id == id)
+            .map_or(rig::Place::IDENTITY, |c| {
+                rig::inherited(&project, c, at, canvas)
+            });
+        let world = moved(pose, (width, height), over);
         Ok(json!({
             "x": pose.x, "y": pose.y, "scale": pose.scale,
             "rotation": pose.rotation, "opacity": pose.opacity,
             "width": width, "height": height,
+            "world": {"x": world.x, "y": world.y, "scale": world.scale, "rotation": world.rotation},
+            "over": {"scale": over.scale, "rotation": over.rotation},
         }))
+    }
+
+    fn set_parent(&mut self, ids: &[&str], parent: Option<&str>, at: i64) -> Result<(), String> {
+        let project = self.preview_project()?;
+        let canvas = (self.output.width as f64, self.output.height as f64);
+        // Posisi null saat ini jadi titik acuan supaya klip tidak melompat.
+        let bind = match parent {
+            Some(id) => {
+                let place = rig::world(&project, id, at, canvas).ok_or("Induk tidak ditemukan")?;
+                Some((id, serde_json::to_value(place).map_err(text)?))
+            }
+            None => None,
+        };
+        // Saat tautan lama dilepas, geraknya diterapkan ke klip itu sendiri.
+        let kept: Vec<(String, rig::Place, (f64, f64))> = ids
+            .iter()
+            .filter_map(|&id| {
+                let clip = self.editor.document().clip(id)?;
+                let over = rig::followed(&project, id, at, canvas);
+                Some((id.to_string(), over, self.frame_of(clip)))
+            })
+            .collect();
+        self.editor.set_parent(ids, bind, |clip| {
+            if let Some((_, over, size)) = kept.iter().find(|k| k.0 == clip.id) {
+                if *over != rig::Place::IDENTITY {
+                    map_poses(clip, |pose| moved(pose, *size, *over));
+                }
+            }
+        })
     }
 
     fn state(&self) -> Value {
         let doc = self.editor.document();
         // Urutan layar: baris paling depan di atas, lalu baris suara.
+        // Null diberi nomor supaya bisa dibedakan saat memilih induk.
+        let mut nulls = 0;
         let tracks: Vec<Value> = display_tracks(&doc.tracks)
             .into_iter()
             .map(|track| {
@@ -584,7 +658,13 @@ impl OpenProject {
                     .iter()
                     .map(|clip| {
                         let media = self.media(&clip.source_id);
-                        let (kind, label) = if let Some(t) = clip.extra.get("text") {
+                        let rig = clip.extra.get("rig").and_then(Value::as_str);
+                        let (kind, label) = if rig == Some("Camera") {
+                            ("camera", "Kamera".to_string())
+                        } else if rig.is_some() {
+                            nulls += 1;
+                            ("null", format!("Null {nulls}"))
+                        } else if let Some(t) = clip.extra.get("text") {
                             ("text", t["content"].as_str().unwrap_or("Teks").to_string())
                         } else if clip.extra.contains_key("shape") {
                             ("shape", "Bentuk".to_string())
@@ -731,7 +811,21 @@ impl OpenProject {
                 self.editor.set_key_curve(&id, offset, &curve);
                 Some(id)
             }
-            Command::AddLayer { at, duration, data } => {
+            Command::Parent { ids, parent, at } => {
+                self.set_parent(&refs(&ids), parent.as_deref(), at)?;
+                None
+            }
+            Command::AddLayer {
+                at,
+                duration,
+                mut data,
+            } => {
+                if data.contains_key("rig") {
+                    // Posisi dasar dicatat supaya transform ikut ditulis.
+                    for (key, value) in [("ui_x", 0.0), ("ui_y", 0.0), ("ui_scale", 1.0)] {
+                        data.entry(key).or_insert(value.into());
+                    }
+                }
                 self.editor
                     .add_layer(at, duration.unwrap_or(LAYER_US), data)
             }

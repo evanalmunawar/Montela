@@ -8,6 +8,7 @@ import 'drawing.dart';
 import 'export_dialog.dart';
 import 'panels/clip.dart';
 import 'panels/motion.dart';
+import 'panels/rig.dart';
 import 'panels/style.dart';
 import 'panels/text.dart';
 import 'preview.dart';
@@ -37,6 +38,9 @@ class _EditorPageState extends State<EditorPage> {
   String? _panel;
   String? _panelClip;
   Drawing? _drawing;
+
+  /// Posisi lokal klip yang titiknya sedang diedit (tanpa induk dan kamera).
+  Json? _local;
   ValueChanged<int>? _pick;
 
   @override
@@ -118,7 +122,7 @@ class _EditorPageState extends State<EditorPage> {
           'data': {'shape': shape, 'ui_x': offset.dx, 'ui_y': offset.dy, 'ui_scale': 1.0},
         });
       } else {
-        _editor.patch({'shape': shape, ..._moved(clip, drawing.pose!, offset)}, ids: [clip.id]);
+        _editor.patch({'shape': shape, ..._moved(clip, _local!, offset)}, ids: [clip.id]);
       }
     }
     setState(() => _drawing = null);
@@ -169,6 +173,10 @@ class _EditorPageState extends State<EditorPage> {
       case 'paste':
         if (_editor.clipboard == 0) return _showError('Belum ada yang disalin');
         _editor.run({'cmd': 'paste', 'at': _editor.playhead});
+      case 'null':
+        addRig(_editor, 'Null');
+      case 'camera':
+        addRig(_editor, 'Camera');
       case 'background':
         chooseBackground(context, _editor);
       case 'more':
@@ -195,7 +203,8 @@ class _EditorPageState extends State<EditorPage> {
       case 'points':
         if (!_editor.inside) return _showError('Geser playhead ke dalam klip dulu');
         final pose = poseAt(_editor, clip);
-        final drawing = pose == null ? null : Drawing.edit(_editor, clip, pose);
+        final drawing = pose == null ? null : Drawing.edit(_editor, clip, pose['world'] as Json);
+        _local = pose;
         if (drawing == null) return _showError('Titik bentuk ini tidak bisa diedit');
         _editor.run({'cmd': 'hide', 'id': clip.id});
         _startDrawing(drawing);
@@ -222,6 +231,7 @@ class _EditorPageState extends State<EditorPage> {
         'transition' => TransitionPanel(_editor, clip),
         'frame' => FramePanel(_editor, clip),
         'motion' => MotionPanel(_editor, clip),
+        'parent' => ParentPanel(_editor),
         'blend' => BlendPanel(_editor, clip),
         'anim' => AnimPanel(_editor, clip),
         'text' when clip.text != null => TextPanel(_editor, clip),
@@ -238,6 +248,13 @@ class _EditorPageState extends State<EditorPage> {
       return Row(children: [
         IconButton(onPressed: _editor.endMulti, icon: const Icon(Icons.close)),
         Expanded(child: Text('${ids.length} dipilih')),
+        IconButton(
+          tooltip: 'Induk',
+          icon: const Icon(Icons.account_tree),
+          onPressed: ids.isEmpty
+              ? null
+              : () => showModalBottomSheet<void>(context: context, builder: (_) => SafeArea(child: ParentPanel(_editor))),
+        ),
         for (final (tool, icon, label) in const [
           ('more', Icons.more_horiz, 'Menu'),
           ('duplicate', Icons.control_point_duplicate, 'Duplikat'),

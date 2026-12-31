@@ -253,6 +253,12 @@ impl Document {
                 .map(|t| Track {
                     id: format!("{}-suara", t.id),
                     kind: AUDIO.into(),
+                    clips: t
+                        .clips
+                        .iter()
+                        .filter(|c| !c.extra.contains_key("rig"))
+                        .cloned()
+                        .collect(),
                     ..t.clone()
                 })
                 .collect();

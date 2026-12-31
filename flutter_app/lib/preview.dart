@@ -50,11 +50,26 @@ class _PreviewState extends State<Preview> {
     double value(String key) => (from[key] as num).toDouble();
     final width = value('width'), height = value('height'), scale = value('scale');
     final next = max(0.02, scale * factor);
+    // Geseran layar dibawa balik melewati induk/kamera yang memengaruhi klip.
+    final over = from['over'] as Json?;
+    double inherited(String key, double fallback) => (over?[key] as num?)?.toDouble() ?? fallback;
+    Offset turned(Offset o, double degrees) {
+      final a = degrees * pi / 180;
+      return Offset(o.dx * cos(a) - o.dy * sin(a), o.dx * sin(a) + o.dy * cos(a));
+    }
+
+    var move = turned(delta, -inherited('rotation', 0)) / max(inherited('scale', 1), 0.001);
+    var spin = turn * 180 / pi;
+    // Kamera: menggeser gambar berarti kamera bergerak berlawanan arah.
+    if (clip.kind == 'camera') {
+      move = -turned(move, value('rotation')) / scale;
+      spin = -spin;
+    }
     setPose(_editor, clip, from, {
-      'x': value('x') + delta.dx - (next - scale) * width / 2,
-      'y': value('y') + delta.dy - (next - scale) * height / 2,
+      'x': value('x') + move.dx - (next - scale) * width / 2,
+      'y': value('y') + move.dy - (next - scale) * height / 2,
       'scale': next,
-      'rotation': value('rotation') + turn * 180 / pi,
+      'rotation': value('rotation') + spin,
     }, gesture);
   }
 

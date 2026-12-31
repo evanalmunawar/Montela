@@ -31,6 +31,7 @@ const Map<String, (String, IconData)> tools = {
   'transition': ('Transisi', Icons.compare),
   'frame': ('Bingkai', Icons.crop_rotate),
   'chroma': ('Chroma', Icons.colorize),
+  'parent': ('Induk', Icons.account_tree),
   'detach': ('Lepas suara', Icons.call_split),
   'freeze': ('Bekukan', Icons.ac_unit),
   'duplicate': ('Duplikat', Icons.control_point_duplicate),
@@ -42,11 +43,12 @@ List<String> toolsFor(ClipView clip, int playhead) {
   final video = clip.kind == 'video' && clip.visual;
   final under = clip.start < playhead && playhead < clip.end;
   return [
-    if (under) ...['split', 'cut_left', 'cut_right'],
+    if (under && !clip.rig) ...['split', 'cut_left', 'cut_right'],
     if (clip.text != null) 'text',
     if (clip.shape != null) ...['shape', 'stroke', 'points'],
     if (clip.timed) ...['speed', 'volume'],
-    if (clip.visual) ...['motion', 'anim', 'fill', 'style', 'effects', 'blend', 'transition'],
+    if (clip.visual) ...['motion', 'parent'],
+    if (clip.visual && !clip.rig) ...['anim', 'fill', 'style', 'effects', 'blend', 'transition'],
     if (clip.media) ...['frame', 'chroma'],
     if (video) ...['detach', 'freeze'],
     'duplicate',
@@ -90,6 +92,8 @@ const Map<String, (String, IconData)> addTools = {
   'addshape': ('Bentuk', Icons.category),
   'freehand': ('Gambar', Icons.brush),
   'pen': ('Pen', Icons.gesture),
+  'null': ('Null', Icons.control_camera),
+  'camera': ('Kamera', Icons.videocam),
   'paste': ('Tempel', Icons.content_paste),
   'background': ('Latar', Icons.wallpaper),
   'more': ('Lainnya', Icons.more_horiz),
@@ -148,6 +152,17 @@ Future<void> addShape(BuildContext context, EditorController editor) async {
   final shape = await pickShape(context);
   if (shape == null) return;
   editor.run({'cmd': 'add_layer', 'at': editor.playhead, 'data': {'shape': shape}});
+}
+
+/// Null atau kamera dari awal sepanjang proyek (minimal 5 detik).
+void addRig(EditorController editor, String rig) {
+  final length = editor.project.duration;
+  editor.run({
+    'cmd': 'add_layer',
+    'at': 0,
+    'duration': length > 5000000 ? length : 5000000,
+    'data': {'rig': rig},
+  });
 }
 
 Future<void> record(EditorController editor) async {

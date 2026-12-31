@@ -388,6 +388,18 @@ pub struct Clip {
     /// Isi warna/gradasi.
     #[serde(default)]
     pub fill: Option<crate::fill::Fill>,
+    /// Klip pembantu (null object atau kamera): tidak digambar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<crate::rig::Rig>,
+    /// ID klip null yang diikuti.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Id>,
+    /// Posisi induk saat ditautkan, supaya klip tidak melompat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_bind: Option<crate::rig::Place>,
+    /// Tetap di layar walau ada kamera (judul, watermark).
+    #[serde(default)]
+    pub ignore_camera: bool,
     pub id: Id,
     /// ID ke source media (file video/audio) yang direferensikan clip ini.
     pub source_id: Id,
@@ -544,6 +556,10 @@ impl Clip {
             chroma: None,
             style: None,
             fill: None,
+            rig: None,
+            parent: None,
+            parent_bind: None,
+            ignore_camera: false,
             id: id.into(),
             source_id: source_id.into(),
             start_at,

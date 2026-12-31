@@ -143,6 +143,8 @@ class _TimelineState extends State<Timeline> {
       'text' => colors.secondaryContainer,
       'audio' => Colors.teal.shade900,
       'shape' => Colors.brown.shade700,
+      'null' => Colors.blueGrey.shade700,
+      'camera' => Colors.indigo.shade700,
       _ => colors.primaryContainer,
     };
     return Positioned(

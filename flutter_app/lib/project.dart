@@ -32,8 +32,11 @@ class ClipView {
   Json? get text => data['text'] as Json?;
   Json? get shape => data['shape'] as Json?;
 
+  /// Null object atau kamera: tidak digambar.
+  bool get rig => kind == 'null' || kind == 'camera';
+
   /// Video atau gambar dari file (bisa dibingkai dan chroma key).
-  bool get media => !audio && text == null && shape == null;
+  bool get media => !audio && text == null && shape == null && !rig;
 
   /// Punya waktu sendiri (kecepatan dan suara berlaku).
   bool get timed => kind == 'video' || kind == 'audio';

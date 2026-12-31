@@ -23,7 +23,7 @@ pub use layout::{
     snap_delta,
 };
 pub use model::{Clip, Document, Track};
-pub use motion::{pose_at, Canvas, Pose};
+pub use motion::{map_poses, pose_at, Canvas, Pose};
 pub use ops::STYLE_PARTS;
 
 #[cfg(test)]

@@ -214,6 +214,10 @@ impl Editor {
 
     /// Belah jadi dua di `at`; mengembalikan id bagian kanan.
     pub fn split(&mut self, id: &str, at: i64) -> Option<String> {
+        // Pengikut menunjuk satu klip null, jadi klip pembantu tidak dipotong.
+        if self.doc.clip(id)?.extra.contains_key("rig") {
+            return None;
+        }
         self.cut(id, at, false, |clip, offset| {
             let (left, right) = halves(clip, offset);
             vec![left, right]
@@ -454,7 +458,7 @@ impl Editor {
                     .map(|clip| {
                         let mut copy = clip.clone();
                         copy.id = new_id("clip");
-                        for kind in ["text", "shape"] {
+                        for kind in ["text", "shape", "rig"] {
                             if copy.extra.contains_key(kind) {
                                 copy.source_id = format!("{kind}:{}", copy.id);
                             }

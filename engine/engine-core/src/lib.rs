@@ -29,6 +29,7 @@ pub mod media;
 // bytes in-memory).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod project_file;
+pub mod rig;
 pub mod timeline;
 pub mod transition;
 pub mod wasm_api;

@@ -112,3 +112,17 @@ Semua fitur aplikasi lama dipindah ke `flutter_app/`. Format data klip (`ui_*`)
 dibuat sama, dan logika editing ada di Rust (`editor-core`, `app-ffi`) supaya UI
 hanya mengirim perintah JSON. Updater belum dipindah karena ID aplikasi Flutter
 masih berbeda; menyusul saat aplikasi lama digantikan.
+
+## Null object dan kamera
+
+Klip pembantu (`rig: "Null" | "Camera"`) tidak digambar. Transform induk dan
+kamera disusun saat render (`engine-core/src/rig.rs`), bukan dipanggang ke
+keyframe klip, jadi animasi induk tetap bisa diubah belakangan.
+
+- Menautkan menyimpan posisi induk saat itu (`parent_bind`) sehingga klip tidak
+  melompat; melepas tautan menerapkan gerak warisan ke klip.
+- Induk hanya boleh null. Null berlaku sepanjang proyek; kamera hanya selama
+  klipnya, dan yang paling atas yang dipakai.
+- Kamera memengaruhi semua lapisan kecuali yang ditandai `ignore_camera`; latar
+  polos tidak ikut bergerak. Zoom dibatasi 0.1x sampai 5x demi memori.
+- Klip null/kamera tidak bisa dipotong karena pengikut menunjuk satu klip.

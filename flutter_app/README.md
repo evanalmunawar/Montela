@@ -19,3 +19,4 @@ menyertakan x264 mengikuti lisensi GPL.
 - `editor_page.dart`, `dock.dart`, `timeline.dart`, `preview.dart`: layar editor.
 - `panels/`: panel per alat. Panel menulis properti klip lewat perintah `patch`.
 - `core.dart`: jembatan FFI ke engine Rust (`engine/app-ffi`).
+- `panels/rig.dart`: induk (null object) dan "abaikan kamera".

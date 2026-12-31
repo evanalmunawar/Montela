@@ -110,7 +110,7 @@ class MotionPanel extends StatelessWidget {
       PanelSlider('Kiri-kanan', centerX, -outW, outW, (v, g) => set({'x': v + outW / 2 - width * scale / 2}, g)),
       PanelSlider('Atas-bawah', centerY, -outH, outH, (v, g) => set({'y': v + outH / 2 - height * scale / 2}, g)),
       PanelSlider(
-        'Ukuran',
+        clip.kind == 'camera' ? 'Zoom' : 'Ukuran',
         scale,
         0.02,
         4,
