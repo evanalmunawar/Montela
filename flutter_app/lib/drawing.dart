@@ -71,8 +71,8 @@ class Drawing extends ChangeNotifier {
   final view = TransformationController();
   double get zoom => view.value.getMaxScaleOnAxis();
 
-  bool get filled => clip != null ? clip!.shape?['fill'] != null : pen && closed && nodes.length > 2;
-  bool get stroked => clip != null ? clip!.shape?['stroke'] != null : !filled;
+  bool get filled => clip != null ? clip!.shape!['fill'] != null : pen && closed && nodes.length > 2;
+  bool get stroked => clip != null ? clip!.shape!['stroke'] != null : !filled;
 
   double get side => min(width, height);
   Offset get center => Offset(width / 2, height / 2);
