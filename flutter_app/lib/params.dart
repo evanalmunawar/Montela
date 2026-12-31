@@ -1,6 +1,10 @@
 // Kurva dan parameter berpenanda `{value, keys}`, rumusnya sama dengan `curve.rs`.
 import 'dart:math';
 
+import 'project.dart';
+
+export 'project.dart' show Json;
+
 /// Penanda sedekat ini dianggap di posisi yang sama (mikrodetik).
 const int keySnap = 50000;
 
@@ -15,16 +19,16 @@ const curveNames = {
   'CUSTOM': 'Atur sendiri',
 };
 
-class Curve {
-  const Curve(this.name, [this.handles = const [0.33, 0.33, 0.67, 0.67], this.reversed = false]);
+class KeyEase {
+  const KeyEase(this.name, [this.handles = const [0.33, 0.33, 0.67, 0.67], this.reversed = false]);
 
   /// Format teks `NAMA[:x1,y1,x2,y2][!]`.
-  factory Curve.parse(String text) {
+  factory KeyEase.parse(String text) {
     final reversed = text.endsWith('!');
     final parts = (reversed ? text.substring(0, text.length - 1) : text).split(':');
     final values = parts.length > 1 ? parts[1].split(',').map(double.tryParse).whereType<double>().toList() : <double>[];
     final name = curveNames.containsKey(parts[0]) ? parts[0] : 'LINEAR';
-    return values.length == 4 ? Curve(name, values, reversed) : Curve(name, const [0.33, 0.33, 0.67, 0.67], reversed);
+    return values.length == 4 ? KeyEase(name, values, reversed) : KeyEase(name, const [0.33, 0.33, 0.67, 0.67], reversed);
   }
 
   final String name;
@@ -95,7 +99,7 @@ class Curve {
   }
 }
 
-typedef Json = Map<String, dynamic>;
+// Tipe `Json` sama dengan milik project.dart supaya tidak bentrok saat diimpor berdua.
 
 /// Parameter tanpa penanda.
 Json param(num value) => {'value': value.toDouble(), 'keys': <Json>[]};
@@ -112,7 +116,7 @@ double valueAt(Json p, int at) {
   if (next == 0) return _value(keys.first);
   if (next < 0) return _value(keys.last);
   final a = keys[next - 1], b = keys[next];
-  final t = Curve.parse(a['curve'] as String? ?? '').apply((at - _at(a)) / (_at(b) - _at(a)));
+  final t = KeyEase.parse(a['curve'] as String? ?? '').apply((at - _at(a)) / (_at(b) - _at(a)));
   return _value(a) + (_value(b) - _value(a)) * t;
 }
 

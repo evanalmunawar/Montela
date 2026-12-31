@@ -20,7 +20,7 @@ class CurveChip extends StatelessWidget {
     final sorted = [...keys_]..sort((a, b) => (a['at'] as num).compareTo(b['at'] as num));
     // Kurva milik penanda terakhir sebelum playhead.
     final current = sorted.lastWhere((k) => (k['at'] as num) <= at + keySnap, orElse: () => sorted.first);
-    final curve = Curve.parse(current['curve'] as String? ?? '');
+    final curve = KeyEase.parse(current['curve'] as String? ?? '');
     return ActionChip(
       avatar: const Icon(Icons.show_chart, size: 16),
       label: Text(curveNames[curve.name]!),
@@ -39,7 +39,7 @@ class CurveChip extends StatelessWidget {
 class _CurveDialog extends StatefulWidget {
   const _CurveDialog(this.initial, this.onOne, this.onAll);
 
-  final Curve initial;
+  final KeyEase initial;
   final ValueChanged<String> onOne;
   final ValueChanged<String> onAll;
 
@@ -52,7 +52,7 @@ class _CurveDialogState extends State<_CurveDialog> {
   late final List<double> _handles = [...widget.initial.handles];
   late bool _reversed = widget.initial.reversed;
 
-  Curve get _curve => Curve(_name, _handles, _reversed);
+  KeyEase get _curve => KeyEase(_name, _handles, _reversed);
 
   @override
   Widget build(BuildContext context) {
@@ -103,7 +103,7 @@ class _CurveDialogState extends State<_CurveDialog> {
 class _CurvePainter extends CustomPainter {
   _CurvePainter(this.curve);
 
-  final Curve curve;
+  final KeyEase curve;
 
   @override
   void paint(Canvas canvas, Size size) {

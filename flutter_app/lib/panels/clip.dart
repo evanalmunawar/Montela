@@ -22,7 +22,7 @@ class SpeedPanel extends StatelessWidget {
       Text('Durasi ${seconds(clip.duration / 1e6)}'),
       const SizedBox(height: 8),
       Choices<double>(
-        const {0.25: '0.25x', 0.5: '0.5x', 0.75: '0.75x', 1: '1x', 1.5: '1.5x', 2: '2x', 3: '3x', 4: '4x'},
+        {0.25: '0.25x', 0.5: '0.5x', 0.75: '0.75x', 1: '1x', 1.5: '1.5x', 2: '2x', 3: '3x', 4: '4x'},
         current,
         set,
       ),
