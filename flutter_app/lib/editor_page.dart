@@ -1,18 +1,20 @@
-import 'dart:async';
-import 'dart:math';
-import 'dart:ui' as ui;
-
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
+import 'controller.dart';
 import 'core.dart';
+import 'dock.dart';
+import 'drawing.dart';
 import 'export_dialog.dart';
+import 'panels/clip.dart';
+import 'panels/motion.dart';
+import 'panels/style.dart';
+import 'panels/text.dart';
+import 'preview.dart';
 import 'project.dart';
+import 'settings.dart';
 import 'timeline.dart';
-
-/// Sisi pendek preview dalam pixel.
-const int _previewSide = 540;
+import 'widgets.dart';
 
 class EditorPage extends StatefulWidget {
   const EditorPage({super.key, required this.core, required this.opened});
@@ -26,64 +28,37 @@ class EditorPage extends StatefulWidget {
   State<EditorPage> createState() => _EditorPageState();
 }
 
-class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateMixin {
-  late ProjectView _project;
-  String? _selected;
-  int _playhead = 0;
+class _EditorPageState extends State<EditorPage> {
+  late final EditorController _editor = EditorController(widget.core, widget.opened);
+  late final AppLifecycleListener _lifecycle = AppLifecycleListener(onHide: _hidden);
   double _zoom = 60;
-  bool _importing = false;
 
-  ui.Image? _image;
-  bool _rendering = false;
-  bool _stale = false;
-
-  late final Ticker _ticker;
-  late final AppLifecycleListener _lifecycle;
-  int _playStart = 0;
-  bool _playing = false;
-  bool _preparing = false;
-  bool _hasSound = false;
-  int _playToken = 0;
-
-  Core get _core => widget.core;
+  /// Panel yang terbuka untuk klip `_panelClip`.
+  String? _panel;
+  String? _panelClip;
+  Drawing? _drawing;
+  ValueChanged<int>? _pick;
 
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker(_tick);
-    _lifecycle = AppLifecycleListener(onHide: _stop);
-    _project = ProjectView(widget.opened['state'] as Map<String, dynamic>);
-    _refresh();
+    _editor.onError = _showError;
+    _lifecycle;
   }
 
   @override
   void dispose() {
-    _playToken++;
-    _core.stop();
     _lifecycle.dispose();
-    _ticker.dispose();
-    _image?.dispose();
+    _drawing?.dispose();
+    _editor.dispose();
     super.dispose();
   }
 
-  void _apply(Map<String, dynamic> reply) {
-    if (!mounted) return;
-    setState(() {
-      _project = ProjectView(reply['state'] as Map<String, dynamic>);
-      _selected = reply['selected'] as String? ?? _selected;
-      if (!_project.clips.any((c) => c.id == _selected)) _selected = null;
-      _playhead = min(_playhead, _project.duration);
-    });
-    _refresh();
-  }
-
-  void _run(Map<String, Object?> command) {
-    // Campuran suara jadi basi begitu proyek berubah.
-    _stop();
-    try {
-      _apply(_core.call(command));
-    } catch (error) {
-      _showError(error);
+  void _hidden() {
+    if (_editor.recording) {
+      _editor.stopRecording();
+    } else {
+      _editor.stop();
     }
   }
 
@@ -92,125 +67,194 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
   }
 
-  /// Render frame di playhead; permintaan yang menumpuk digabung.
-  Future<void> _refresh() async {
-    _stale = true;
-    if (_rendering) return;
-    _rendering = true;
-    try {
-      while (_stale && mounted) {
-        _stale = false;
-        final frame = _project.duration == 0 ? null : await _core.render(_playhead, _previewSide);
-        final image = frame == null ? null : await _decode(frame);
-        if (!mounted) {
-          image?.dispose();
-          return;
-        }
-        final old = _image;
-        setState(() => _image = image);
-        old?.dispose();
+  void _closePanel() => setState(() {
+        _panel = null;
+        _pick = null;
+      });
+
+  void _pipette(void Function(int color) apply) {
+    _editor.stop();
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ketuk warna di preview')));
+    setState(() => _pick = (color) {
+          setState(() => _pick = null);
+          apply(color);
+        });
+  }
+
+  void _startDrawing(Drawing drawing) {
+    _editor.stop();
+    setState(() {
+      _panel = null;
+      _drawing = drawing;
+    });
+  }
+
+  void _finishDrawing(bool keep) {
+    final drawing = _drawing!;
+    final built = keep ? drawing.build() : null;
+    final clip = drawing.clip;
+    if (clip != null) _editor.run({'cmd': 'hide'});
+    if (built != null) {
+      final (shape, offset) = built;
+      if (clip == null) {
+        _editor.run({
+          'cmd': 'add_layer',
+          'at': _editor.playhead,
+          'data': {'shape': shape, 'ui_x': offset.dx, 'ui_y': offset.dy, 'ui_scale': 1.0},
+        });
+      } else {
+        _editor.patch({'shape': shape, ..._moved(clip, drawing.pose!, offset)}, ids: [clip.id]);
       }
-    } finally {
-      _rendering = false;
+    }
+    setState(() => _drawing = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) => drawing.dispose());
+  }
+
+  /// Geser posisi (dan semua penandanya) mengikuti pusat bentuk yang baru.
+  Map<String, Object?> _moved(ClipView clip, Json pose, Offset offset) {
+    Offset shift(Json from) {
+      final scale = (from['scale'] as num?)?.toDouble() ?? 1;
+      final angle = ((from['rotation'] as num?)?.toDouble() ?? 0) * 3.141592653589793 / 180;
+      return Offset.fromDirection(offset.direction + angle, offset.distance * scale);
+    }
+
+    final base = shift(pose);
+    final keys = clip.data['ui_keys'] as List?;
+    return {
+      'ui_x': clip.number('ui_x', 0) + base.dx,
+      'ui_y': clip.number('ui_y', 0) + base.dy,
+      if (keys != null)
+        'ui_keys': [
+          for (final k in keys.cast<Json>())
+            {
+              ...k,
+              'x': (k['x'] as num) + shift(k).dx,
+              'y': (k['y'] as num) + shift(k).dy,
+            }
+        ],
+    };
+  }
+
+  Future<void> _tool(String tool) async {
+    final clip = _editor.clip;
+    switch (tool) {
+      case 'media':
+        await importFiles(_editor, audio: false);
+      case 'audio':
+        await importFiles(_editor, audio: true);
+      case 'record':
+        await record(_editor);
+      case 'addtext':
+        await addText(context, _editor);
+      case 'addshape':
+        await addShape(context, _editor);
+      case 'freehand' || 'pen':
+        _startDrawing(Drawing(
+            pen: tool == 'pen', width: _editor.project.width.toDouble(), height: _editor.project.height.toDouble()));
+      case 'paste':
+        if (_editor.clipboard == 0) return _showError('Belum ada yang disalin');
+        _editor.run({'cmd': 'paste', 'at': _editor.playhead});
+      case 'background':
+        chooseBackground(context, _editor);
+      case 'more':
+        showClipMenu(context, _editor);
+      default:
+        if (clip != null) await _clipTool(tool, clip);
     }
   }
 
-  Future<ui.Image> _decode(Frame frame) {
-    final done = Completer<ui.Image>();
-    ui.decodeImageFromPixels(frame.rgba, frame.width, frame.height, ui.PixelFormat.rgba8888, done.complete);
-    return done.future;
-  }
-
-  void _seek(int time) {
-    _stop();
-    setState(() => _playhead = time.clamp(0, _project.duration));
-    _refresh();
-  }
-
-  void _tick(Duration elapsed) {
-    final end = _project.duration;
-    // Selama ada suara, jamnya ikut posisi suara supaya gambar sinkron.
-    final sound = _hasSound ? _core.position() : -1;
-    final time = sound >= 0 ? sound : _playStart + elapsed.inMicroseconds;
-    setState(() => _playhead = min(time, end));
-    if (time >= end) _stop();
-    _refresh();
-  }
-
-  void _stop() {
-    if (!_playing) return;
-    _playToken++;
-    _ticker.stop();
-    _core.stop();
-    setState(() {
-      _playing = false;
-      _preparing = false;
-    });
-  }
-
-  Future<void> _togglePlay() async {
-    if (_playing) return _stop();
-    final end = _project.duration;
-    if (end == 0) return;
-    final from = _playhead >= end ? 0 : _playhead;
-    final token = ++_playToken;
-    setState(() {
-      _playing = true;
-      _preparing = true;
-    });
-    final result = await _core.play(from);
-    if (!mounted) return;
-    if (token != _playToken) {
-      // Sudah dibatalkan saat suara masih disiapkan.
-      if (!_playing) _core.stop();
-      return;
-    }
-    if (result < 0) _showError('Suara tidak bisa diputar');
-    setState(() {
-      _preparing = false;
-      _hasSound = result == 1;
-      _playStart = from;
-      _playhead = from;
-    });
-    _ticker.start();
-  }
-
-  Future<void> _export() async {
-    _stop();
-    await exportProject(context, _core, _project.name);
-  }
-
-  Future<void> _import() async {
-    _stop();
-    const media = XTypeGroup(
-      label: 'Video dan gambar',
-      extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', '3gp', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
-      mimeTypes: ['video/*', 'image/*'],
-    );
-    try {
-      final file = await openFile(acceptedTypeGroups: [media]);
-      if (file == null || !mounted) return;
-      setState(() => _importing = true);
-      _apply(await _core.callInBackground({'cmd': 'import', 'path': file.path, 'name': file.name}));
-    } catch (error) {
-      _showError(error);
-    } finally {
-      if (mounted) setState(() => _importing = false);
+  Future<void> _clipTool(String tool, ClipView clip) async {
+    final at = _editor.playhead;
+    switch (tool) {
+      case 'split' || 'cut_left' || 'cut_right':
+        _editor.run({'cmd': tool, 'id': clip.id, 'at': at});
+      case 'detach':
+        _editor.run({'cmd': 'detach_audio', 'id': clip.id});
+      case 'freeze':
+        await _editor.runSlow(
+            {'cmd': 'freeze', 'id': clip.id, 'at': at, 'image_us': Settings.instance.imageSeconds * 1000000});
+      case 'duplicate':
+        _editor.run({'cmd': 'duplicate', 'ids': _editor.targets});
+      case 'delete':
+        _editor.run({'cmd': 'delete', 'ids': _editor.targets});
+      case 'points':
+        if (!_editor.inside) return _showError('Geser playhead ke dalam klip dulu');
+        final pose = poseAt(_editor, clip);
+        final drawing = pose == null ? null : Drawing.edit(_editor, clip, pose);
+        if (drawing == null) return _showError('Titik bentuk ini tidak bisa diedit');
+        _editor.run({'cmd': 'hide', 'id': clip.id});
+        _startDrawing(drawing);
+      default:
+        // Panel butuh frame di dalam klip supaya perubahannya kelihatan.
+        if (!_editor.inside) _editor.seek(clip.start);
+        setState(() {
+          _panel = tool;
+          _panelClip = clip.id;
+        });
     }
   }
 
-  /// Klip terpilih, atau klip pertama di bawah playhead.
-  ClipView? get _target {
-    final clips = _project.clips;
-    bool under(ClipView c) => c.start < _playhead && _playhead < c.end;
-    return clips.where((c) => c.id == _selected && under(c)).firstOrNull ?? clips.where(under).firstOrNull;
-  }
+  Widget _panelBody(ClipView clip) => switch (_panel) {
+        'speed' => SpeedPanel(_editor, clip),
+        'volume' => VolumePanel(_editor, clip),
+        'effects' => EffectsPanel(_editor, clip),
+        'chroma' => ChromaPanel(_editor, clip, onPipette: () {
+            _pipette((color) {
+              final hue = HSVColor.fromColor(Color(color)).hue;
+              _editor.patch({'chroma': chromaJson(hue, 0.18, 0.1, 0.8)});
+            });
+          }),
+        'transition' => TransitionPanel(_editor, clip),
+        'frame' => FramePanel(_editor, clip),
+        'motion' => MotionPanel(_editor, clip),
+        'blend' => BlendPanel(_editor, clip),
+        'anim' => AnimPanel(_editor, clip),
+        'text' when clip.text != null => TextPanel(_editor, clip),
+        'shape' when clip.shape != null => ShapePanel(_editor, clip),
+        'stroke' when clip.shape != null => StrokePanel(_editor, clip),
+        'fill' => FillPanel(_editor, clip, onPipette: _pipette),
+        'style' => LayerStylePanel(_editor, clip),
+        _ => const SizedBox.shrink(),
+      };
 
-  void _split() {
-    final clip = _target;
-    if (clip == null) return;
-    _stop();
-    _run({'cmd': 'split', 'id': clip.id, 'at': _playhead});
+  Widget _dock(double height) {
+    final drawing = _drawing;
+    if (drawing != null) return SizedBox(height: height, child: DrawingPanel(drawing, onDone: _finishDrawing));
+    if (_editor.multiMode) {
+      final ids = _editor.targets;
+      return Row(children: [
+        IconButton(onPressed: _editor.endMulti, icon: const Icon(Icons.close)),
+        Expanded(child: Text('${ids.length} dipilih')),
+        for (final (tool, icon, label) in const [
+          ('more', Icons.more_horiz, 'Menu'),
+          ('duplicate', Icons.control_point_duplicate, 'Duplikat'),
+          ('delete', Icons.delete, 'Hapus'),
+        ])
+          IconButton(
+            tooltip: label,
+            icon: Icon(icon),
+            onPressed: ids.isEmpty
+                ? null
+                : () => tool == 'more' ? showClipMenu(context, _editor) : _editor.run({'cmd': tool, 'ids': ids}),
+          ),
+      ]);
+    }
+    final clip = _editor.clip;
+    if (clip == null) return ToolStrip(addTools, _tool);
+    if (_panel != null && _panelClip == clip.id) {
+      return SizedBox(
+        height: height,
+        child: Column(children: [
+          Row(children: [
+            IconButton(tooltip: 'Kembali', onPressed: _closePanel, icon: const Icon(Icons.expand_more)),
+            Expanded(child: Text(tools[_panel]!.$1)),
+          ]),
+          // Kunci per klip supaya keadaan panel tidak terbawa ke klip lain.
+          Expanded(child: KeyedSubtree(key: ValueKey('$_panel-${clip.id}'), child: _panelBody(clip))),
+        ]),
+      );
+    }
+    return ToolStrip({for (final t in toolsFor(clip, _editor.playhead)) t: tools[t]!}, _tool);
   }
 
   String _clock(int us) {
@@ -219,96 +263,129 @@ class _EditorPageState extends State<EditorPage> with SingleTickerProviderStateM
     return '${two(time.inMinutes)}:${two(time.inSeconds % 60)}.${time.inMilliseconds % 1000 ~/ 100}';
   }
 
+  Widget _button(String tip, IconData icon, VoidCallback? onPressed) =>
+      IconButton(tooltip: tip, visualDensity: VisualDensity.compact, onPressed: onPressed, icon: Icon(icon));
+
+  Widget _transport() {
+    final project = _editor.project;
+    final empty = project.duration == 0;
+    return Chips([
+      const BackButton(),
+      _button('Putar', _editor.playing ? Icons.pause : Icons.play_arrow, _editor.togglePlay),
+      Text('${_clock(_editor.playhead)} / ${_clock(project.duration)}'),
+      _button('Potongan sebelumnya', Icons.skip_previous, () => _editor.jump(false)),
+      _button('Potongan berikutnya', Icons.skip_next, () => _editor.jump(true)),
+      _button('Penanda', Icons.bookmark_add, empty
+          ? null
+          : () => _editor.run({'cmd': 'marker', 'at': _editor.playhead, 'playing': _editor.playing})),
+      _button('Undo', Icons.undo, project.canUndo ? () => _editor.run({'cmd': 'undo'}) : null),
+      _button('Redo', Icons.redo, project.canRedo ? () => _editor.run({'cmd': 'redo'}) : null),
+      _button('Perkecil timeline', Icons.zoom_out, () => setState(() => _zoom = (_zoom / 1.5).clamp(8, 480))),
+      _button('Perbesar timeline', Icons.zoom_in, () => setState(() => _zoom = (_zoom * 1.5).clamp(8, 480))),
+      _button(
+        'Ekspor',
+        Icons.ios_share,
+        empty
+            ? null
+            : () {
+                _editor.stop();
+                exportProject(context, widget.core, project);
+              },
+      ),
+    ]);
+  }
+
+  Widget _timeline() => Timeline(
+        project: _editor.project,
+        playhead: _editor.playhead,
+        selected: _editor.selected,
+        multi: _editor.multi,
+        pixelsPerSecond: _zoom,
+        onSeek: _editor.seek,
+        onSelect: (id) {
+          if (_drawing == null) _editor.select(id);
+        },
+        onRow: (id, rows) => _editor.run({'cmd': 'move_row', 'id': id, 'rows': rows}),
+        onMove: (id, start, snap, gesture) => _editor.run(_editor.multi.length > 1 && _editor.multi.contains(id)
+            ? {
+                'cmd': 'move_many',
+                'ids': _editor.multi.toList(),
+                'anchor': id,
+                'start': start,
+                'playhead': _editor.playhead,
+                'snap': snap,
+                'now': gesture,
+              }
+            : {'cmd': 'move', 'id': id, 'start': start, 'playhead': _editor.playhead, 'snap': snap, 'now': gesture}),
+        onTrim: (id, left, to, snap, gesture) => _editor.run({
+          'cmd': 'trim',
+          'id': id,
+          'left': left,
+          'to': to,
+          'playhead': _editor.playhead,
+          'snap': snap,
+          'now': gesture,
+        }),
+      );
+
+  /// Pintasan keyboard desktop; tidak berlaku selagi mengetik.
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent || !node.hasPrimaryFocus || _drawing != null) return KeyEventResult.ignored;
+    final ctrl = HardwareKeyboard.instance.isControlPressed;
+    final clip = _editor.clip;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.space) {
+      _editor.togglePlay();
+    } else if (ctrl && key == LogicalKeyboardKey.keyZ) {
+      _editor.run({'cmd': 'undo'});
+    } else if (ctrl && key == LogicalKeyboardKey.keyY) {
+      _editor.run({'cmd': 'redo'});
+    } else if (ctrl && key == LogicalKeyboardKey.keyC && clip != null) {
+      _editor.run({'cmd': 'copy', 'ids': _editor.targets});
+    } else if (ctrl && key == LogicalKeyboardKey.keyV && _editor.clipboard > 0) {
+      _editor.run({'cmd': 'paste', 'at': _editor.playhead});
+    } else if (key == LogicalKeyboardKey.delete && _editor.targets.isNotEmpty) {
+      _editor.run({'cmd': 'delete', 'ids': _editor.targets});
+    } else if (!ctrl && key == LogicalKeyboardKey.keyS && clip != null) {
+      _editor.run({'cmd': 'split', 'id': clip.id, 'at': _editor.playhead});
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final project = _project;
-    final tools = [
-      IconButton(tooltip: 'Impor', onPressed: _import, icon: const Icon(Icons.add_photo_alternate)),
-      IconButton(tooltip: 'Potong', onPressed: _target == null ? null : _split, icon: const Icon(Icons.content_cut)),
-      IconButton(
-        tooltip: 'Hapus',
-        onPressed: _selected == null
-            ? null
-            : () => _run({
-                  'cmd': 'delete',
-                  'ids': [_selected]
-                }),
-        icon: const Icon(Icons.delete),
-      ),
-      IconButton(
-        tooltip: 'Undo',
-        onPressed: project.canUndo ? () => _run({'cmd': 'undo'}) : null,
-        icon: const Icon(Icons.undo),
-      ),
-      IconButton(
-        tooltip: 'Redo',
-        onPressed: project.canRedo ? () => _run({'cmd': 'redo'}) : null,
-        icon: const Icon(Icons.redo),
-      ),
-      IconButton(tooltip: 'Perkecil', onPressed: () => setState(() => _zoom = max(8, _zoom / 1.5)), icon: const Icon(Icons.zoom_out)),
-      IconButton(tooltip: 'Perbesar', onPressed: () => setState(() => _zoom = min(480, _zoom * 1.5)), icon: const Icon(Icons.zoom_in)),
-    ];
-
     return Scaffold(
-      body: SafeArea(
-        child: AbsorbPointer(
-          absorbing: _importing,
-          child: Column(children: [
-            if (_importing || _preparing) const LinearProgressIndicator(),
-            Expanded(
-              flex: 3,
-              child: ColoredBox(
-                color: Colors.black,
-                child: Center(
-                  child: _image == null
-                      ? const Text('Impor video atau gambar untuk mulai')
-                      : AspectRatio(
-                          aspectRatio: project.width / project.height,
-                          child: RawImage(image: _image, fit: BoxFit.contain),
-                        ),
-                ),
-              ),
+      body: Focus(
+        autofocus: true,
+        onKeyEvent: _key,
+        child: SafeArea(
+          child: ListenableBuilder(
+            listenable: _editor,
+            builder: (context, _) => AbsorbPointer(
+              absorbing: _editor.busy,
+              child: LayoutBuilder(builder: (context, box) {
+                final dockHeight = (box.maxHeight * 0.36).clamp(150.0, 320.0);
+                return Column(children: [
+                  if (_editor.busy || _editor.preparing) const LinearProgressIndicator(),
+                  Expanded(
+                    flex: 3,
+                    child: ColoredBox(color: Colors.black, child: Preview(_editor, drawing: _drawing, onPick: _pick)),
+                  ),
+                  _transport(),
+                  if (_editor.recording)
+                    TextButton.icon(
+                      onPressed: _editor.stopRecording,
+                      icon: const Icon(Icons.stop_circle, color: Colors.red),
+                      label: const Text('Sedang merekam, ketuk untuk selesai'),
+                    ),
+                  Expanded(flex: 2, child: _timeline()),
+                  _dock(dockHeight),
+                ]);
+              }),
             ),
-            Row(children: [
-              const BackButton(),
-              IconButton(
-                tooltip: 'Putar',
-                onPressed: _togglePlay,
-                icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
-              ),
-              Text('${_clock(_playhead)} / ${_clock(project.duration)}'),
-              const SizedBox(width: 12),
-              Expanded(child: Text(project.name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end)),
-              IconButton(
-                tooltip: 'Ekspor',
-                onPressed: project.duration == 0 ? null : _export,
-                icon: const Icon(Icons.ios_share),
-              ),
-            ]),
-            Expanded(
-              flex: 2,
-              child: Timeline(
-                project: project,
-                playhead: _playhead,
-                selected: _selected,
-                pixelsPerSecond: _zoom,
-                onSeek: _seek,
-                onSelect: (id) => setState(() => _selected = id),
-                onMove: (id, start, snap, gesture) =>
-                    _run({'cmd': 'move', 'id': id, 'start': start, 'playhead': _playhead, 'snap': snap, 'now': gesture}),
-                onTrim: (id, left, to, snap, gesture) => _run({
-                  'cmd': 'trim',
-                  'id': id,
-                  'left': left,
-                  'to': to,
-                  'playhead': _playhead,
-                  'snap': snap,
-                  'now': gesture,
-                }),
-              ),
-            ),
-            SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: tools)),
-          ]),
+          ),
         ),
       ),
     );

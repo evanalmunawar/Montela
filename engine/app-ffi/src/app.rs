@@ -4,7 +4,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use montela_editor_core::{pose_at, Clip, Document, Editor, Pose, Track, STYLE_PARTS};
+use montela_editor_core::{
+    display_tracks, pose_at, Clip, Document, Editor, Pose, Track, STYLE_PARTS,
+};
 use montela_engine_core::compositor::Compositor;
 use montela_engine_core::media::image::ImageDecoder;
 use montela_engine_core::media::{Dimensions, FrameDecoder, MediaMetadata, SourceRegistry};
@@ -573,9 +575,9 @@ impl OpenProject {
 
     fn state(&self) -> Value {
         let doc = self.editor.document();
-        let tracks: Vec<Value> = doc
-            .tracks
-            .iter()
+        // Urutan layar: baris paling depan di atas, lalu baris suara.
+        let tracks: Vec<Value> = display_tracks(&doc.tracks)
+            .into_iter()
             .map(|track| {
                 let clips: Vec<Value> = track
                     .clips

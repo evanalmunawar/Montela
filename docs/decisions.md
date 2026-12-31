@@ -105,3 +105,10 @@ Log keputusan penting dan alasannya, supaya tidak perlu dijelaskan ulang nanti.
   - Sempat dicoba workaround symlink manual di `ci.yml` (dua kali, beda pendekatan) — tidak menyelesaikan akar masalah dan ternyata filenya memang tidak ada sama sekali di runner
   - **Fix sebenarnya**: upgrade `ffmpeg-next`/`ffmpeg-sys-next` dari v7 ke **v8** — versi ini sudah menambahkan pengecekan `Path::exists()` sebelum include `avfft.h`, jadi otomatis di-skip kalau tidak ada, tanpa perlu workaround apa pun
 - **`Cargo.lock` sekarang sengaja di-commit** (sebelumnya di-ignore). Engine ini aplikasi (dipakai via FFI/WASM di web/mobile/desktop), bukan library yang didistribusikan lewat crates.io, jadi semestinya dikunci reproducible dari awal — tanpa lockfile ter-commit, CI dan dev lokal bisa resolve versi dependency berbeda dan baru ketahuan gagal saat salah satu dapat versi yang buggy, seperti kasus ini
+
+## Flutter: paritas dengan aplikasi Kotlin lama
+
+Semua fitur aplikasi lama dipindah ke `flutter_app/`. Format data klip (`ui_*`)
+dibuat sama, dan logika editing ada di Rust (`editor-core`, `app-ffi`) supaya UI
+hanya mengirim perintah JSON. Updater belum dipindah karena ID aplikasi Flutter
+masih berbeda; menyusul saat aplikasi lama digantikan.

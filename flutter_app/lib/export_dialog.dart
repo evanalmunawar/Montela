@@ -7,10 +7,12 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'core.dart';
+import 'project.dart';
+import 'widgets.dart';
 
 const _gallery = MethodChannel('montela/gallery');
 
-typedef _Settings = ({int side, int fps, String folder});
+typedef _Settings = ({Map<String, Object?> request, String folder});
 
 /// Tempat menyimpan pilihan folder ekspor (desktop).
 Future<File> _folderFile() async => File('${(await getApplicationSupportDirectory()).path}/export_dir.txt');
@@ -27,14 +29,15 @@ Future<String> _exportFolder(Core core) async {
 }
 
 /// Tanya pengaturan, ekspor dengan progress, lalu laporkan hasilnya.
-Future<void> exportProject(BuildContext context, Core core, String name) async {
+Future<void> exportProject(BuildContext context, Core core, ProjectView project) async {
   final messenger = ScaffoldMessenger.of(context);
   void say(String text) => messenger.showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 8)));
   try {
     // Android: ekspor ke cache dulu, lalu dipindah ke galeri.
     final initial = Platform.isAndroid ? (await getTemporaryDirectory()).path : await _exportFolder(core);
     if (!context.mounted) return;
-    final settings = await showDialog<_Settings>(context: context, builder: (_) => _SettingsDialog(folder: initial));
+    final settings =
+        await showDialog<_Settings>(context: context, builder: (_) => _SettingsDialog(initial, project));
     if (settings == null || !context.mounted) return;
 
     final reply = await showDialog<Map<String, dynamic>>(
@@ -42,7 +45,7 @@ Future<void> exportProject(BuildContext context, Core core, String name) async {
       barrierDismissible: false,
       builder: (_) => _ProgressDialog(
         core: core,
-        request: {'dir': settings.folder, 'name': name, 'short_side': settings.side, 'fps': settings.fps},
+        request: {'dir': settings.folder, 'name': project.name, ...settings.request},
       ),
     );
     if (reply == null) return;
@@ -57,18 +60,27 @@ Future<void> exportProject(BuildContext context, Core core, String name) async {
 }
 
 class _SettingsDialog extends StatefulWidget {
-  const _SettingsDialog({required this.folder});
+  const _SettingsDialog(this.folder, this.project);
 
   final String folder;
+  final ProjectView project;
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
 }
 
 class _SettingsDialogState extends State<_SettingsDialog> {
-  int _side = 1080;
+  String _kind = 'video';
+  late int _side = widget.project.shortSide >= 1080 ? 1080 : 720;
   int _fps = 30;
+  int _kbps = 192;
+  bool _png = false;
+
+  /// Rentang gambar ZIP dalam detik.
+  late RangeValues _range = RangeValues(0, _length);
   late String _folder = widget.folder;
+
+  double get _length => widget.project.duration / 1000000;
 
   Future<void> _pickFolder() async {
     final picked = await getDirectoryPath();
@@ -77,43 +89,68 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     if (mounted) setState(() => _folder = picked);
   }
 
-  Widget _choice(String label, List<int> values, int current, String suffix, ValueChanged<int> onChanged) {
+  Widget _choice<T>(String label, Map<T, String> options, T current, ValueChanged<T> onChanged) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label),
-        const SizedBox(height: 6),
-        SegmentedButton<int>(
-          segments: [for (final v in values) ButtonSegment(value: v, label: Text('$v$suffix'))],
-          selected: {current},
-          onSelectionChanged: (s) => setState(() => onChanged(s.first)),
-        ),
-      ]),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Choices<T>(options, current, (v) => setState(() => onChanged(v)), title: label),
     );
+  }
+
+  void _done() {
+    final request = <String, Object?>{
+      'kind': _kind,
+      'short_side': _side,
+      'fps': _fps,
+      'kbps': _kbps,
+      'png': _png,
+      if (_kind == 'frames') 'from': (_range.start * 1000000).round(),
+      if (_kind == 'frames') 'to': (_range.end * 1000000).round(),
+    };
+    Navigator.pop<_Settings>(context, (request: request, folder: _folder));
   }
 
   @override
   Widget build(BuildContext context) {
+    final large = widget.project.shortSide > 1080;
+    final gallery = switch (_kind) { 'audio' => 'Music', 'frames' => 'Download', _ => 'Movies' };
     return AlertDialog(
-      title: const Text('Ekspor video'),
-      content: SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _choice('Resolusi', const [720, 1080], _side, 'p', (v) => _side = v),
-          _choice('Frame per detik', const [24, 30, 60], _fps, '', (v) => _fps = v),
-          if (Platform.isAndroid)
-            const Text('Disimpan ke galeri, folder Movies/Montela')
-          else ...[
-            Text('Folder: $_folder'),
-            TextButton(onPressed: _pickFolder, child: const Text('Ganti folder')),
-          ],
-        ]),
+      title: const Text('Ekspor'),
+      content: SizedBox(
+        width: 360,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _choice('Jenis', const {'video': 'Video', 'frames': 'Gambar ZIP', 'audio': 'Audio MP3'}, _kind,
+                (v) => _kind = v),
+            if (_kind != 'audio') ...[
+              _choice('Resolusi', {480: '480p', 720: '720p', 1080: '1080p', if (large) 1440: '1440p', if (large) 2160: '2160p'},
+                  _side, (v) => _side = v),
+              _choice('FPS', const {24: '24', 30: '30', 60: '60'}, _fps, (v) => _fps = v),
+            ],
+            if (_kind == 'audio')
+              _choice('Bitrate', const {128: '128', 192: '192', 256: '256', 320: '320 kbps'}, _kbps, (v) => _kbps = v),
+            if (_kind == 'frames') ...[
+              _choice('Format', const {false: 'JPG', true: 'PNG'}, _png, (v) => _png = v),
+              if (_length > 0)
+                RangeSlider(
+                  values: _range,
+                  max: _length,
+                  onChanged: (v) => setState(() => _range = v),
+                ),
+              Text('Rentang ${seconds(_range.start)} – ${seconds(_range.end)}'),
+              const SizedBox(height: 8),
+            ],
+            if (Platform.isAndroid)
+              Text('Disimpan ke folder $gallery/Montela')
+            else ...[
+              Text('Folder: $_folder'),
+              TextButton(onPressed: _pickFolder, child: const Text('Ganti folder')),
+            ],
+          ]),
+        ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
-        FilledButton(
-          onPressed: () => Navigator.pop<_Settings>(context, (side: _side, fps: _fps, folder: _folder)),
-          child: const Text('Ekspor'),
-        ),
+        FilledButton(onPressed: _done, child: const Text('Ekspor')),
       ],
     );
   }

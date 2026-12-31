@@ -12,3 +12,10 @@ Sudah ada: daftar proyek, impor video/gambar, timeline (geser, pilih, pindah,
 pangkas, potong, hapus, undo), preview dan putar dengan suara, ekspor MP4
 (desktop: `Videos/Montela`, Android: galeri `Movies/Montela`). Paket yang
 menyertakan x264 mengikuti lisensi GPL.
+
+## Susunan `lib/`
+
+- `controller.dart`: keadaan editor (proyek, pilihan, playhead, putar, rekam).
+- `editor_page.dart`, `dock.dart`, `timeline.dart`, `preview.dart`: layar editor.
+- `panels/`: panel per alat. Panel menulis properti klip lewat perintah `patch`.
+- `core.dart`: jembatan FFI ke engine Rust (`engine/app-ffi`).

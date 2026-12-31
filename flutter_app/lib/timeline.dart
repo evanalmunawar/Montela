@@ -12,16 +12,21 @@ class Timeline extends StatefulWidget {
     required this.project,
     required this.playhead,
     required this.selected,
+    required this.multi,
     required this.pixelsPerSecond,
     required this.onSeek,
     required this.onSelect,
     required this.onMove,
     required this.onTrim,
+    required this.onRow,
   });
 
   final ProjectView project;
   final int playhead;
   final String? selected;
+
+  /// Klip yang ditandai saat pilih banyak.
+  final Set<String> multi;
   final double pixelsPerSecond;
   final ValueChanged<int> onSeek;
   final ValueChanged<String?> onSelect;
@@ -29,6 +34,9 @@ class Timeline extends StatefulWidget {
   /// `gesture` sama sepanjang satu tarikan supaya undo-nya satu langkah.
   final void Function(String id, int start, int snap, int gesture) onMove;
   final void Function(String id, bool left, int to, int snap, int gesture) onTrim;
+
+  /// Klip ditarik `rows` baris ke bawah (negatif = ke atas).
+  final void Function(String id, int rows) onRow;
 
   @override
   State<Timeline> createState() => _TimelineState();
@@ -38,6 +46,7 @@ class _TimelineState extends State<Timeline> {
   int _origin = 0;
   int _gesture = 0;
   double _dragged = 0;
+  double _lifted = 0;
 
   double _toPixels(int us) => us / 1e6 * widget.pixelsPerSecond;
   int _toUs(double pixels) => (pixels / widget.pixelsPerSecond * 1e6).round();
@@ -85,6 +94,12 @@ class _TimelineState extends State<Timeline> {
               ),
             ),
           ),
+          for (final marker in widget.project.markers)
+            Positioned(
+              left: left(marker) - 6,
+              top: 0,
+              child: const IgnorePointer(child: Icon(Icons.bookmark, size: 12, color: Colors.amber)),
+            ),
           Positioned(
             left: center - 1,
             top: 0,
@@ -121,7 +136,7 @@ class _TimelineState extends State<Timeline> {
 
   Widget _body(BuildContext context, ClipView clip, int row, double x) {
     final colors = Theme.of(context).colorScheme;
-    final selected = clip.id == widget.selected;
+    final selected = clip.id == widget.selected || widget.multi.contains(clip.id);
     final width = _toPixels(clip.duration);
     final color = switch (clip.kind) {
       'image' => colors.tertiaryContainer,
@@ -139,11 +154,18 @@ class _TimelineState extends State<Timeline> {
         child: GestureDetector(
           onTap: () => widget.onSelect(clip.id),
           onLongPressStart: (_) {
-            widget.onSelect(clip.id);
+            // Saat pilih banyak, tekan lama tidak boleh mengubah pilihan.
+            if (!widget.multi.contains(clip.id)) widget.onSelect(clip.id);
             _begin(clip.start);
+            _lifted = 0;
           },
           onLongPressMoveUpdate: (details) {
+            _lifted = details.offsetFromOrigin.dy;
             widget.onMove(clip.id, _origin + _toUs(details.offsetFromOrigin.dx), _snap, _gesture);
+          },
+          onLongPressEnd: (_) {
+            final rows = (_lifted / _rowHeight).round();
+            if (rows != 0 && !widget.multi.contains(clip.id)) widget.onRow(clip.id, rows);
           },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 6),

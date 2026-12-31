@@ -22,6 +22,8 @@ typedef _Stop = void Function(Pointer<Void>);
 typedef _PositionC = Int64 Function(Pointer<Void>);
 typedef _Position = int Function(Pointer<Void>);
 typedef _ProgressC = Uint32 Function(Pointer<Void>);
+typedef _RecordStartC = Int32 Function(Pointer<Void>, Pointer<Utf8>);
+typedef _RecordStart = int Function(Pointer<Void>, Pointer<Utf8>);
 
 // Dibuka sekali per isolate.
 final DynamicLibrary _library = DynamicLibrary.open(Platform.isWindows ? 'montela_app.dll' : 'libmontela_app.so');
@@ -37,6 +39,8 @@ final _Stop _exportReset = _library.lookupFunction<_StopC, _Stop>('montela_expor
 final _Call _export = _library.lookupFunction<_Call, _Call>('montela_export');
 final _Position _exportProgress = _library.lookupFunction<_ProgressC, _Position>('montela_export_progress');
 final _Stop _exportCancel = _library.lookupFunction<_StopC, _Stop>('montela_export_cancel');
+final _RecordStart _recordStart = _library.lookupFunction<_RecordStartC, _RecordStart>('montela_record_start');
+final _Position _recordStop = _library.lookupFunction<_PositionC, _Position>('montela_record_stop');
 
 class CoreError implements Exception {
   CoreError(this.message);
@@ -81,6 +85,17 @@ class Core {
   int exportProgress() => _exportProgress(Pointer<Void>.fromAddress(_address));
 
   void cancelExport() => _exportCancel(Pointer<Void>.fromAddress(_address));
+
+  /// Mulai merekam mikrofon ke file WAV; false kalau mikrofon tidak bisa dibuka.
+  bool recordStart(String path) {
+    final input = path.toNativeUtf8();
+    final result = _recordStart(Pointer<Void>.fromAddress(_address), input);
+    malloc.free(input);
+    return result == 0;
+  }
+
+  /// Panjang rekaman dalam mikrodetik, atau -1 kalau gagal.
+  int recordStop() => _recordStop(Pointer<Void>.fromAddress(_address));
 }
 
 // Fungsi tingkat atas supaya closure isolate tidak ikut membawa objek lain.
