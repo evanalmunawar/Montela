@@ -65,6 +65,23 @@ class _PreviewState extends State<Preview> {
     if (image == null && widget.drawing == null) {
       return const Center(child: Text('Tambahkan media, teks, atau bentuk untuk mulai'));
     }
+    final pen = widget.drawing;
+    if (pen != null && pen.pen) {
+      // Layar hanya untuk memperbesar tampilan; titik diatur lewat touchpad.
+      return InteractiveViewer(
+        transformationController: pen.view,
+        maxScale: 8,
+        child: Center(
+          child: AspectRatio(
+            aspectRatio: project.width / project.height,
+            child: Stack(fit: StackFit.expand, children: [
+              if (image != null) RawImage(image: image, fit: BoxFit.fill),
+              DrawingOverlay(pen),
+            ]),
+          ),
+        ),
+      );
+    }
     return Center(
       child: AspectRatio(
         aspectRatio: project.width / project.height,
@@ -73,7 +90,7 @@ class _PreviewState extends State<Preview> {
           final toVideo = project.width / size.width;
           final picture = image == null ? const SizedBox.expand() : RawImage(image: image, fit: BoxFit.fill);
           final drawing = widget.drawing;
-          if (drawing != null) {
+          if (drawing != null && !drawing.pen) {
             return Stack(fit: StackFit.expand, children: [picture, DrawingOverlay(drawing)]);
           }
           if (widget.onPick != null) {

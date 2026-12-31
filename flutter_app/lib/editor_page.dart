@@ -67,10 +67,25 @@ class _EditorPageState extends State<EditorPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
   }
 
+  bool get _panelOpen => _panel != null && _panelClip == _editor.selected && _editor.clip != null;
+
   void _closePanel() => setState(() {
         _panel = null;
         _pick = null;
       });
+
+  /// Tombol kembali menutup alat yang terbuka, bukan keluar dari editor.
+  void _back() {
+    if (_editor.recording) {
+      _editor.stopRecording();
+    } else if (_drawing != null) {
+      _finishDrawing(false);
+    } else if (_editor.multiMode) {
+      _editor.endMulti();
+    } else if (_panelOpen) {
+      _closePanel();
+    }
+  }
 
   void _pipette(void Function(int color) apply) {
     _editor.stop();
@@ -218,8 +233,6 @@ class _EditorPageState extends State<EditorPage> {
       };
 
   Widget _dock(double height) {
-    final drawing = _drawing;
-    if (drawing != null) return SizedBox(height: height, child: DrawingPanel(drawing, onDone: _finishDrawing));
     if (_editor.multiMode) {
       final ids = _editor.targets;
       return Row(children: [
@@ -363,27 +376,37 @@ class _EditorPageState extends State<EditorPage> {
         child: SafeArea(
           child: ListenableBuilder(
             listenable: _editor,
-            builder: (context, _) => AbsorbPointer(
-              absorbing: _editor.busy,
-              child: LayoutBuilder(builder: (context, box) {
-                final dockHeight = (box.maxHeight * 0.36).clamp(150.0, 320.0);
-                return Column(children: [
-                  if (_editor.busy || _editor.preparing) const LinearProgressIndicator(),
-                  Expanded(
-                    flex: 3,
-                    child: ColoredBox(color: Colors.black, child: Preview(_editor, drawing: _drawing, onPick: _pick)),
-                  ),
-                  _transport(),
-                  if (_editor.recording)
-                    TextButton.icon(
-                      onPressed: _editor.stopRecording,
-                      icon: const Icon(Icons.stop_circle, color: Colors.red),
-                      label: const Text('Sedang merekam, ketuk untuk selesai'),
+            builder: (context, _) => PopScope(
+              canPop: _drawing == null && !_panelOpen && !_editor.multiMode && !_editor.recording,
+              onPopInvokedWithResult: (didPop, _) {
+                if (!didPop) _back();
+              },
+              child: AbsorbPointer(
+                absorbing: _editor.busy,
+                child: LayoutBuilder(builder: (context, box) {
+                  final dockHeight = (box.maxHeight * 0.36).clamp(150.0, 320.0);
+                  return Column(children: [
+                    if (_editor.busy || _editor.preparing) const LinearProgressIndicator(),
+                    Expanded(
+                      flex: 3,
+                      child: ColoredBox(color: Colors.black, child: Preview(_editor, drawing: _drawing, onPick: _pick)),
                     ),
-                  Expanded(flex: 2, child: _timeline()),
-                  _dock(dockHeight),
-                ]);
-              }),
+                    if (_drawing != null)
+                      Expanded(flex: 3, child: DrawingPanel(_drawing!, onDone: _finishDrawing))
+                    else ...[
+                      _transport(),
+                      if (_editor.recording)
+                        TextButton.icon(
+                          onPressed: _editor.stopRecording,
+                          icon: const Icon(Icons.stop_circle, color: Colors.red),
+                          label: const Text('Sedang merekam, ketuk untuk selesai'),
+                        ),
+                      Expanded(flex: 2, child: _timeline()),
+                      _dock(dockHeight),
+                    ],
+                  ]);
+                }),
+              ),
             ),
           ),
         ),

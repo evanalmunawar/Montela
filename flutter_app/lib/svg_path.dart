@@ -1,6 +1,9 @@
 // Path bentuk (perintah M L Q C Z, koordinat mutlak) seperti yang dipakai engine.
 import 'dart:ui';
 
+/// Tipe titik: gagang bebas, segaris, atau segaris sama panjang.
+enum NodeType { cusp, smooth, symmetric }
+
 /// Satu titik jangkar beserta pegangan kurva masuk dan keluarnya.
 class Node {
   Node(this.at, [Offset? inHandle, Offset? outHandle])
@@ -10,6 +13,10 @@ class Node {
   Offset at;
   Offset inHandle;
   Offset outHandle;
+  NodeType type = NodeType.cusp;
+
+  /// Gagang masih dihitung otomatis dari titik tetangga.
+  bool auto = false;
 
   bool get smooth => inHandle != at || outHandle != at;
 
@@ -18,6 +25,43 @@ class Node {
     inHandle += delta;
     outHandle += delta;
   }
+
+  /// Pindahkan satu gagang; gagang seberang mengikuti sesuai `type`.
+  void moveHandle(bool out, Offset to) {
+    final other = out ? inHandle : outHandle;
+    final arm = to - at;
+    final length = arm.distance;
+    final mirrored = type == NodeType.cusp || length < 0.01
+        ? other
+        : type == NodeType.symmetric
+            ? at - arm
+            : at - arm / length * (other - at).distance;
+    if (out) {
+      outHandle = to;
+      inHandle = mirrored;
+    } else {
+      inHandle = to;
+      outHandle = mirrored;
+    }
+    auto = false;
+  }
+
+  /// Gagang otomatis (Catmull-Rom) di antara titik sebelum dan sesudahnya.
+  void smoothBetween(Offset? before, Offset? after) {
+    final arm = ((after ?? at) - (before ?? at)) / 6;
+    inHandle = at - arm;
+    outHandle = at + arm;
+    type = NodeType.smooth;
+  }
+}
+
+NodeType _typeOf(Node node) {
+  final a = node.inHandle - node.at, b = node.outHandle - node.at;
+  final la = a.distance, lb = b.distance;
+  if (la < 0.01 || lb < 0.01) return NodeType.cusp;
+  final opposite = a.dx * b.dx + a.dy * b.dy < 0 && (a.dx * b.dy - a.dy * b.dx).abs() / (la * lb) < 0.03;
+  if (!opposite) return NodeType.cusp;
+  return (la - lb).abs() < 0.03 * (la + lb) ? NodeType.symmetric : NodeType.smooth;
 }
 
 List<(String, List<Offset>)> _commands(String data) {
@@ -87,6 +131,9 @@ Path parsePath(String data, [Offset Function(Offset)? map]) {
   // Titik penutup yang menimpa titik awal digabung.
   if (closed && nodes.length > 1 && (nodes.last.at - nodes.first.at).distance < 0.5) {
     nodes.first.inHandle = nodes.removeLast().inHandle;
+  }
+  for (final node in nodes) {
+    node.type = _typeOf(node);
   }
   return (nodes, closed);
 }
