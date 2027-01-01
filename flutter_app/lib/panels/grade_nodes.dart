@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import '../grade_model.dart';
 import '../params.dart';
 
-const _nodeWidth = 68.0;
+const _nodeWidth = 60.0;
 const _nodeHeight = 44.0;
 const _sourceAt = Offset(12, 40);
 const _hit = 32.0;
@@ -64,7 +64,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
   Offset _placeOf(Json node) => node['id'] == _dragging ? _dragAt : nodePlace(node);
 
   Offset get _resultAt =>
-      Offset(_nodes.fold(_sourceAt.dx, (x, n) => max(x, _placeOf(n).dx)) + _nodeWidth + 28, _sourceAt.dy);
+      Offset(_nodes.fold(_sourceAt.dx, (x, n) => max(x, _placeOf(n).dx)) + _nodeWidth + 24, _sourceAt.dy);
 
   Offset _outOf(String id) {
     final node = nodeById(widget.grade, id);

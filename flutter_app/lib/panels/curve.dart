@@ -24,7 +24,7 @@ class CurveChip extends StatelessWidget {
     return IconButton(
       visualDensity: VisualDensity.compact,
       tooltip: 'Kurva: ${curveNames[curve.name]}',
-      icon: const Icon(Icons.show_chart),
+      icon: const Icon(Icons.timeline),
       onPressed: () => showDialog<void>(
         context: context,
         builder: (_) => _CurveDialog(

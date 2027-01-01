@@ -200,7 +200,7 @@ Json arrange(Json grade) {
         () {
           final column = depthOf(n['id'] as String);
           final row = rows[column] = (rows[column] ?? -1) + 1;
-          return <String, dynamic>{...n, 'x': 12.0 + column * 104, 'y': 40.0 + row * 60};
+          return <String, dynamic>{...n, 'x': 12.0 + column * 84, 'y': 40.0 + row * 60};
         }(),
     ],
   };

@@ -105,7 +105,7 @@ class _GradePanelState extends State<GradePanel> {
     final after = nodeById(grade, _selected) != null ? _selected! : grade['output'] as String;
     final base = nodeById(grade, after);
     var at = base == null ? const Offset(12, 40) : nodePlace(base);
-    at += kind == 'mix' ? const Offset(104, 66) : const Offset(104, 0);
+    at += kind == 'mix' ? const Offset(84, 66) : const Offset(84, 0);
     // Jangan menumpuk node yang sudah ada di situ.
     while (nodesOf(grade).any((n) => (nodePlace(n) - at).distance < 40)) {
       at += const Offset(0, 60);
@@ -362,15 +362,19 @@ class _GradePanelState extends State<GradePanel> {
 
   Widget _slider(Json node, String label, IconData icon, String name, double low, double high,
           {String Function(double)? shown}) =>
-      PanelSlider(
-        label,
-        read(node, name, _at),
-        low,
-        high,
-        (v, gesture) => _saveNode(write(node, {name: v}, _at), gesture),
-        icon: icon,
-        onReset: () => _saveNode(write(node, {name: neutral(node, name)}, _at)),
-        shown: shown ?? (v) => (v * 100).round().toString(),
+      // Dirapatkan supaya semua pengaturan muat tanpa digulir.
+      SizedBox(
+        height: 36,
+        child: PanelSlider(
+          label,
+          read(node, name, _at),
+          low,
+          high,
+          (v, gesture) => _saveNode(write(node, {name: v}, _at), gesture),
+          icon: icon,
+          onReset: () => _saveNode(write(node, {name: neutral(node, name)}, _at)),
+          shown: shown ?? (v) => (v * 100).round().toString(),
+        ),
       );
 
   Widget _sliders(Json node) => ListView(padding: const EdgeInsets.symmetric(horizontal: 12), children: [
@@ -404,7 +408,7 @@ class _GradePanelState extends State<GradePanel> {
           },
         }, gesture);
     return LayoutBuilder(builder: (context, box) {
-      final size = max(120.0, min(box.maxWidth - 24, min(320.0, box.maxHeight - 48)));
+      final size = max(120.0, min(box.maxWidth - 24, min(320.0, box.maxHeight - 60)));
       return SingleChildScrollView(
         child: Column(children: [
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -422,12 +426,15 @@ class _GradePanelState extends State<GradePanel> {
               onPressed: () => store(const [], _stamp()),
             ),
           ]),
-          CurveEditor(
-            key: ValueKey(_channel),
-            saved.length < 2 ? const [Offset.zero, Offset(1, 1)] : saved,
-            size: size,
-            color: colors[_channel]!,
-            onChanged: store,
+          Padding(
+            padding: const EdgeInsets.all(6),
+            child: CurveEditor(
+              key: ValueKey(_channel),
+              saved.length < 2 ? const [Offset.zero, Offset(1, 1)] : saved,
+              size: size,
+              color: colors[_channel]!,
+              onChanged: store,
+            ),
           ),
         ]),
       );

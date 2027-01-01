@@ -101,6 +101,7 @@ class _KeyTimelineState extends State<KeyTimeline> {
             at: widget.at,
             times: row?.times,
             ruler: ruler,
+            label: Theme.of(context).textTheme.labelSmall!.copyWith(color: Colors.white60),
             key_: row?.active == true ? color.primary : Colors.white70,
           ),
         ),
@@ -184,12 +185,13 @@ class _HeadPainter extends CustomPainter {
 }
 
 class _TrackPainter extends CustomPainter {
-  _TrackPainter({required this.duration, required this.at, required this.times, required this.ruler, required this.key_});
+  _TrackPainter({required this.duration, required this.at, required this.times, required this.ruler, required this.label, required this.key_});
 
   final int duration;
   final int at;
   final List<int>? times;
   final bool ruler;
+  final TextStyle label;
   final Color key_;
 
   @override
@@ -205,7 +207,7 @@ class _TrackPainter extends CustomPainter {
         final at = x(s * 1000000);
         canvas.drawLine(Offset(at, size.height - 6), Offset(at, size.height), line);
         final text = TextPainter(
-          text: TextSpan(text: '${s}s', style: const TextStyle(fontSize: 10, color: Colors.white60)),
+          text: TextSpan(text: '${s}s', style: label),
           textDirection: TextDirection.ltr,
         )..layout();
         text.paint(canvas, Offset((at - text.width / 2).clamp(0.0, max(0.0, size.width - text.width)), 6));
