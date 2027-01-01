@@ -152,7 +152,7 @@ class _TrackPainter extends CustomPainter {
     final keys = times;
     if (keys == null) {
       // Garis tiap detik (dijarangkan untuk klip panjang).
-      final step = 1000000 * max(1, (duration / 1000000 / 30).ceil());
+      final step = (duration / 30000000).ceil().clamp(1, 1000000) * 1000000;
       for (var t = 0; t <= duration; t += step) {
         canvas.drawLine(Offset(x(t), middle - 4), Offset(x(t), middle + 4), line);
       }
