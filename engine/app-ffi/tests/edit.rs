@@ -330,7 +330,7 @@ fn grading_nodes() {
     let saturation = json!({"value": 0.0, "keys": [
         {"at": 0, "value": 0.0, "curve": "LINEAR"}, {"at": 1_000_000, "value": -1.0, "curve": "LINEAR"}]});
     let grade = json!({"output": "n1", "nodes": [{"id": "n1", "type": "x", "kind": "correct",
-        "x": 1.0, "y": 2.0, "inputs": ["input"], "p": {"saturation": saturation}}]});
+        "x": 1.0, "y": 2.0, "inputs": ["input"], "off": null, "p": {"saturation": saturation}}]});
     let reply = call(
         &mut app,
         json!({"cmd": "patch", "ids": [square], "set": {"ui_grade": grade}}),

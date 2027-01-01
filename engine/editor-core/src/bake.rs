@@ -73,6 +73,8 @@ fn grade(ui: &Value) -> Value {
         .flatten()
         .filter_map(|node| {
             let mut out = node.as_object()?.clone();
+            // Nilai null berarti "bawaan"; engine tidak menerimanya apa adanya.
+            out.retain(|_, value| !value.is_null());
             let values: Map<String, Value> = out
                 .remove("p")
                 .and_then(|p| p.as_object().cloned())

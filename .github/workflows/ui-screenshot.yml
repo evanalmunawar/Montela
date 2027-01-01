@@ -1,0 +1,47 @@
+name: Screenshot UI
+
+# Dorong ke cabang `ui-preview` (atau jalankan manual) untuk melihat tampilan
+# sebelum digabung ke main.
+on:
+  push:
+    branches: [ui-preview]
+  workflow_dispatch:
+
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Install dependensi
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            libavfilter-dev libavdevice-dev clang pkg-config libasound2-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build engine
+        working-directory: engine
+        run: cargo build --release -p montela-app --features ffmpeg
+
+      - name: Analisis dan gambar layar
+        working-directory: flutter_app
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          LD_LIBRARY_PATH="$PWD/../engine/target/release" flutter test tool/screenshot_test.dart
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: flutter_app/shots
+          if-no-files-found: ignore

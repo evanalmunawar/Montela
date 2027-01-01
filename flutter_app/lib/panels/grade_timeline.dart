@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 
 import '../params.dart';
 
-const _gutter = 32.0;
-const _pad = 10.0;
-const _rowHeight = 24.0;
+const _gutter = 44.0;
+const _pad = 12.0;
+const _rulerHeight = 28.0;
+const _minRow = 36.0;
+const _maxRow = 52.0;
 
 /// Baris penanda; `id` null = semua node.
 typedef KeyRow = ({String? id, Widget label, List<int> times, bool active});
@@ -51,7 +53,7 @@ class _KeyTimelineState extends State<KeyTimeline> {
 
   int? _keyNear(KeyRow row, double x, double width) {
     int? best;
-    var distance = 16.0;
+    var distance = 24.0;
     for (final t in row.times) {
       final d = (x - _pad - t / max(1, widget.duration) * (width - 2 * _pad)).abs();
       if (d < distance) {
@@ -62,7 +64,7 @@ class _KeyTimelineState extends State<KeyTimeline> {
     return best;
   }
 
-  Widget _track(KeyRow? row, double height) {
+  Widget _track(KeyRow? row, double height, {bool ruler = false}) {
     final color = Theme.of(context).colorScheme;
     return LayoutBuilder(builder: (context, box) {
       final width = box.maxWidth;
@@ -98,89 +100,134 @@ class _KeyTimelineState extends State<KeyTimeline> {
             duration: widget.duration,
             at: widget.at,
             times: row?.times,
+            ruler: ruler,
             key_: row?.active == true ? color.primary : Colors.white70,
-            head: color.error,
           ),
         ),
       );
     });
   }
 
-  Widget _row(KeyRow row) => SizedBox(
-        key: ValueKey(row.id ?? ''),
-        height: _rowHeight,
-        child: Row(children: [
-          SizedBox(
-            width: _gutter,
-            child: InkWell(
-              onTap: row.id == null ? null : () => widget.onRow(row.id!),
-              child: Center(child: row.label),
-            ),
+  Widget _row(KeyRow row, double height) {
+    final color = Theme.of(context).colorScheme;
+    return Container(
+      key: ValueKey(row.id ?? ''),
+      height: height,
+      color: row.active ? color.primary.withValues(alpha: 0.12) : null,
+      child: Row(children: [
+        SizedBox(
+          width: _gutter,
+          height: height,
+          child: InkWell(
+            onTap: row.id == null ? null : () => widget.onRow(row.id!),
+            child: Center(child: row.label),
           ),
-          Expanded(child: _track(row, _rowHeight)),
-        ]),
-      );
+        ),
+        Expanded(child: _track(row, height)),
+      ]),
+    );
+  }
+
+  Widget _blank(double height, {bool ruler = false}) => Row(children: [
+        const SizedBox(width: _gutter),
+        Expanded(child: _track(null, height, ruler: ruler)),
+      ]);
 
   @override
-  Widget build(BuildContext context) => Column(children: [
-        Row(children: [
-          const SizedBox(width: _gutter),
-          Expanded(child: _track(null, 20)),
-        ]),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: _rowHeight * 3),
-          child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [for (final r in widget.rows) _row(r)]),
-        ),
-      ]);
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final space = max(0.0, box.maxHeight - _rulerHeight);
+        final height = (space / max(1, widget.rows.length)).clamp(_minRow, _maxRow);
+        final fits = height * widget.rows.length <= space;
+        return Stack(children: [
+          Column(children: [
+            _blank(_rulerHeight, ruler: true),
+            if (fits) ...[
+              for (final r in widget.rows) _row(r, height),
+              // Ruang sisa tetap bisa dipakai menggeser playhead.
+              Expanded(child: _blank(double.infinity)),
+            ] else
+              Expanded(
+                child: ListView(padding: EdgeInsets.zero, children: [for (final r in widget.rows) _row(r, height)]),
+              ),
+          ]),
+          Positioned.fill(
+            left: _gutter,
+            child: IgnorePointer(
+              child: CustomPaint(painter: _HeadPainter(widget.duration, widget.at, Theme.of(context).colorScheme.error)),
+            ),
+          ),
+        ]);
+      });
 }
 
-/// `times` null = penggaris.
+double _xOf(num time, int duration, double width) => _pad + time / max(1, duration) * (width - 2 * _pad);
+
+class _HeadPainter extends CustomPainter {
+  _HeadPainter(this.duration, this.at, this.color);
+
+  final int duration;
+  final int at;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final x = _xOf(at, duration, size.width);
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2;
+    canvas.drawCircle(Offset(x, 8), 7, paint);
+    canvas.drawLine(Offset(x, 8), Offset(x, size.height), paint);
+  }
+
+  @override
+  bool shouldRepaint(_HeadPainter old) => true;
+}
+
 class _TrackPainter extends CustomPainter {
-  _TrackPainter({required this.duration, required this.at, required this.times, required this.key_, required this.head});
+  _TrackPainter({required this.duration, required this.at, required this.times, required this.ruler, required this.key_});
 
   final int duration;
   final int at;
   final List<int>? times;
+  final bool ruler;
   final Color key_;
-  final Color head;
 
   @override
   void paint(Canvas canvas, Size size) {
-    double x(num t) => _pad + t / max(1, duration) * (size.width - 2 * _pad);
-    final middle = size.height / 2;
+    double x(num t) => _xOf(t, duration, size.width);
     final line = Paint()..color = Colors.white24;
-    final keys = times;
-    if (keys == null) {
-      // Garis tiap detik (dijarangkan untuk klip panjang).
-      final step = (duration / 30000000).ceil().clamp(1, 1000000) * 1000000;
-      for (var t = 0; t <= duration; t += step) {
-        canvas.drawLine(Offset(x(t), middle - 4), Offset(x(t), middle + 4), line);
+    final middle = size.height / 2;
+    if (ruler) {
+      // Angka detik, dijarangkan supaya tidak bertumpuk.
+      final seconds = duration / 1000000;
+      final step = max(1, (seconds * 44 / max(1.0, size.width)).ceil());
+      for (var s = 0; s <= seconds; s += step) {
+        final at = x(s * 1000000);
+        canvas.drawLine(Offset(at, size.height - 6), Offset(at, size.height), line);
+        final text = TextPainter(
+          text: TextSpan(text: '${s}s', style: const TextStyle(fontSize: 10, color: Colors.white60)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        text.paint(canvas, Offset((at - text.width / 2).clamp(0.0, max(0.0, size.width - text.width)), 6));
       }
-      canvas.drawCircle(Offset(x(at), middle), 6, Paint()..color = head);
-    } else {
-      canvas.drawLine(Offset(_pad, middle), Offset(size.width - _pad, middle), line);
-      for (final t in keys) {
-        final near = (t - at).abs() <= keySnap;
-        final r = near ? 7.0 : 5.5;
-        final c = Offset(x(t), middle);
-        canvas.drawPath(
-          Path()
-            ..moveTo(c.dx, c.dy - r)
-            ..lineTo(c.dx + r, c.dy)
-            ..lineTo(c.dx, c.dy + r)
-            ..lineTo(c.dx - r, c.dy)
-            ..close(),
-          Paint()..color = key_,
-        );
-      }
+      return;
     }
-    canvas.drawLine(
-      Offset(x(at), keys == null ? middle : 0),
-      Offset(x(at), size.height),
-      Paint()
-        ..color = head
-        ..strokeWidth = 1.5,
-    );
+    final keys = times;
+    if (keys == null) return;
+    canvas.drawLine(Offset(_pad, middle), Offset(size.width - _pad, middle), line);
+    for (final t in keys) {
+      final r = (t - at).abs() <= keySnap ? 11.0 : 9.0;
+      final c = Offset(x(t), middle);
+      canvas.drawPath(
+        Path()
+          ..moveTo(c.dx, c.dy - r)
+          ..lineTo(c.dx + r, c.dy)
+          ..lineTo(c.dx, c.dy + r)
+          ..lineTo(c.dx - r, c.dy)
+          ..close(),
+        Paint()..color = key_,
+      );
+    }
   }
 
   @override

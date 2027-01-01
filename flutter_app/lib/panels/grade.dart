@@ -93,7 +93,7 @@ class _GradePanelState extends State<GradePanel> {
           'p': node['p'],
           'curves': node['curves'],
           'mode': node['mode'] ?? old['mode'],
-          'off': node['off'] ?? old['off'],
+          'off': node['off'] ?? old['off'] ?? false,
         },
       ),
       gesture,
@@ -147,15 +147,17 @@ class _GradePanelState extends State<GradePanel> {
       final wide = box.maxWidth > 700;
       final tab = wide && _tab == _Tab.nodes ? _Tab.wheels : _tab;
       final node = _active(tab);
-      final content = Column(children: [
-        if (tab == _Tab.wheels || tab == _Tab.curves) _picker(node!),
-        Expanded(child: _content(tab, node)),
-      ]);
+      final content = _content(tab, node);
+      // Alat hanya setinggi yang dibutuhkan; sisanya untuk timeline.
+      final wheel = (((wide ? box.maxWidth * 4 / 9 : box.maxWidth) - 24) / 3 - 8).clamp(72.0, 170.0);
+      final wanted = tab == _Tab.curves ? 260.0 : max(220.0, wheel + 96);
+      final tools = max(120.0, min(wanted, box.maxHeight - 96 - 120));
       return Column(children: [
         _transport(node),
-        _timeline(node),
+        Expanded(child: _timeline(node, tab)),
         const Divider(height: 1),
-        Expanded(
+        SizedBox(
+          height: tools,
           child: wide
               ? Row(children: [
                   Expanded(flex: 5, child: _nodes()),
@@ -200,7 +202,7 @@ class _GradePanelState extends State<GradePanel> {
     ]);
   }
 
-  Widget _timeline(Json? active) {
+  Widget _timeline(Json? active, _Tab tab) {
     final nodes = nodesOf(_grade);
     final rows = <KeyRow>[
       (
@@ -210,8 +212,7 @@ class _GradePanelState extends State<GradePanel> {
         active: false,
       ),
       for (final n in nodes)
-        if (n['id'] == active?['id'] || keyTimes(paramsIn(n)).isNotEmpty)
-          (
+        (
             id: n['id'] as String,
             label: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(nodeIcons[n['kind']], size: 13),
@@ -226,7 +227,8 @@ class _GradePanelState extends State<GradePanel> {
       at: _at,
       rows: rows,
       onSeek: _seek,
-      onRow: (id) => setState(() => _selected = id),
+      // Di tab pengaturan, memilih baris ikut membuka alat yang cocok.
+      onRow: (id) => tab == _Tab.nodes ? setState(() => _selected = id) : _open(id),
       onDragStart: (id, time) {
         _origin = _grade;
         _originRow = id;
@@ -240,25 +242,6 @@ class _GradePanelState extends State<GradePanel> {
         _seek(to);
       },
       onDelete: (id, time) => _save(mapNodeParams(_grade, id, (p) => unmark(p, time))),
-    );
-  }
-
-  /// Pilih node sejenis kalau lebih dari satu, sekaligus tombol mata.
-  Widget _picker(Json node) {
-    final same = [for (final n in nodesOf(_grade)) if (n['kind'] == node['kind']) n];
-    if (same.length < 2) return const SizedBox(height: 4);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Chips([
-        for (final n in same)
-          ChoiceChip(
-            visualDensity: VisualDensity.compact,
-            showCheckmark: false,
-            label: Text(nodeNumber(n)),
-            selected: n['id'] == node['id'],
-            onSelected: (_) => setState(() => _selected = n['id'] as String),
-          ),
-      ]),
     );
   }
 
