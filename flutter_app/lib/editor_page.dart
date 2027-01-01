@@ -6,6 +6,7 @@ import 'core.dart';
 import 'dock.dart';
 import 'drawing.dart';
 import 'export_dialog.dart';
+import 'grade_model.dart';
 import 'graph.dart';
 import 'panels/clip.dart';
 import 'panels/grade.dart';
