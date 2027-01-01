@@ -472,7 +472,7 @@ class _GraphViewState extends State<GraphView> {
     if (linked.isNotEmpty) {
       // Contoh hasil: video pertama yang tersambung, setelah warnanya penuh.
       final (clip, link) = linked.first;
-      final time = clip.start + min(max(link.full, clip.duration ~/ 2), max(0, clip.duration - 1));
+      final time = clip.start + min<int>(max<int>(link.full, clip.duration ~/ 2), max<int>(0, clip.duration - 1));
       final look = {...node}
         ..remove('x')
         ..remove('y');
