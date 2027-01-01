@@ -89,6 +89,43 @@ fn grade(ui: &Value) -> Value {
     json!({"output": ui["output"], "nodes": nodes})
 }
 
+/// Sambungkan node global (`graph`) yang tertaut ke klip di ujung grafnya.
+/// Tautan ada di klip (`ui_links`) supaya ikut saat dipotong atau disalin.
+fn link_global(clip: &mut Clip, graph: &Value) {
+    let Some(links) = clip.extra.get("ui_links").and_then(Value::as_array) else {
+        return;
+    };
+    let own = clip.extra.get("grade");
+    let mut nodes: Vec<Value> = own
+        .and_then(|g| g["nodes"].as_array().cloned())
+        .unwrap_or_default();
+    let mut output = own
+        .and_then(|g| g["output"].as_str())
+        .unwrap_or("input")
+        .to_string();
+    let before = nodes.len();
+    for node in graph["nodes"].as_array().into_iter().flatten() {
+        let Some(link) = links.iter().find(|l| l["node"] == node["id"]) else {
+            continue;
+        };
+        let mut engine = grade(&json!({ "nodes": [node] }))["nodes"][0].take();
+        let id = format!("global:{}", node["id"].as_str().unwrap_or_default());
+        engine["id"] = id.clone().into();
+        engine["inputs"] = json!([output]);
+        engine["shift"] = clip.start_at.into();
+        engine["ramp"] = json!([
+            link["from"].as_i64().unwrap_or(0),
+            link["full"].as_i64().unwrap_or(0)
+        ]);
+        nodes.push(engine);
+        output = id;
+    }
+    if nodes.len() > before {
+        clip.extra
+            .insert("grade".into(), json!({"output": output, "nodes": nodes}));
+    }
+}
+
 /// Kurva `volume` dari `ui_volume` dan fade.
 fn volume(clip: &Clip) -> Value {
     let number = |key: &str, default: f64| {
@@ -183,6 +220,8 @@ pub(crate) fn bake(clip: &mut Clip, canvas: Canvas) {
     if let Some(value) = clip.extra.get("ui_fill").map(fill) {
         clip.extra.insert("fill".into(), value);
     }
+    // Selalu dibangun ulang: proyek tersimpan memuat hasil bake sebelumnya.
+    clip.extra.remove("grade");
     if let Some(value) = clip.extra.get("ui_grade").map(grade) {
         clip.extra.insert("grade".into(), value);
     }
@@ -217,6 +256,16 @@ pub(crate) fn shift_right_part(clip: &mut Clip, offset: i64, old_duration: i64) 
     for key in ["ui_style", "ui_fill", "ui_grade"] {
         if let Some(value) = clip.extra.get_mut(key) {
             shift_params(value, offset);
+        }
+    }
+    // Datangnya warna global ikut bergeser.
+    if let Some(links) = clip.extra.get_mut("ui_links").and_then(Value::as_array_mut) {
+        for link in links {
+            for key in ["from", "full"] {
+                if let Some(at) = link[key].as_i64() {
+                    link[key] = (at - offset).into();
+                }
+            }
         }
     }
     // Video pengisi ikut lanjut.
@@ -271,6 +320,9 @@ impl Document {
         for clip in doc.tracks.iter_mut().flat_map(|t| &mut t.clips) {
             let frame = frame_of(clip);
             bake(clip, Canvas { frame, output });
+            if let Some(graph) = self.extra.get("ui_graph") {
+                link_global(clip, graph);
+            }
         }
         if video_audio {
             let mirrored: Vec<Track> = doc

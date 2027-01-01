@@ -22,11 +22,46 @@ const _tabs = {
   _Tab.nodes: ('Node', Icons.account_tree),
 };
 
-class GradePanel extends StatefulWidget {
-  const GradePanel(this.editor, this.clip, {super.key, required this.onClose});
+/// Asal data grading: graf milik satu klip, atau satu node global.
+abstract class GradeSource {
+  Json get grade;
+  void save(Json grade, int? gesture);
+
+  /// Waktu timeline untuk posisi nol di panel, dan panjangnya.
+  int get start;
+  int get duration;
+
+  /// Hanya satu node: tidak ada tab Node.
+  bool get single => false;
+}
+
+class ClipGrade extends GradeSource {
+  ClipGrade(this.editor, this.clip);
 
   final EditorController editor;
   final ClipView clip;
+
+  @override
+  Json get grade => editor.project.find(clip.id)?.data['ui_grade'] as Json? ?? emptyGrade();
+
+  @override
+  void save(Json grade, int? gesture) {
+    final empty = nodesOf(grade).isEmpty;
+    editor.patch({'ui_grade': empty ? null : grade}, gesture: gesture, ids: [clip.id]);
+  }
+
+  @override
+  int get start => clip.start;
+
+  @override
+  int get duration => clip.duration;
+}
+
+class GradePanel extends StatefulWidget {
+  const GradePanel(this.editor, this.source, {super.key, required this.onClose});
+
+  final EditorController editor;
+  final GradeSource source;
   final VoidCallback onClose;
 
   @override
@@ -47,14 +82,23 @@ class _GradePanelState extends State<GradePanel> {
   EditorController get _editor => widget.editor;
 
   /// Dibaca dari proyek terbaru: beberapa perubahan bisa datang sebelum digambar ulang.
-  Json get _grade => _editor.project.find(widget.clip.id)?.data['ui_grade'] as Json? ?? emptyGrade();
-  int get _at => _editor.local;
+  Json get _grade => widget.source.grade;
+  int get _at => (_editor.playhead - widget.source.start).clamp(0, widget.source.duration);
+  bool get _inside {
+    final offset = _editor.playhead - widget.source.start;
+    return offset >= 0 && offset <= widget.source.duration;
+  }
 
   static int _stamp() => DateTime.now().millisecondsSinceEpoch;
 
-  void _save(Json grade, [int? gesture]) {
-    final empty = nodesOf(grade).isEmpty;
-    _editor.patch({'ui_grade': empty ? null : grade}, gesture: gesture, ids: [widget.clip.id]);
+  void _save(Json grade, [int? gesture]) => widget.source.save(grade, gesture);
+
+  /// Tab yang cocok untuk satu-satunya node global.
+  _Tab _fit(_Tab tab) {
+    if (!widget.source.single) return tab;
+    final curves = nodesOf(_grade).firstOrNull?['kind'] == 'curves';
+    if (tab == _Tab.sliders) return tab;
+    return curves ? _Tab.curves : _Tab.wheels;
   }
 
   /// Node yang diatur tab ini. Kalau belum ada, dikembalikan node netral tanpa
@@ -63,6 +107,7 @@ class _GradePanelState extends State<GradePanel> {
     final grade = _grade;
     final selected = nodeById(grade, _selected);
     final kind = switch (tab) { _Tab.wheels => 'correct', _Tab.curves => 'curves', _ => null };
+    if (widget.source.single) return nodesOf(grade).firstOrNull;
     if (tab == _Tab.nodes) return selected;
     if (selected != null && (kind == null || selected['kind'] == kind)) return selected;
     final wanted = kind ?? 'correct';
@@ -138,14 +183,14 @@ class _GradePanelState extends State<GradePanel> {
     });
   }
 
-  void _seek(int time) => _editor.seek(widget.clip.start + time.clamp(0, max(0, widget.clip.duration - 1)));
+  void _seek(int time) => _editor.seek(widget.source.start + time.clamp(0, max(0, widget.source.duration - 1)));
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, box) {
       // Layar lebar: node selalu tampil di kiri.
-      final wide = box.maxWidth > 700;
-      final tab = wide && _tab == _Tab.nodes ? _Tab.wheels : _tab;
+      final wide = box.maxWidth > 700 && !widget.source.single;
+      final tab = _fit(wide && _tab == _Tab.nodes ? _Tab.wheels : _tab);
       final node = _active(tab);
       final content = _content(tab, node);
       // Alat hanya setinggi yang dibutuhkan; sisanya untuk timeline.
@@ -185,7 +230,7 @@ class _GradePanelState extends State<GradePanel> {
       button('Penanda berikutnya', Icons.skip_next, after == null ? null : () => _seek(after)),
       Expanded(
         child: Text(
-          '${(_at / 1e6).toStringAsFixed(1)} / ${seconds(widget.clip.duration / 1e6)}',
+          '${(_at / 1e6).toStringAsFixed(1)} / ${seconds(widget.source.duration / 1e6)}',
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.labelSmall,
         ),
@@ -197,7 +242,7 @@ class _GradePanelState extends State<GradePanel> {
       ),
       MarkerButton(
         marked: marked,
-        onPressed: node == null || !_editor.inside ? null : () => _saveNode(toggleMark(node, _at)),
+        onPressed: node == null || !_inside ? null : () => _saveNode(toggleMark(node, _at)),
       ),
     ]);
   }
@@ -205,25 +250,26 @@ class _GradePanelState extends State<GradePanel> {
   Widget _timeline(Json? active, _Tab tab) {
     final nodes = nodesOf(_grade);
     final rows = <KeyRow>[
-      (
-        id: null,
-        label: const Icon(Icons.diamond_outlined, size: 14),
-        times: keyTimes([for (final n in nodes) paramsIn(n)]),
-        active: false,
-      ),
+      if (!widget.source.single)
+        (
+          id: null,
+          label: const Icon(Icons.diamond_outlined, size: 14),
+          times: keyTimes([for (final n in nodes) paramsIn(n)]),
+          active: false,
+        ),
       for (final n in nodes)
         (
             id: n['id'] as String,
             label: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(nodeIcons[n['kind']], size: 13),
-              Text(nodeNumber(n), style: Theme.of(context).textTheme.labelSmall),
+              if (!widget.source.single) Text(nodeNumber(n), style: Theme.of(context).textTheme.labelSmall),
             ]),
             times: keyTimes(paramsIn(n)),
             active: n['id'] == active?['id'],
           ),
     ];
     return KeyTimeline(
-      duration: widget.clip.duration,
+      duration: widget.source.duration,
       at: _at,
       rows: rows,
       onSeek: _seek,
@@ -249,7 +295,7 @@ class _GradePanelState extends State<GradePanel> {
     final color = Theme.of(context).colorScheme;
     return Row(children: [
       for (final e in _tabs.entries)
-        if (!wide || e.key != _Tab.nodes)
+        if (_shown(e.key, wide))
           Expanded(
             child: IconButton(
               tooltip: e.value.$1,
@@ -258,6 +304,11 @@ class _GradePanelState extends State<GradePanel> {
             ),
           ),
     ]);
+  }
+
+  bool _shown(_Tab tab, bool wide) {
+    if (tab == _Tab.nodes) return !wide && !widget.source.single;
+    return _fit(tab) == tab;
   }
 
   Widget _content(_Tab tab, Json? node) => switch (tab) {

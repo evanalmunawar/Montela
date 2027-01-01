@@ -76,6 +76,39 @@ pub unsafe extern "C" fn montela_render(
     let frame = catch_unwind(AssertUnwindSafe(|| {
         (*handle).app().render(time_us, max_side)
     }));
+    hand_over(frame, width, height)
+}
+
+/// Seperti [`montela_render`] tapi hanya klip `id`, untuk gambar kecil node.
+/// `globals` bukan nol = warna dari node global ikut diterapkan.
+///
+/// # Safety
+/// Sama dengan [`montela_render`]; `id` teks UTF-8 berakhiran nol.
+#[no_mangle]
+pub unsafe extern "C" fn montela_render_clip(
+    handle: *const Handle,
+    id: *const c_char,
+    time_us: i64,
+    max_side: u32,
+    globals: i32,
+    width: *mut u32,
+    height: *mut u32,
+) -> *mut u8 {
+    let frame = catch_unwind(AssertUnwindSafe(|| {
+        let id = CStr::from_ptr(id).to_string_lossy();
+        (*handle)
+            .app()
+            .render_clip(&id, time_us, max_side, globals != 0)
+    }));
+    hand_over(frame, width, height)
+}
+
+/// Serahkan hasil render ke pemanggil; null kalau gagal.
+unsafe fn hand_over(
+    frame: std::thread::Result<Result<Rendered, String>>,
+    width: *mut u32,
+    height: *mut u32,
+) -> *mut u8 {
     let Ok(Ok(frame)) = frame else {
         return std::ptr::null_mut();
     };

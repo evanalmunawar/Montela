@@ -61,6 +61,43 @@ void main() {
       },
     });
 
+    // Klip kedua dan satu node koreksi global yang tersambung ke keduanya.
+    final second = core.call({
+      'cmd': 'add_layer',
+      'at': 2000000,
+      'data': {
+        'shape': {'path': 'M 50 0 L 100 100 L 0 100 Z', 'size': 0.6, 'stretch': 1.0, 'fill': [70, 150, 230, 255]},
+      },
+    })['selected'] as String;
+    core.call({
+      'cmd': 'graph',
+      'graph': {
+        'nodes': [
+          {
+            'id': 'g1',
+            'kind': 'correct',
+            'p': {
+              'temperature': {'value': 0.8, 'keys': []},
+              'saturation': {'value': -0.4, 'keys': [_key(1.0, -0.4), _key(4.0, 0.5)]},
+            },
+            'curves': {},
+          },
+        ],
+      },
+    });
+    var linked = state;
+    for (final (id, from, full) in [(clip, 0.6, 2.6), (second, 1.4, 3.6)]) {
+      linked = core.call({
+        'cmd': 'patch',
+        'ids': [id],
+        'set': {
+          'ui_links': [
+            {'node': 'g1', 'from': (from * 1e6).round(), 'full': (full * 1e6).round()},
+          ],
+        },
+      });
+    }
+
     final screen = GlobalKey();
     await tester.pumpWidget(RepaintBoundary(
       key: screen,
@@ -70,7 +107,7 @@ void main() {
           fontFamily: 'Roboto',
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF7C5CFF), brightness: Brightness.dark),
         ),
-        home: EditorPage(core: core, opened: state),
+        home: EditorPage(core: core, opened: linked),
       ),
     ));
 
@@ -109,6 +146,18 @@ void main() {
       await tester.tap(find.byTooltip(tip));
       await shoot(name);
     }
+    // Kanvas node global: tutup panel, lalu tombol +node di preview.
+    await tester.tap(find.byTooltip('Tutup'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await shoot('5-tombol-node');
+    await tester.tap(find.byTooltip('Node'));
+    await shoot('6-kanvas-node');
+    await tester.tap(find.byKey(const ValueKey('node-g1')));
+    await shoot('7-koreksi-global');
+    await tester.tap(find.byTooltip('Tutup'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(ValueKey('video-$second')));
+    await shoot('8-edit-video-sendiri');
     // Lepas halaman supaya ticker pemutar ikut dibuang.
     await tester.pumpWidget(const SizedBox.shrink());
   });

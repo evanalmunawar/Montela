@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::bake::shift_right_part;
 use crate::curve::constant;
-use crate::history::History;
+use crate::history::{History, Step};
 use crate::layout::{
     move_to_row, move_track, place_clip, push_overlaps, replace_and_close, snap_delta,
 };
@@ -69,6 +69,9 @@ pub(crate) fn halves(clip: &Clip, offset: i64) -> (Clip, Clip) {
 }
 
 /// Dokumen yang sedang diedit beserta riwayatnya.
+/// Kunci graf node global di dokumen.
+const GRAPH: &str = "ui_graph";
+
 #[derive(Debug, Default)]
 pub struct Editor {
     doc: Document,
@@ -100,11 +103,43 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> bool {
-        self.history.step(&mut self.doc.tracks, false)
+        self.step(false)
     }
 
     pub fn redo(&mut self) -> bool {
-        self.history.step(&mut self.doc.tracks, true)
+        self.step(true)
+    }
+
+    fn current(&self) -> Step {
+        (self.doc.tracks.clone(), self.doc.extra.get(GRAPH).cloned())
+    }
+
+    fn step(&mut self, redo: bool) -> bool {
+        let Some((tracks, graph)) = self.history.step(self.current(), redo) else {
+            return false;
+        };
+        self.doc.tracks = tracks;
+        self.put_graph(graph);
+        true
+    }
+
+    fn put_graph(&mut self, graph: Option<Value>) {
+        match graph {
+            Some(graph) => self.doc.extra.insert(GRAPH.into(), graph),
+            None => self.doc.extra.remove(GRAPH),
+        };
+    }
+
+    /// Ganti graf node global; `None` menghapusnya.
+    pub fn set_graph(&mut self, graph: Option<Value>, gesture_ms: Option<u64>) {
+        let before = self.current();
+        self.put_graph(graph);
+        self.history.record(
+            before,
+            &self.doc.tracks,
+            self.doc.extra.get(GRAPH),
+            gesture_ms,
+        );
     }
 
     /// Jalankan perubahan pada baris dan catat ke riwayat. Baris yang jadi
@@ -114,10 +149,15 @@ impl Editor {
         gesture_ms: Option<u64>,
         edit: impl FnOnce(&mut Vec<Track>) -> R,
     ) -> R {
-        let before = self.doc.tracks.clone();
+        let before = self.current();
         let result = edit(&mut self.doc.tracks);
         self.doc.tracks.retain(|t| !t.clips.is_empty());
-        self.history.record(before, &self.doc.tracks, gesture_ms);
+        self.history.record(
+            before,
+            &self.doc.tracks,
+            self.doc.extra.get(GRAPH),
+            gesture_ms,
+        );
         result
     }
 

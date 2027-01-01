@@ -6,6 +6,7 @@ import 'core.dart';
 import 'dock.dart';
 import 'drawing.dart';
 import 'export_dialog.dart';
+import 'graph.dart';
 import 'panels/clip.dart';
 import 'panels/grade.dart';
 import 'panels/motion.dart';
@@ -44,10 +45,19 @@ class _EditorPageState extends State<EditorPage> {
   Json? _local;
   ValueChanged<int>? _pick;
 
+  /// Kanvas node global tampil menggantikan preview.
+  bool _nodes = false;
+
+  /// Video yang sedang diedit sendirian, atau node global yang sedang diatur.
+  String? _nodeVideo;
+  String? _nodeGlobal;
+  late final Thumbs _thumbs = Thumbs(widget.core);
+
   @override
   void initState() {
     super.initState();
     _editor.onError = _showError;
+    _editor.addListener(_follow);
     _lifecycle;
   }
 
@@ -55,6 +65,7 @@ class _EditorPageState extends State<EditorPage> {
   void dispose() {
     _lifecycle.dispose();
     _drawing?.dispose();
+    _thumbs.dispose();
     _editor.dispose();
     super.dispose();
   }
@@ -79,6 +90,71 @@ class _EditorPageState extends State<EditorPage> {
         _pick = null;
       });
 
+  /// Di dalam node: ikuti klip yang dipilih, dan keluar kalau isinya hilang.
+  void _follow() {
+    final video = _nodeVideo;
+    final node = _nodeGlobal;
+    if (node != null && nodeById(_editor.project.graph ?? const {}, node) == null) {
+      _leaveNode();
+    } else if (video != null) {
+      final clip = _editor.clip;
+      if (clip != null && isVideoNode(clip) && clip.id != video) {
+        _nodeVideo = clip.id;
+        _editor.run({'cmd': 'solo', 'id': clip.id});
+      } else if (_editor.project.find(video) == null) {
+        _leaveNode();
+      }
+    }
+  }
+
+  void _openCanvas() {
+    _editor.stop();
+    setState(() {
+      _panel = null;
+      _pick = null;
+      _nodes = true;
+    });
+  }
+
+  void _openVideo(ClipView clip) {
+    setState(() {
+      _nodes = false;
+      _nodeVideo = clip.id;
+    });
+    _editor.select(clip.id);
+    _editor.run({'cmd': 'solo', 'id': clip.id});
+    if (!_editor.inside) _editor.seek(clip.start);
+  }
+
+  void _openNode(String id) {
+    final linked = linkedTo(_editor.project, id);
+    setState(() {
+      _nodes = false;
+      _nodeGlobal = id;
+    });
+    // Tampilkan saat yang efeknya kelihatan.
+    final playhead = _editor.playhead;
+    if (linked.isEmpty) {
+      _showError('Node ini belum tersambung ke video');
+    } else if (!linked.any((l) => playhead >= l.$1.start + l.$2.full && playhead < l.$1.end)) {
+      final (clip, link) = linked.first;
+      _editor.seek(clip.start + link.full.clamp(0, clip.duration - 1));
+    }
+  }
+
+  /// Kembali dari editor node ke kanvas.
+  void _leaveNode() {
+    final solo = _nodeVideo != null;
+    setState(() {
+      _nodeVideo = null;
+      _nodeGlobal = null;
+      _panel = null;
+      _pick = null;
+      _nodes = true;
+    });
+    if (solo) _editor.run({'cmd': 'solo'});
+  }
+
   /// Tombol kembali menutup alat yang terbuka, bukan keluar dari editor.
   void _back() {
     if (_editor.recording) {
@@ -89,6 +165,10 @@ class _EditorPageState extends State<EditorPage> {
       _editor.endMulti();
     } else if (_panelOpen) {
       _closePanel();
+    } else if (_nodeVideo != null || _nodeGlobal != null) {
+      _leaveNode();
+    } else if (_nodes) {
+      setState(() => _nodes = false);
     }
   }
 
@@ -362,6 +442,49 @@ class _EditorPageState extends State<EditorPage> {
         }),
       );
 
+  /// Preview dengan tombol node, atau penanda sedang di dalam node mana.
+  Widget _preview() {
+    final preview = ColoredBox(color: Colors.black, child: Preview(_editor, drawing: _drawing, onPick: _pick));
+    if (_drawing != null || _editor.multiMode) return preview;
+    final video = _editor.project.find(_nodeVideo);
+    final inNode = _nodeVideo != null || _nodeGlobal != null;
+    return Stack(children: [
+      Positioned.fill(child: preview),
+      if (inNode)
+        Positioned(
+          left: 4,
+          top: 4,
+          child: ActionChip(
+            avatar: const Icon(Icons.arrow_back, size: 18),
+            label: Icon(video != null ? Icons.movie : Icons.color_lens, size: 18),
+            tooltip: 'Kembali ke node',
+            onPressed: _leaveNode,
+          ),
+        )
+      else if (!_panelOpen && _editor.project.clips.any(isVideoNode))
+        Positioned(
+          right: 4,
+          top: 4,
+          child: IconButton.filledTonal(tooltip: 'Node', icon: const Icon(Icons.hub), onPressed: _openCanvas),
+        ),
+    ]);
+  }
+
+  Widget _canvas() => Stack(children: [
+        Positioned.fill(
+          child: GraphView(_editor, _thumbs, onOpenVideo: _openVideo, onOpenNode: _openNode),
+        ),
+        Positioned(
+          right: 4,
+          top: 4,
+          child: IconButton.filledTonal(
+            tooltip: 'Tutup node',
+            icon: const Icon(Icons.close),
+            onPressed: () => setState(() => _nodes = false),
+          ),
+        ),
+      ]);
+
   /// Pintasan keyboard desktop; tidak berlaku selagi mengetik.
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent || !node.hasPrimaryFocus || _drawing != null) return KeyEventResult.ignored;
@@ -398,7 +521,13 @@ class _EditorPageState extends State<EditorPage> {
           child: ListenableBuilder(
             listenable: _editor,
             builder: (context, _) => PopScope(
-              canPop: _drawing == null && !_panelOpen && !_editor.multiMode && !_editor.recording,
+              canPop: _drawing == null &&
+                  !_panelOpen &&
+                  !_editor.multiMode &&
+                  !_editor.recording &&
+                  !_nodes &&
+                  _nodeVideo == null &&
+                  _nodeGlobal == null,
               onPopInvokedWithResult: (didPop, _) {
                 if (!didPop) _back();
               },
@@ -408,16 +537,26 @@ class _EditorPageState extends State<EditorPage> {
                   final dockHeight = (box.maxHeight * 0.36).clamp(150.0, 320.0);
                   return Column(children: [
                     if (_editor.busy || _editor.preparing) const LinearProgressIndicator(),
-                    Expanded(
-                      flex: 3,
-                      child: ColoredBox(color: Colors.black, child: Preview(_editor, drawing: _drawing, onPick: _pick)),
-                    ),
-                    if (_drawing != null)
+                    if (_nodes) ...[
+                      Expanded(child: _canvas()),
+                      _transport(),
+                      SizedBox(height: 120, child: _timeline()),
+                    ] else
+                      Expanded(flex: 3, child: _preview()),
+                    if (_nodes)
+                      const SizedBox.shrink()
+                    else if (_nodeGlobal != null)
+                      Expanded(
+                        flex: 5,
+                        child: GradePanel(_editor, NodeGrade(_editor, _nodeGlobal!),
+                            key: ValueKey('node-$_nodeGlobal-panel'), onClose: _leaveNode),
+                      )
+                    else if (_drawing != null)
                       Expanded(flex: 3, child: DrawingPanel(_drawing!, onDone: _finishDrawing))
                     else if (_grading)
                       Expanded(
                         flex: 5,
-                        child: GradePanel(_editor, _editor.clip!,
+                        child: GradePanel(_editor, ClipGrade(_editor, _editor.clip!),
                             key: ValueKey('grade-$_panelClip'), onClose: _closePanel),
                       )
                     else ...[

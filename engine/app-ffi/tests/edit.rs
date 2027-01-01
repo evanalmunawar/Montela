@@ -349,3 +349,73 @@ fn grading_nodes() {
     assert!(find(&reply, &square)["data"]["grade"].is_null());
     assert_eq!(middle(&mut app, 1_000_000), [255, 0, 0]);
 }
+
+#[test]
+fn global_node() {
+    let dir = folder("global");
+    let mut app = App::default();
+    call(
+        &mut app,
+        json!({"cmd": "create", "root": dir, "name": "N", "width": 1080, "height": 1080}),
+    );
+    let shape = |color: [u8; 3]| {
+        json!({"shape": {"path": "M 0 0 L 100 0 L 100 100 L 0 100 Z", "size": 0.5,
+            "stretch": 1.0, "fill": [color[0], color[1], color[2], 255]}})
+    };
+    let add = |app: &mut App, at: i64, color| {
+        let reply = call(
+            app,
+            json!({"cmd": "add_layer", "at": at, "data": shape(color)}),
+        );
+        reply["selected"].as_str().unwrap().to_string()
+    };
+    let red = add(&mut app, 0, [255, 0, 0]);
+    let blue = add(&mut app, 10_000_000, [0, 0, 255]);
+
+    // Satu node hitam-putih untuk dua klip; di klip kedua datangnya bertahap.
+    let graph = json!({"nodes": [{"id": "g1", "kind": "correct", "x": 1.0, "y": 2.0,
+        "p": {"saturation": {"value": -1.0, "keys": []}}}]});
+    let reply = call(&mut app, json!({"cmd": "graph", "graph": graph}));
+    assert_eq!(reply["state"]["graph"]["nodes"][0]["id"], "g1");
+    assert_eq!(middle(&mut app, 0), [255, 0, 0], "belum tersambung");
+    let link =
+        |from: i64, full: i64| json!({"ui_links": [{"node": "g1", "from": from, "full": full}]});
+    call(
+        &mut app,
+        json!({"cmd": "patch", "ids": [red], "set": link(0, 0)}),
+    );
+    call(
+        &mut app,
+        json!({"cmd": "patch", "ids": [blue], "set": link(500_000, 1_500_000)}),
+    );
+    let [r, g, b] = middle(&mut app, 0);
+    assert!(r == g && g == b, "{r} {g} {b}");
+    assert_eq!(middle(&mut app, 10_200_000), [0, 0, 255]);
+    let half = middle(&mut app, 11_000_000);
+    assert!(
+        half[0] > 0 && half[2] < 255 && half[2] > half[0],
+        "{half:?}"
+    );
+    let [r, g, b] = middle(&mut app, 11_600_000);
+    assert!(r == g && g == b, "{r} {g} {b}");
+
+    // Gambar kecil dan mode edit sendirian tidak memakai warna global kalau diminta.
+    let thumb = app.render_clip(&red, 0, 96, false).unwrap();
+    assert!(thumb.rgba.chunks(4).any(|p| p[..3] == [255, 0, 0]));
+    call(&mut app, json!({"cmd": "solo", "id": red}));
+    assert_eq!(middle(&mut app, 0), [255, 0, 0]);
+    call(&mut app, json!({"cmd": "solo"}));
+    assert_ne!(middle(&mut app, 0), [255, 0, 0]);
+
+    // Dibuka ulang: hasil bake lama tidak menumpuk, dan hapus graf mengembalikan warna.
+    let mut again = App::default();
+    let folder = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
+    call(&mut again, json!({"cmd": "open", "dir": folder.path()}));
+    let [r, g, b] = middle(&mut again, 0);
+    assert!(r == g && g == b, "{r} {g} {b}");
+    call(&mut again, json!({"cmd": "graph"}));
+    assert_eq!(middle(&mut again, 0), [255, 0, 0]);
+    call(&mut again, json!({"cmd": "undo"}));
+    let [r, g, b] = middle(&mut again, 0);
+    assert!(r == g && g == b, "undo {r} {g} {b}");
+}

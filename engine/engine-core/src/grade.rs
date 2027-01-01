@@ -42,6 +42,29 @@ pub struct GradeNode {
     /// Cara node gabung mencampur masukan kedua ke yang pertama.
     #[serde(default)]
     pub mode: BlendMode,
+    /// Ditambahkan ke waktu saat membaca `values` (node global memakai waktu
+    /// timeline, graf klip memakai waktu klip).
+    #[serde(default)]
+    pub shift: TimeUs,
+    /// Efek node masuk bertahap: nol sebelum `[0]`, penuh mulai `[1]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ramp: Option<[TimeUs; 2]>,
+}
+
+impl GradeNode {
+    fn arrival(&self, time: TimeUs) -> f64 {
+        let Some([from, full]) = self.ramp else {
+            return 1.0;
+        };
+        if time >= full {
+            1.0
+        } else if time <= from {
+            0.0
+        } else {
+            let t = (time - from) as f64 / (full - from) as f64;
+            t * t * (3.0 - 2.0 * t)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,7 +167,7 @@ fn prepare(node: &GradeNode, time: TimeUs) -> (f32, Op) {
     let get = |name: &str, default: f64| {
         node.values
             .get(name)
-            .and_then(|v| v.value_at(time))
+            .and_then(|v| v.value_at(time + node.shift))
             .unwrap_or(default)
     };
     let amount = get("amount", if node.kind == NodeKind::Mix { 0.5 } else { 1.0 });
@@ -180,7 +203,7 @@ fn prepare(node: &GradeNode, time: TimeUs) -> (f32, Op) {
             })
         }
     };
-    (amount.clamp(0.0, 1.0) as f32, op)
+    ((amount.clamp(0.0, 1.0) * node.arrival(time)) as f32, op)
 }
 
 fn lookup(table: &[f32; 256], v: f32) -> f32 {
@@ -323,6 +346,8 @@ mod tests {
                 .collect(),
             curves: HashMap::new(),
             mode: BlendMode::Normal,
+            shift: 0,
+            ramp: None,
         }
     }
 

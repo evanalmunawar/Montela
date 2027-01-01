@@ -106,6 +106,18 @@ pub enum Command {
         #[serde(default)]
         at: Option<i64>,
     },
+    /// Graf node global; tanpa `graph` berarti dihapus.
+    Graph {
+        #[serde(default)]
+        graph: Option<Value>,
+        #[serde(default)]
+        now: Option<u64>,
+    },
+    /// Preview hanya klip ini (tanpa warna global); tanpa `id` kembali semua.
+    Solo {
+        #[serde(default)]
+        id: Option<String>,
+    },
     Patch {
         ids: Vec<String>,
         set: Map<String, Value>,
@@ -256,6 +268,8 @@ struct OpenProject {
     /// Proyek versi engine; dibuang tiap dokumen berubah.
     cache: Option<Project>,
     hidden: Option<String>,
+    /// Klip yang sedang diedit sendirian dari kanvas node.
+    solo: Option<String>,
 }
 
 #[derive(Default)]
@@ -373,6 +387,7 @@ impl OpenProject {
             registry,
             cache: None,
             hidden: None,
+            solo: None,
         })
     }
 
@@ -410,14 +425,31 @@ impl OpenProject {
     }
 
     fn engine_json(&self) -> String {
-        let output = (self.output.width as f64, self.output.height as f64);
-        self.editor
-            .document()
-            .to_engine_json(output, |clip| self.frame_of(clip), false)
+        self.engine_json_of(self.editor.document())
     }
 
-    fn preview_project(&self) -> Result<Project, String> {
-        let mut json: Value = serde_json::from_str(&self.engine_json()).map_err(text)?;
+    fn engine_json_of(&self, doc: &Document) -> String {
+        let output = (self.output.width as f64, self.output.height as f64);
+        doc.to_engine_json(output, |clip| self.frame_of(clip), false)
+    }
+
+    /// `only`: hanya klip itu (beserta null/kamera), dengan atau tanpa warna global.
+    fn preview_project(&self, only: Option<&str>, globals: bool) -> Result<Project, String> {
+        let engine = if globals {
+            self.engine_json()
+        } else {
+            let mut doc = self.editor.document().clone();
+            doc.extra.remove("ui_graph");
+            self.engine_json_of(&doc)
+        };
+        let mut json: Value = serde_json::from_str(&engine).map_err(text)?;
+        if let Some(only) = only {
+            for track in json["tracks"].as_array_mut().into_iter().flatten() {
+                if let Some(clips) = track["clips"].as_array_mut() {
+                    clips.retain(|c| c["id"] == only || !c["rig"].is_null());
+                }
+            }
+        }
         if let Some(hidden) = &self.hidden {
             for track in json["tracks"].as_array_mut().into_iter().flatten() {
                 if let Some(clips) = track["clips"].as_array_mut() {
@@ -596,7 +628,7 @@ impl OpenProject {
         let pose = pose_at(clip, (at - clip.start_at).clamp(0, clip.duration));
         let (width, height) = self.frame_of(clip);
         // Posisi di layar setelah induk dan kamera, untuk menggeser lewat preview.
-        let project = self.preview_project()?;
+        let project = self.preview_project(None, true)?;
         let canvas = (self.output.width as f64, self.output.height as f64);
         let over = project
             .tracks()
@@ -617,7 +649,7 @@ impl OpenProject {
     }
 
     fn set_parent(&mut self, ids: &[&str], parent: Option<&str>, at: i64) -> Result<(), String> {
-        let project = self.preview_project()?;
+        let project = self.preview_project(None, true)?;
         let canvas = (self.output.width as f64, self.output.height as f64);
         // Posisi null saat ini jadi titik acuan supaya klip tidak melompat.
         let bind = match parent {
@@ -697,6 +729,7 @@ impl OpenProject {
             "canRedo": self.editor.can_redo(),
             "tracks": tracks,
             "markers": doc.markers,
+            "graph": doc.extra.get("ui_graph"),
             "background": doc.extra.get("background").and_then(Value::as_str).unwrap_or("Empty"),
             "media": self.media,
         })
@@ -723,6 +756,11 @@ impl OpenProject {
                 *clipboard = self.editor.copy(&refs(&ids));
                 return Ok(None);
             }
+            Command::Solo { id } => {
+                self.solo = id;
+                self.cache = None;
+                return Ok(None);
+            }
             Command::Hide { id } => {
                 self.hidden = id;
                 self.cache = None;
@@ -735,6 +773,10 @@ impl OpenProject {
                 image_us,
                 at,
             } => Some(self.import(&path, name, place, image_us, at)?),
+            Command::Graph { graph, now } => {
+                self.editor.set_graph(graph.filter(|g| !g.is_null()), now);
+                None
+            }
             Command::Patch { ids, set, now } => {
                 self.editor.patch(&refs(&ids), &set, now);
                 ids.into_iter().next()
@@ -889,11 +931,30 @@ impl OpenProject {
         Ok(selected)
     }
 
+    /// Gambar kecil satu klip untuk kanvas node; tidak menyentuh cache preview.
+    fn render_clip(
+        &mut self,
+        id: &str,
+        time: i64,
+        max_side: u32,
+        globals: bool,
+    ) -> Result<Rendered, String> {
+        let project = self.preview_project(Some(id), globals)?;
+        self.frame(&project, time, max_side)
+    }
+
     fn render(&mut self, time: i64, max_side: u32) -> Result<Rendered, String> {
         if self.cache.is_none() {
-            self.cache = Some(self.preview_project()?);
+            let solo = self.solo.as_deref();
+            self.cache = Some(self.preview_project(solo, solo.is_none())?);
         }
-        let project = self.cache.as_ref().expect("baru diisi");
+        let project = self.cache.take().expect("baru diisi");
+        let frame = self.frame(&project, time, max_side);
+        self.cache = Some(project);
+        frame
+    }
+
+    fn frame(&mut self, project: &Project, time: i64, max_side: u32) -> Result<Rendered, String> {
         let short = self.output.width.min(self.output.height).max(1);
         let scale = (max_side as f64 / short as f64).clamp(0.05, 1.0);
         let last = (project.duration() - 1).max(0);
@@ -1089,5 +1150,18 @@ impl App {
             .as_mut()
             .ok_or("belum ada proyek dibuka")?
             .render(time, max_side)
+    }
+
+    pub fn render_clip(
+        &mut self,
+        id: &str,
+        time: i64,
+        max_side: u32,
+        globals: bool,
+    ) -> Result<Rendered, String> {
+        self.project
+            .as_mut()
+            .ok_or("belum ada proyek dibuka")?
+            .render_clip(id, time, max_side, globals)
     }
 }

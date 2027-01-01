@@ -66,6 +66,7 @@ class ProjectView {
         canRedo = json['canRedo'] as bool,
         markers = [for (final m in json['markers'] as List) m as int],
         background = json['background'] as String,
+        graph = json['graph'] as Json?,
         media = {for (final m in json['media'] as List) (m as Json)['sourceId'] as String: m},
         tracks = [
           for (final (row, track) in (json['tracks'] as List).indexed) TrackView(track as Json, row),
@@ -79,6 +80,9 @@ class ProjectView {
   final bool canRedo;
   final List<int> markers;
   final String background;
+
+  /// Node koreksi yang dipakai bersama banyak klip (`ui_graph`).
+  final Json? graph;
   final Map<String, Json> media;
   final List<TrackView> tracks;
 

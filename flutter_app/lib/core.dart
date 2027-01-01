@@ -13,6 +13,10 @@ typedef _FreeStringC = Void Function(Pointer<Utf8>);
 typedef _FreeString = void Function(Pointer<Utf8>);
 typedef _RenderC = Pointer<Uint8> Function(Pointer<Void>, Int64, Uint32, Pointer<Uint32>, Pointer<Uint32>);
 typedef _Render = Pointer<Uint8> Function(Pointer<Void>, int, int, Pointer<Uint32>, Pointer<Uint32>);
+typedef _RenderClipC = Pointer<Uint8> Function(
+    Pointer<Void>, Pointer<Utf8>, Int64, Uint32, Int32, Pointer<Uint32>, Pointer<Uint32>);
+typedef _RenderClip = Pointer<Uint8> Function(
+    Pointer<Void>, Pointer<Utf8>, int, int, int, Pointer<Uint32>, Pointer<Uint32>);
 typedef _FreeFrameC = Void Function(Pointer<Uint8>, Uint32, Uint32);
 typedef _FreeFrame = void Function(Pointer<Uint8>, int, int);
 typedef _PlayC = Int32 Function(Pointer<Void>, Int64);
@@ -31,6 +35,7 @@ final _New _new = _library.lookupFunction<_New, _New>('montela_new');
 final _Call _call = _library.lookupFunction<_Call, _Call>('montela_call');
 final _FreeString _freeString = _library.lookupFunction<_FreeStringC, _FreeString>('montela_free_string');
 final _Render _render = _library.lookupFunction<_RenderC, _Render>('montela_render');
+final _RenderClip _renderClip = _library.lookupFunction<_RenderClipC, _RenderClip>('montela_render_clip');
 final _FreeFrame _freeFrame = _library.lookupFunction<_FreeFrameC, _FreeFrame>('montela_free_frame');
 final _Play _play = _library.lookupFunction<_PlayC, _Play>('montela_play');
 final _Stop _stop = _library.lookupFunction<_StopC, _Stop>('montela_stop');
@@ -66,6 +71,10 @@ class Core {
   Future<Map<String, dynamic>> callInBackground(Map<String, Object?> request) => _callIsolate(_address, request);
 
   Future<Frame?> render(int timeUs, int maxSide) => _renderIsolate(_address, timeUs, maxSide);
+
+  /// Satu klip saja, untuk gambar kecil di kanvas node.
+  Future<Frame?> renderClip(String id, int timeUs, int maxSide, {required bool globals}) =>
+      _renderClipIsolate(_address, id, timeUs, maxSide, globals);
 
   /// Putar suara proyek mulai `timeUs`: 1 terdengar, 0 tanpa suara, -1 gagal.
   Future<int> play(int timeUs) => _playIsolate(_address, timeUs);
@@ -124,6 +133,27 @@ Map<String, dynamic> _send(_Call function, int address, Map<String, Object?> req
   if (reply['ok'] != true) throw CoreError(reply['error'] as String);
   return reply;
 }
+
+Frame? _renderClipAt(int address, String id, int timeUs, int maxSide, bool globals) {
+  final size = calloc<Uint32>(2);
+  final name = id.toNativeUtf8();
+  try {
+    final data = _renderClip(
+        Pointer<Void>.fromAddress(address), name, timeUs, maxSide, globals ? 1 : 0, size, size + 1);
+    if (data == nullptr) return null;
+    final width = size[0];
+    final height = size[1];
+    final rgba = Uint8List.fromList(data.asTypedList(width * height * 4));
+    _freeFrame(data, width, height);
+    return Frame(width, height, rgba);
+  } finally {
+    malloc.free(name);
+    calloc.free(size);
+  }
+}
+
+Future<Frame?> _renderClipIsolate(int address, String id, int timeUs, int maxSide, bool globals) =>
+    Isolate.run(() => _renderClipAt(address, id, timeUs, maxSide, globals));
 
 Frame? _renderAt(int address, int timeUs, int maxSide) {
   final size = calloc<Uint32>(2);
