@@ -1,7 +1,6 @@
 // Gambar layar editor sungguhan (engine Rust asli) untuk diperiksa sebelum rilis.
 // Dijalankan oleh .github/workflows/ui-screenshot.yml; hasil di `shots/`.
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -33,7 +32,7 @@ void main() {
 
     final core = Core();
     final root = Directory.systemTemp.createTempSync('shots').path;
-    final opened = core.call({'cmd': 'create', 'root': root, 'name': 'Contoh', 'width': 1080, 'height': 1080});
+    core.call({'cmd': 'create', 'root': root, 'name': 'Contoh', 'width': 1080, 'height': 1080});
     final added = core.call({
       'cmd': 'add_layer',
       'at': 0,
