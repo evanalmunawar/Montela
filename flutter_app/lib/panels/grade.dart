@@ -1,8 +1,6 @@
-// Color grading: kanvas node di satu sisi, pengaturan node terpilih di sisi lain.
-import 'dart:async';
+// Color grading: timeline penanda selalu tampil, alat dipilih lewat tab di bawah.
 import 'dart:math';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../controller.dart';
@@ -11,10 +9,18 @@ import '../params.dart';
 import '../project.dart';
 import '../widgets.dart';
 import 'curve.dart';
+import 'grade_controls.dart';
+import 'grade_nodes.dart';
+import 'grade_timeline.dart';
 
-const _nodeWidth = 92.0;
-const _nodeHeight = 44.0;
-const _sourceAt = Offset(12, 60);
+enum _Tab { wheels, curves, sliders, nodes }
+
+const _tabs = {
+  _Tab.wheels: ('Roda warna', Icons.trip_origin),
+  _Tab.curves: ('Kurva', Icons.show_chart),
+  _Tab.sliders: ('Pengaturan', Icons.tune),
+  _Tab.nodes: ('Node', Icons.account_tree),
+};
 
 class GradePanel extends StatefulWidget {
   const GradePanel(this.editor, this.clip, {super.key, required this.onClose});
@@ -28,56 +34,94 @@ class GradePanel extends StatefulWidget {
 }
 
 class _GradePanelState extends State<GradePanel> {
+  _Tab _tab = _Tab.wheels;
   String? _selected;
+  String _channel = 'master';
 
-  /// Node yang keluarannya sedang mau disambungkan.
-  String? _from;
-
-  /// Posisi node selama digeser; baru disimpan setelah dilepas.
-  String? _dragging;
-  Offset _dragAt = Offset.zero;
-  Offset _pan = Offset.zero;
+  /// Keadaan sebelum penanda digeser, supaya penanda yang dilewati tidak hilang.
+  Json? _origin;
+  String? _originRow;
+  int _originTime = 0;
+  int _gesture = 0;
 
   EditorController get _editor => widget.editor;
-  Json get _grade => widget.clip.data['ui_grade'] as Json? ?? emptyGrade();
+
+  /// Dibaca dari proyek terbaru: beberapa perubahan bisa datang sebelum digambar ulang.
+  Json get _grade => _editor.project.find(widget.clip.id)?.data['ui_grade'] as Json? ?? emptyGrade();
+  int get _at => _editor.local;
+
+  static int _stamp() => DateTime.now().millisecondsSinceEpoch;
 
   void _save(Json grade, [int? gesture]) {
     final empty = nodesOf(grade).isEmpty;
     _editor.patch({'ui_grade': empty ? null : grade}, gesture: gesture, ids: [widget.clip.id]);
   }
 
-  void _saveNode(Json node, [int? gesture]) => _save(updateNode(_grade, node['id'] as String, (_) => node), gesture);
-
-  Offset _placeOf(Json node) => node['id'] == _dragging
-      ? _dragAt
-      : Offset((node['x'] as num?)?.toDouble() ?? 0, (node['y'] as num?)?.toDouble() ?? 0);
-
-  Offset _resultAt(List<Json> nodes) =>
-      Offset(nodes.fold(_sourceAt.dx, (x, n) => max(x, _placeOf(n).dx)) + _nodeWidth + 30, _sourceAt.dy);
-
-  void _add(String type) {
+  /// Node yang diatur tab ini. Kalau belum ada, dikembalikan node netral tanpa
+  /// id yang baru benar-benar dibuat saat ada yang diubah.
+  Json? _active(_Tab tab) {
     final grade = _grade;
-    final after = nodeById(grade, _selected) != null ? _selected! : grade['output'] as String;
-    final base = nodeById(grade, after);
-    var at = base == null ? _sourceAt : _placeOf(base);
-    at += type == 'mix' ? const Offset(120, 70) : const Offset(120, 0);
-    // Jangan menumpuk node yang sudah ada di situ.
-    while (nodesOf(grade).any((n) => (_placeOf(n) - at).distance < 40)) {
-      at += const Offset(0, 56);
-    }
-    final (next, id) = addNode(grade, type, after, at.dx, at.dy);
-    // Gabung menjadi hasil supaya efeknya langsung terlihat.
-    _save(type == 'mix' ? {...next, 'output': id} : next);
-    setState(() {
-      _selected = id;
-      _from = null;
-    });
+    final selected = nodeById(grade, _selected);
+    final kind = switch (tab) { _Tab.wheels => 'correct', _Tab.curves => 'curves', _ => null };
+    if (tab == _Tab.nodes) return selected;
+    if (selected != null && (kind == null || selected['kind'] == kind)) return selected;
+    final wanted = kind ?? 'correct';
+    return nodesOf(grade).where((n) => n['kind'] == wanted).lastOrNull ??
+        <String, dynamic>{'kind': wanted, 'inputs': <String>[], 'p': <String, dynamic>{}, 'curves': <String, dynamic>{}};
   }
 
-  void _tapInput(String? to, int port) {
-    final from = _from;
-    if (from == null) return;
-    setState(() => _from = null);
+  void _saveNode(Json node, [int? gesture]) {
+    var grade = _grade;
+    final selected = nodeById(grade, _selected);
+    final String target;
+    if (node['id'] != null) {
+      target = node['id'] as String;
+    } else if (selected != null && selected['kind'] == node['kind']) {
+      target = selected['id'] as String;
+    } else {
+      final (next, made) = _insert(grade, node['kind'] as String);
+      grade = next;
+      target = made;
+      _selected = made;
+    }
+    _save(
+      updateNode(
+        grade,
+        target,
+        (old) => {
+          ...old,
+          'p': node['p'],
+          'curves': node['curves'],
+          'mode': node['mode'] ?? old['mode'],
+          'off': node['off'] ?? old['off'],
+        },
+      ),
+      gesture,
+    );
+  }
+
+  /// Sisipkan node sesudah node terpilih (atau di ujung).
+  (Json, String) _insert(Json grade, String kind) {
+    final after = nodeById(grade, _selected) != null ? _selected! : grade['output'] as String;
+    final base = nodeById(grade, after);
+    var at = base == null ? const Offset(12, 40) : nodePlace(base);
+    at += kind == 'mix' ? const Offset(104, 66) : const Offset(104, 0);
+    // Jangan menumpuk node yang sudah ada di situ.
+    while (nodesOf(grade).any((n) => (nodePlace(n) - at).distance < 40)) {
+      at += const Offset(0, 60);
+    }
+    final (next, id) = addNode(grade, kind, after, at.dx, at.dy);
+    // Gabung menjadi hasil supaya efeknya langsung terlihat.
+    return (kind == 'mix' ? {...next, 'output': id} : next, id);
+  }
+
+  void _add(String kind) {
+    final (next, id) = _insert(_grade, kind);
+    _save(next);
+    setState(() => _selected = id);
+  }
+
+  void _connect(String from, String? to, int port) {
     final next = connect(_grade, from, to, port);
     if (next == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sambungan itu melingkar')));
@@ -86,611 +130,324 @@ class _GradePanelState extends State<GradePanel> {
     }
   }
 
+  void _open(String id) {
+    final kind = nodeById(_grade, id)?['kind'];
+    setState(() {
+      _selected = id;
+      _tab = switch (kind) { 'correct' => _Tab.wheels, 'curves' => _Tab.curves, _ => _Tab.sliders };
+    });
+  }
+
+  void _seek(int time) => _editor.seek(widget.clip.start + time.clamp(0, max(0, widget.clip.duration - 1)));
+
   @override
   Widget build(BuildContext context) {
-    final grade = _grade;
-    final selected = nodeById(grade, _selected);
-    final params = selected == null
-        ? const Center(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'Tambah atau ketuk node untuk mengaturnya.\nUntuk menyambung: ketuk titik keluar (kanan), lalu titik masuk (kiri).',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          )
-        : _NodeParams(_editor, selected, _saveNode, key: ValueKey(selected['id']));
-    return Column(children: [
-      _header(selected),
-      _time(),
-      Expanded(
-        child: LayoutBuilder(builder: (context, box) {
-          final wide = box.maxWidth > 700;
-          final canvas = _canvas(grade);
-          return Flex(
-            direction: wide ? Axis.horizontal : Axis.vertical,
-            children: [
-              if (wide) Expanded(flex: 5, child: canvas) else SizedBox(height: min(170.0, box.maxHeight * 0.4), child: canvas),
-              Expanded(flex: 4, child: params),
-            ],
-          );
-        }),
-      ),
-    ]);
-  }
-
-  Widget _header(Json? selected) => Row(children: [
-        IconButton(tooltip: 'Kembali', onPressed: widget.onClose, icon: const Icon(Icons.expand_more)),
-        const Expanded(child: Text('Grading')),
-        PopupMenuButton<String>(
-          tooltip: 'Tambah node',
-          icon: const Icon(Icons.add),
-          onSelected: _add,
-          itemBuilder: (_) => [for (final e in nodeNames.entries) PopupMenuItem(value: e.key, child: Text(e.value))],
-        ),
-        IconButton(
-          tooltip: selected?['off'] == true ? 'Nyalakan node' : 'Matikan node',
-          icon: Icon(selected?['off'] == true ? Icons.visibility_off : Icons.visibility),
-          onPressed: selected == null ? null : () => _saveNode({...selected, 'off': selected['off'] != true}),
-        ),
-        IconButton(
-          tooltip: 'Hapus node',
-          icon: const Icon(Icons.delete),
-          onPressed: selected == null ? null : () => _save(removeNode(_grade, selected['id'] as String)),
-        ),
+    return LayoutBuilder(builder: (context, box) {
+      // Layar lebar: node selalu tampil di kiri.
+      final wide = box.maxWidth > 700;
+      final tab = wide && _tab == _Tab.nodes ? _Tab.wheels : _tab;
+      final node = _active(tab);
+      final content = Column(children: [
+        if (tab == _Tab.wheels || tab == _Tab.curves) _picker(node!),
+        Expanded(child: _content(tab, node)),
       ]);
+      return Column(children: [
+        _transport(node),
+        _timeline(node),
+        const Divider(height: 1),
+        Expanded(
+          child: wide
+              ? Row(children: [
+                  Expanded(flex: 5, child: _nodes()),
+                  Expanded(flex: 4, child: content),
+                ])
+              : content,
+        ),
+        _tabBar(tab, wide),
+      ]);
+    });
+  }
 
-  /// Penggeser waktu klip untuk memberi penanda.
-  Widget _time() {
-    final clip = widget.clip;
+  Widget _transport(Json? node) {
+    final times = keyTimes([for (final n in nodesOf(_grade)) paramsIn(n)]);
+    final before = times.where((t) => t < _at - keySnap).lastOrNull;
+    final after = times.where((t) => t > _at + keySnap).firstOrNull;
+    final params = node == null ? <String, dynamic>{} : paramsIn(node);
+    final marked = keyTimes(params).any((t) => (t - _at).abs() <= keySnap);
+    Widget button(String tip, IconData icon, VoidCallback? onPressed) =>
+        IconButton(tooltip: tip, visualDensity: VisualDensity.compact, icon: Icon(icon), onPressed: onPressed);
     return Row(children: [
-      IconButton(
-        visualDensity: VisualDensity.compact,
-        icon: Icon(_editor.playing ? Icons.pause : Icons.play_arrow),
-        onPressed: _editor.togglePlay,
-      ),
+      button('Tutup', Icons.expand_more, widget.onClose),
+      button('Penanda sebelumnya', Icons.skip_previous, before == null ? null : () => _seek(before)),
+      button('Putar', _editor.playing ? Icons.pause : Icons.play_arrow, _editor.togglePlay),
+      button('Penanda berikutnya', Icons.skip_next, after == null ? null : () => _seek(after)),
       Expanded(
-        child: Slider(
-          value: (_editor.playhead - clip.start).clamp(0, clip.duration).toDouble(),
-          max: max(1, clip.duration).toDouble(),
-          onChanged: (v) => _editor.seek(clip.start + v.round()),
+        child: Text(
+          '${(_at / 1e6).toStringAsFixed(1)} / ${seconds(widget.clip.duration / 1e6)}',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.labelSmall,
         ),
       ),
-      Padding(
-        padding: const EdgeInsets.only(right: 12),
-        child: Text(seconds(_editor.local / 1e6), style: Theme.of(context).textTheme.labelSmall),
+      CurveChip(
+        keys_: {for (final k in allKeys(params)) (k['at'] as num).toInt(): k}.values.toList(),
+        at: _at,
+        onChange: (time, curve) => _saveNode({...node!, 'p': mapParams(params, (p) => withCurve(p, time, curve))}),
+      ),
+      MarkerButton(
+        marked: marked,
+        onPressed: node == null || !_editor.inside ? null : () => _saveNode(toggleMark(node, _at)),
       ),
     ]);
   }
 
-  Widget _canvas(Json grade) {
-    final nodes = nodesOf(grade);
-    final color = Theme.of(context).colorScheme;
-    final result = _resultAt(nodes);
-    Offset outOf(String id) {
-      final node = nodeById(grade, id);
-      final at = node == null ? _sourceAt : _placeOf(node);
-      return at + const Offset(_nodeWidth, _nodeHeight / 2);
-    }
-
-    Offset into(Offset at, int port, int count) => at + Offset(0, _nodeHeight * (port + 1) / (count + 1));
-    final lines = <(Offset, Offset)>[
-      for (final n in nodes)
-        for (var i = 0; i < (n['kind'] == 'mix' ? 2 : 1); i++)
-          (
-            outOf(i < inputsOf(n).length ? inputsOf(n)[i] : source),
-            into(_placeOf(n), i, n['kind'] == 'mix' ? 2 : 1),
-          ),
-      (outOf(grade['output'] as String), into(result, 0, 1)),
-    ];
-
-    Widget port(Offset center, {required bool active, required VoidCallback onTap}) => Positioned(
-          left: center.dx + _pan.dx - 14,
-          top: center.dy + _pan.dy - 14,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            child: SizedBox(
-              width: 28,
-              height: 28,
-              child: Center(
-                child: Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: active ? color.primary : color.surface,
-                    border: Border.all(color: color.primary, width: 2),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-
-    Widget card(Offset at, String title, {String? id, bool off = false}) => Positioned(
-          left: at.dx + _pan.dx,
-          top: at.dy + _pan.dy,
-          width: _nodeWidth,
-          height: _nodeHeight,
-          child: GestureDetector(
-            dragStartBehavior: DragStartBehavior.down,
-            onTap: id == null ? null : () => setState(() => _selected = id),
-            onPanStart: id == null
-                ? null
-                : (_) => setState(() {
-                      _dragAt = _placeOf(nodeById(grade, id)!);
-                      _dragging = id;
-                      _selected = id;
-                    }),
-            onPanUpdate: id == null ? null : (d) => setState(() => _dragAt += d.delta),
-            onPanEnd: id == null
-                ? null
-                : (_) {
-                    final at = _dragAt;
-                    setState(() => _dragging = null);
-                    _save(updateNode(_grade, id, (n) => {...n, 'x': at.dx, 'y': at.dy}));
-                  },
-            child: Container(
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: color.surfaceContainerHighest.withValues(alpha: off ? 0.4 : 1),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: id != null && id == _selected ? color.primary : Colors.white24,
-                  width: id != null && id == _selected ? 2 : 1,
-                ),
-              ),
-              child: Text(title, style: Theme.of(context).textTheme.labelMedium),
-            ),
-          ),
-        );
-
-    return ClipRect(
-      child: ColoredBox(
-        color: Colors.black26,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() {
-            _selected = null;
-            _from = null;
-          }),
-          onPanUpdate: (d) => setState(() => _pan += d.delta),
-          child: Stack(children: [
-            Positioned.fill(child: CustomPaint(painter: _Wires(lines, _pan, color.primary))),
-            card(_sourceAt, 'Sumber'),
-            port(outOf(source), active: _from == source, onTap: () => setState(() => _from = source)),
-            for (final n in nodes) ...[
-              card(_placeOf(n), nodeNames[n['kind']]!, id: n['id'] as String, off: n['off'] == true),
-              for (var i = 0; i < (n['kind'] == 'mix' ? 2 : 1); i++)
-                port(
-                  into(_placeOf(n), i, n['kind'] == 'mix' ? 2 : 1),
-                  active: false,
-                  onTap: () => _tapInput(n['id'] as String, i),
-                ),
-              port(
-                outOf(n['id'] as String),
-                active: _from == n['id'],
-                onTap: () => setState(() => _from = n['id'] as String),
-              ),
-            ],
-            card(result, 'Hasil'),
-            port(into(result, 0, 1), active: false, onTap: () => _tapInput(null, 0)),
-          ]),
-        ),
+  Widget _timeline(Json? active) {
+    final nodes = nodesOf(_grade);
+    final rows = <KeyRow>[
+      (
+        id: null,
+        label: const Icon(Icons.diamond_outlined, size: 14),
+        times: keyTimes([for (final n in nodes) paramsIn(n)]),
+        active: false,
       ),
+      for (final n in nodes)
+        if (n['id'] == active?['id'] || keyTimes(paramsIn(n)).isNotEmpty)
+          (
+            id: n['id'] as String,
+            label: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(nodeIcons[n['kind']], size: 13),
+              Text(nodeNumber(n), style: Theme.of(context).textTheme.labelSmall),
+            ]),
+            times: keyTimes(paramsIn(n)),
+            active: n['id'] == active?['id'],
+          ),
+    ];
+    return KeyTimeline(
+      duration: widget.clip.duration,
+      at: _at,
+      rows: rows,
+      onSeek: _seek,
+      onRow: (id) => setState(() => _selected = id),
+      onDragStart: (id, time) {
+        _origin = _grade;
+        _originRow = id;
+        _originTime = time;
+        _gesture = _stamp();
+      },
+      onDrag: (to) {
+        final origin = _origin;
+        if (origin == null) return;
+        _save(mapNodeParams(origin, _originRow, (p) => moveKey(p, _originTime, to)), _gesture);
+        _seek(to);
+      },
+      onDelete: (id, time) => _save(mapNodeParams(_grade, id, (p) => unmark(p, time))),
     );
   }
-}
 
-class _Wires extends CustomPainter {
-  _Wires(this.lines, this.pan, this.color);
-
-  final List<(Offset, Offset)> lines;
-  final Offset pan;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = color.withValues(alpha: 0.8);
-    for (final (a, b) in lines) {
-      final from = a + pan, to = b + pan;
-      final bend = max(30.0, (to.dx - from.dx).abs() / 2);
-      canvas.drawPath(
-        Path()
-          ..moveTo(from.dx, from.dy)
-          ..cubicTo(from.dx + bend, from.dy, to.dx - bend, to.dy, to.dx, to.dy),
-        paint,
-      );
-    }
+  /// Pilih node sejenis kalau lebih dari satu, sekaligus tombol mata.
+  Widget _picker(Json node) {
+    final same = [for (final n in nodesOf(_grade)) if (n['kind'] == node['kind']) n];
+    if (same.length < 2) return const SizedBox(height: 4);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Chips([
+        for (final n in same)
+          ChoiceChip(
+            visualDensity: VisualDensity.compact,
+            showCheckmark: false,
+            label: Text(nodeNumber(n)),
+            selected: n['id'] == node['id'],
+            onSelected: (_) => setState(() => _selected = n['id'] as String),
+          ),
+      ]),
+    );
   }
 
-  @override
-  bool shouldRepaint(_Wires old) => true;
-}
+  Widget _tabBar(_Tab current, bool wide) {
+    final color = Theme.of(context).colorScheme;
+    return Row(children: [
+      for (final e in _tabs.entries)
+        if (!wide || e.key != _Tab.nodes)
+          Expanded(
+            child: IconButton(
+              tooltip: e.value.$1,
+              icon: Icon(e.value.$2, color: e.key == current ? color.primary : null),
+              onPressed: () => setState(() => _tab = e.key),
+            ),
+          ),
+    ]);
+  }
 
-class _NodeParams extends StatefulWidget {
-  const _NodeParams(this.editor, this.node, this.save, {super.key});
+  Widget _content(_Tab tab, Json? node) => switch (tab) {
+        _Tab.nodes => _nodes(),
+        _Tab.wheels => _wheels(node!),
+        _Tab.curves => _curves(node!),
+        _Tab.sliders => _sliders(node!),
+      };
 
-  final EditorController editor;
-  final Json node;
-  final void Function(Json node, [int? gesture]) save;
+  Widget _nodes() {
+    final selected = nodeById(_grade, _selected);
+    return Stack(children: [
+      Positioned.fill(
+        child: NodeCanvas(
+          grade: _grade,
+          selected: _selected,
+          onSelect: (id) => setState(() => _selected = id),
+          onOpen: _open,
+          onMove: (id, at) => _save(updateNode(_grade, id, (n) => {...n, 'x': at.dx, 'y': at.dy})),
+          onConnect: _connect,
+        ),
+      ),
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          PopupMenuButton<String>(
+            tooltip: 'Tambah node',
+            icon: const Icon(Icons.add_circle),
+            onSelected: _add,
+            itemBuilder: (_) => [
+              for (final e in nodeNames.entries)
+                PopupMenuItem(
+                  value: e.key,
+                  child: ListTile(leading: Icon(nodeIcons[e.key]), title: Text(e.value)),
+                ),
+            ],
+          ),
+          IconButton(
+            tooltip: 'Atur node',
+            icon: const Icon(Icons.edit),
+            onPressed: selected == null ? null : () => _open(selected['id'] as String),
+          ),
+          IconButton(
+            tooltip: selected?['off'] == true ? 'Nyalakan node' : 'Matikan node',
+            icon: Icon(selected?['off'] == true ? Icons.visibility_off : Icons.visibility),
+            onPressed: selected == null ? null : () => _saveNode({...selected, 'off': selected['off'] != true}),
+          ),
+          IconButton(
+            tooltip: 'Rapikan',
+            icon: const Icon(Icons.auto_awesome_mosaic),
+            onPressed: nodesOf(_grade).isEmpty ? null : () => _save(arrange(_grade)),
+          ),
+          IconButton(
+            tooltip: 'Hapus node',
+            icon: const Icon(Icons.delete),
+            onPressed: selected == null ? null : () => _save(removeNode(_grade, selected['id'] as String)),
+          ),
+        ]),
+      ),
+    ]);
+  }
 
-  @override
-  State<_NodeParams> createState() => _NodeParamsState();
-}
+  Widget _wheels(Json node) => LayoutBuilder(builder: (context, box) {
+        final size = max(72.0, min((box.maxWidth - 24) / 3 - 8, min(200.0, box.maxHeight - 84)));
+        return SingleChildScrollView(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (final (name, tip, icon) in const [
+              ('lift', 'Bagian gelap', Icons.brightness_low),
+              ('gamma', 'Bagian tengah', Icons.brightness_medium),
+              ('gain', 'Bagian terang', Icons.brightness_high),
+            ])
+              Expanded(
+                child: Column(children: [
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Tooltip(message: tip, child: Icon(icon, size: 18)),
+                    IconButton(
+                      tooltip: 'Netral',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.restart_alt, size: 16),
+                      onPressed: () => _saveNode(write(node, {'${name}_x': 0, '${name}_y': 0, '${name}_m': 0}, _at)),
+                    ),
+                  ]),
+                  ColorWheel(
+                    Offset(read(node, '${name}_x', _at), read(node, '${name}_y', _at)),
+                    (v, gesture) => _saveNode(write(node, {'${name}_x': v.dx, '${name}_y': v.dy}, _at), gesture),
+                    size: size,
+                  ),
+                  Slider(
+                    value: read(node, '${name}_m', _at).clamp(-0.5, 0.5),
+                    min: -0.5,
+                    max: 0.5,
+                    onChangeStart: (_) => _gesture = _stamp(),
+                    onChanged: (v) => _saveNode(write(node, {'${name}_m': v}, _at), _gesture),
+                  ),
+                ]),
+              ),
+          ]),
+        );
+      });
 
-class _NodeParamsState extends State<_NodeParams> {
-  String _channel = 'master';
-  int _gesture = 0;
-
-  Json get node => widget.node;
-  int get at => widget.editor.local;
-
-  void _set(Map<String, double> values, int gesture) => widget.save(write(node, values, at), gesture);
-
-  Widget _slider(String label, String name, double min, double max, {String Function(double)? shown}) => PanelSlider(
+  Widget _slider(Json node, String label, IconData icon, String name, double low, double high,
+          {String Function(double)? shown}) =>
+      PanelSlider(
         label,
-        read(node, name, at),
-        min,
-        max,
-        (v, gesture) => _set({name: v}, gesture),
+        read(node, name, _at),
+        low,
+        high,
+        (v, gesture) => _saveNode(write(node, {name: v}, _at), gesture),
+        icon: icon,
+        onReset: () => _saveNode(write(node, {name: neutral(node, name)}, _at)),
         shown: shown ?? (v) => (v * 100).round().toString(),
       );
 
-  Widget _keys() {
-    final params = (node['p'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
-    final keys = allKeys(params);
-    final marked = keys.any((k) => ((k['at'] as num) - at).abs() <= keySnap);
-    void saveAll(dynamic next) => widget.save({...node, 'p': next});
-    // Menandai juga parameter "Kekuatan" supaya ada yang bisa dianimasikan sejak awal.
-    Map<String, dynamic> withAmount() => {...params, 'amount': paramOf(node, 'amount')};
-    return Chips([
-      ActionChip(
-        label: Text(marked ? '◆ Hapus penanda' : '◇ Tambah penanda'),
-        onPressed: widget.editor.inside
-            ? () => saveAll(mapParams(withAmount(), (p) => marked ? unmark(p, at) : mark(p, at)))
-            : null,
-      ),
-      CurveChip(
-        keys_: {for (final k in keys) (k['at'] as num).toInt(): k}.values.toList(),
-        at: at,
-        onChange: (time, curve) => saveAll(mapParams(params, (p) => withCurve(p, time, curve))),
-      ),
-    ]);
-  }
+  Widget _sliders(Json node) => ListView(padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+        if (node['kind'] == 'correct') ...[
+          _slider(node, 'Eksposur', Icons.exposure, 'exposure', -2, 2, shown: (v) => v.toStringAsFixed(2)),
+          _slider(node, 'Kontras', Icons.contrast, 'contrast', -1, 1),
+          _slider(node, 'Saturasi', Icons.water_drop, 'saturation', -1, 1),
+          _slider(node, 'Suhu', Icons.thermostat, 'temperature', -1, 1),
+          _slider(node, 'Rona', Icons.palette, 'tint', -1, 1),
+        ],
+        if (node['kind'] == 'mix')
+          Choices<String>(mixNames, node['mode'] as String? ?? 'Normal', (m) => _saveNode({...node, 'mode': m})),
+        _slider(node, 'Kekuatan', Icons.opacity, 'amount', 0, 1, shown: percent),
+      ]);
 
-  @override
-  Widget build(BuildContext context) {
-    final kind = node['kind'] as String;
-    return ListView(padding: const EdgeInsets.symmetric(horizontal: 12), children: [
-      _keys(),
-      _slider('Kekuatan', 'amount', 0, 1, shown: percent),
-      if (kind == 'mix')
-        Choices<String>(mixNames, node['mode'] as String? ?? 'Normal', (m) => widget.save({...node, 'mode': m})),
-      if (kind == 'curves') ..._curves(),
-      if (kind == 'correct') ..._correct(),
-    ]);
-  }
-
-  List<Widget> _correct() => [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final (name, label) in const [('lift', 'Gelap'), ('gamma', 'Tengah'), ('gain', 'Terang')])
-            Expanded(
-              child: Column(children: [
-                Text(label, style: Theme.of(context).textTheme.labelSmall),
-                _Wheel(
-                  Offset(read(node, '${name}_x', at), read(node, '${name}_y', at)),
-                  (v, gesture) => _set({'${name}_x': v.dx, '${name}_y': v.dy}, gesture),
-                ),
-                Slider(
-                  value: read(node, '${name}_m', at).clamp(-0.5, 0.5),
-                  min: -0.5,
-                  max: 0.5,
-                  onChangeStart: (_) => _gesture = DateTime.now().millisecondsSinceEpoch,
-                  onChanged: (v) => _set({'${name}_m': v}, _gesture),
-                ),
-              ]),
-            ),
-        ]),
-        _slider('Eksposur', 'exposure', -2, 2, shown: (v) => v.toStringAsFixed(2)),
-        _slider('Kontras', 'contrast', -1, 1),
-        _slider('Saturasi', 'saturation', -1, 1),
-        _slider('Suhu', 'temperature', -1, 1),
-        _slider('Rona', 'tint', -1, 1),
-        TextButton(
-          onPressed: () => widget.save({...node, 'p': <String, dynamic>{}}),
-          child: const Text('Kembalikan ke netral'),
-        ),
-      ];
-
-  List<Widget> _curves() {
+  Widget _curves(Json node) {
     final curves = (node['curves'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
     final saved = [
       for (final p in (curves[_channel] as List? ?? const []))
         Offset(((p as List)[0] as num).toDouble(), (p[1] as num).toDouble()),
     ];
-    return [
-      Choices<String>(const {'master': 'Semua', 'r': 'Merah', 'g': 'Hijau', 'b': 'Biru'}, _channel,
-          (c) => setState(() => _channel = c)),
-      Center(
-        child: _CurveEditor(
-          key: ValueKey(_channel),
-          saved.length < 2 ? const [Offset.zero, Offset(1, 1)] : saved,
-          color: const {'master': Colors.white, 'r': Colors.red, 'g': Colors.green, 'b': Colors.blue}[_channel]!,
-          onChanged: (points, gesture) => widget.save({
-            ...node,
-            'curves': {
-              ...curves,
-              _channel: [
-                for (final p in points) [p.dx, p.dy]
-              ],
-            },
-          }, gesture),
-        ),
-      ),
-      Text(
-        'Ketuk untuk menambah titik, geser untuk mengubah, tekan lama untuk menghapus.',
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.labelSmall,
-      ),
-    ];
-  }
-}
-
-/// Roda warna: seret (relatif, setengah kepekaan) ke arah warna yang mau
-/// ditambah, ketuk dua kali untuk netral.
-class _Wheel extends StatefulWidget {
-  const _Wheel(this.value, this.onChanged);
-
-  /// x ke kanan, y ke atas, panjang paling besar 1.
-  final Offset value;
-  final void Function(Offset value, int gesture) onChanged;
-
-  @override
-  State<_Wheel> createState() => _WheelState();
-}
-
-class _WheelState extends State<_Wheel> {
-  static const _size = 96.0;
-  int _gesture = 0;
-  Offset _at = Offset.zero;
-
-  DateTime? _lastDown;
-
-  // Ketuk dua kali dideteksi di sini karena seretan langsung mengambil sentuhan.
-  void _down(DragDownDetails d) {
-    final now = DateTime.now();
-    final again = _lastDown != null && now.difference(_lastDown!) < kDoubleTapTimeout;
-    _lastDown = now;
-    _gesture = now.millisecondsSinceEpoch;
-    _at = again ? Offset.zero : widget.value;
-    if (again) widget.onChanged(Offset.zero, _gesture);
-  }
-
-  void _move(DragUpdateDetails d) {
-    var next = _at + Offset(d.delta.dx, -d.delta.dy) / _size;
-    if (next.distance > 1) next = next / next.distance;
-    _at = next;
-    widget.onChanged(next, _gesture);
-  }
-
-  @override
-  Widget build(BuildContext context) => RawGestureDetector(
-        gestures: {
-          _EagerPan: GestureRecognizerFactoryWithHandlers<_EagerPan>(
-            _EagerPan.new,
-            (r) => r
-              ..onDown = _down
-              ..onUpdate = _move,
+    const colors = {'master': Colors.white, 'r': Colors.red, 'g': Colors.green, 'b': Colors.blue};
+    const names = {'master': 'Semua', 'r': 'Merah', 'g': 'Hijau', 'b': 'Biru'};
+    void store(List<Offset> points, int gesture) => _saveNode({
+          ...node,
+          'curves': {
+            ...curves,
+            _channel: [
+              for (final p in points) [p.dx, p.dy]
+            ],
+          },
+        }, gesture);
+    return LayoutBuilder(builder: (context, box) {
+      final size = max(120.0, min(box.maxWidth - 24, min(320.0, box.maxHeight - 48)));
+      return SingleChildScrollView(
+        child: Column(children: [
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            for (final e in colors.entries)
+              IconButton(
+                tooltip: names[e.key],
+                visualDensity: VisualDensity.compact,
+                icon: Icon(e.key == _channel ? Icons.radio_button_checked : Icons.circle, color: e.value),
+                onPressed: () => setState(() => _channel = e.key),
+              ),
+            IconButton(
+              tooltip: 'Netral',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.restart_alt),
+              onPressed: () => store(const [], _stamp()),
+            ),
+          ]),
+          CurveEditor(
+            key: ValueKey(_channel),
+            saved.length < 2 ? const [Offset.zero, Offset(1, 1)] : saved,
+            size: size,
+            color: colors[_channel]!,
+            onChanged: store,
           ),
-        },
-        child: CustomPaint(size: const Size.square(_size), painter: _WheelPainter(widget.value)),
+        ]),
       );
-}
-
-/// Seretan yang langsung menang, supaya daftar di luarnya tidak ikut bergulir.
-class _EagerPan extends PanGestureRecognizer {
-  @override
-  void addAllowedPointer(PointerDownEvent event) {
-    super.addAllowedPointer(event);
-    resolve(GestureDisposition.accepted);
+    });
   }
-}
-
-class _WheelPainter extends CustomPainter {
-  _WheelPainter(this.value);
-
-  final Offset value;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = size.width / 2;
-    final area = Rect.fromCircle(center: center, radius: radius);
-    // Searah jarum jam di layar = hue berkurang (sumbu y layar ke bawah).
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..shader = const SweepGradient(colors: [
-          Color(0xFFFF0000),
-          Color(0xFFFF00FF),
-          Color(0xFF0000FF),
-          Color(0xFF00FFFF),
-          Color(0xFF00FF00),
-          Color(0xFFFFFF00),
-          Color(0xFFFF0000),
-        ]).createShader(area),
-    );
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()..shader = const RadialGradient(colors: [Color(0xFF555555), Color(0x22555555)]).createShader(area),
-    );
-    final dot = center + Offset(value.dx, -value.dy) * radius;
-    canvas.drawCircle(dot, 6, Paint()..color = Colors.white);
-    canvas.drawCircle(
-      dot,
-      6,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..color = Colors.black,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_WheelPainter old) => old.value != value;
-}
-
-/// Kurva nada; titik disimpan 0..1 dengan y ke atas.
-class _CurveEditor extends StatefulWidget {
-  const _CurveEditor(this.points, {super.key, required this.color, required this.onChanged});
-
-  final List<Offset> points;
-  final Color color;
-  final void Function(List<Offset> points, int gesture) onChanged;
-
-  @override
-  State<_CurveEditor> createState() => _CurveEditorState();
-}
-
-class _CurveEditorState extends State<_CurveEditor> {
-  static const _size = 200.0;
-  int _gesture = 0;
-  int? _held;
-
-  List<Offset> get _points => [...widget.points]..sort((a, b) => a.dx.compareTo(b.dx));
-
-  Offset _valueOf(Offset local) =>
-      Offset((local.dx / _size).clamp(0.0, 1.0), (1 - local.dy / _size).clamp(0.0, 1.0));
-
-  int? _near(Offset value) {
-    final points = _points;
-    for (var i = 0; i < points.length; i++) {
-      if ((points[i] - value).distance < 0.09) return i;
-    }
-    return null;
-  }
-
-  /// Pegang titik terdekat, atau buat titik baru di situ.
-  void _grab(Offset local) {
-    _gesture = DateTime.now().millisecondsSinceEpoch;
-    final value = _valueOf(local);
-    _held = _near(value);
-    if (_held == null) {
-      final points = _points..add(value);
-      points.sort((a, b) => a.dx.compareTo(b.dx));
-      _held = points.indexOf(value);
-      widget.onChanged(points, _gesture);
-    }
-  }
-
-  void _drag(Offset local) {
-    final points = _points;
-    final i = _held;
-    if (i == null || i >= points.length) return;
-    final value = _valueOf(local);
-    // Titik tidak boleh melewati tetangganya.
-    final low = i == 0 ? 0.0 : points[i - 1].dx + 0.02;
-    final high = i == points.length - 1 ? 1.0 : points[i + 1].dx - 0.02;
-    points[i] = Offset(value.dx.clamp(low, max(low, high)), value.dy);
-    widget.onChanged(points, _gesture);
-  }
-
-  void _remove(Offset local) {
-    final i = _near(_valueOf(local));
-    final points = _points;
-    if (i == null || points.length <= 2) return;
-    widget.onChanged(points..removeAt(i), DateTime.now().millisecondsSinceEpoch);
-  }
-
-  @override
-  Widget build(BuildContext context) => RawGestureDetector(
-        gestures: {
-          _EagerPan: GestureRecognizerFactoryWithHandlers<_EagerPan>(
-            _EagerPan.new,
-            (r) => r
-              ..onDown = ((d) => _grab(d.localPosition))
-              ..onUpdate = ((d) => _drag(d.localPosition)),
-          ),
-        },
-        child: GestureDetector(
-          onSecondaryTapUp: (d) => _remove(d.localPosition),
-          child: Listener(
-            onPointerDown: (e) => _pressed(e.localPosition),
-            onPointerMove: (e) => _moved(e.localPosition),
-            onPointerUp: (_) => _pressed(null),
-            onPointerCancel: (_) => _pressed(null),
-            child: CustomPaint(size: const Size.square(_size), painter: _CurvePainter(_points, widget.color)),
-          ),
-        ),
-      );
-
-  // Tekan lama dideteksi sendiri karena pengenal seret sudah mengambil sentuhan.
-  Offset? _press;
-  Timer? _timer;
-
-  void _pressed(Offset? at) {
-    _timer?.cancel();
-    _press = at;
-    if (at != null) {
-      _timer = Timer(const Duration(milliseconds: 600), () {
-        if (mounted) _remove(at);
-        _held = null;
-      });
-    }
-  }
-
-  void _moved(Offset at) {
-    if (_press != null && (at - _press!).distance > 8) _timer?.cancel();
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-}
-
-class _CurvePainter extends CustomPainter {
-  _CurvePainter(this.points, this.color);
-
-  final List<Offset> points;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    Offset screen(Offset p) => Offset(p.dx * size.width, (1 - p.dy) * size.height);
-    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.black45);
-    final grid = Paint()..color = Colors.white12;
-    for (var i = 1; i < 4; i++) {
-      final v = size.width * i / 4;
-      canvas.drawLine(Offset(v, 0), Offset(v, size.height), grid);
-      canvas.drawLine(Offset(0, v), Offset(size.width, v), grid);
-    }
-    final table = curveSamples(points, 64);
-    final path = Path();
-    for (var i = 0; i < table.length; i++) {
-      final at = screen(Offset(i / (table.length - 1), table[i]));
-      i == 0 ? path.moveTo(at.dx, at.dy) : path.lineTo(at.dx, at.dy);
-    }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..color = color,
-    );
-    for (final p in points) {
-      canvas.drawCircle(screen(p), 5, Paint()..color = color);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_CurvePainter old) => true;
 }

@@ -15,8 +15,8 @@ Widget _keyRow(EditorController editor, Object node, void Function(dynamic next)
   final marked = keys.any((k) => ((k['at'] as num) - offset).abs() <= keySnap);
   final times = {for (final k in keys) (k['at'] as num).toInt(): k};
   return Chips([
-    ActionChip(
-      label: Text(marked ? '◆ Hapus penanda' : '◇ Tambah penanda'),
+    MarkerButton(
+      marked: marked,
       onPressed: editor.inside
           ? () => save(mapParams(node, (p) => marked ? unmark(p, offset) : mark(p, offset)))
           : null,

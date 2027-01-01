@@ -21,9 +21,10 @@ class CurveChip extends StatelessWidget {
     // Kurva milik penanda terakhir sebelum playhead.
     final current = sorted.lastWhere((k) => (k['at'] as num) <= at + keySnap, orElse: () => sorted.first);
     final curve = KeyEase.parse(current['curve'] as String? ?? '');
-    return ActionChip(
-      avatar: const Icon(Icons.show_chart, size: 16),
-      label: Text(curveNames[curve.name]!),
+    return IconButton(
+      visualDensity: VisualDensity.compact,
+      tooltip: 'Kurva: ${curveNames[curve.name]}',
+      icon: const Icon(Icons.show_chart),
       onPressed: () => showDialog<void>(
         context: context,
         builder: (_) => _CurveDialog(

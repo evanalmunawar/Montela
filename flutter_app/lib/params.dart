@@ -150,6 +150,18 @@ Json unmark(Json p, int at) {
   return {'value': keys.isEmpty ? _value(removed) : p['value'], 'keys': keys};
 }
 
+/// Pindahkan penanda di `from` ke `to`; penanda yang sudah ada di tujuan diganti.
+Json moveKey(Json p, int from, int to) {
+  final keys = _keys(p);
+  final near = keys.indexWhere((k) => (_at(k) - from).abs() <= keySnap);
+  if (near < 0) return p;
+  final moved = keys.removeAt(near)..['at'] = to;
+  keys.removeWhere((k) => (_at(k) - to).abs() <= keySnap);
+  final next = keys.indexWhere((k) => _at(k) > to);
+  keys.insert(next < 0 ? keys.length : next, moved);
+  return {'value': p['value'], 'keys': keys};
+}
+
 Json withCurve(Json p, int? at, String curve) {
   final keys = _keys(p);
   for (final key in keys) {

@@ -192,8 +192,8 @@ class StrokePanel extends StatelessWidget {
       ),
       if (stroke != null) ...[
         Chips([
-          ActionChip(
-            label: Text(marked ? '◆ Hapus penanda' : '◇ Tambah penanda'),
+          MarkerButton(
+            marked: marked,
             onPressed: editor.inside ? () => saveWidth(marked ? unmark(width, offset) : mark(width, offset)) : null,
           ),
           CurveChip(keys_: keys, at: offset, onChange: (at, curve) => saveWidth(withCurve(width, at, curve))),

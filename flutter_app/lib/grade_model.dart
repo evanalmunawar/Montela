@@ -117,13 +117,94 @@ Json paramOf(Json node, String name) {
 
 double read(Json node, String name, int at) => valueAt(paramOf(node, name), at);
 
-Json write(Json node, Map<String, double> values, int at) => {
-      ...node,
-      'p': <String, dynamic>{
-        ...?(node['p'] as Map?)?.cast<String, dynamic>(),
-        for (final e in values.entries) e.key: setAt(paramOf(node, e.key), at, e.value),
-      },
+Map<String, dynamic> paramsIn(Json node) => (node['p'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+
+/// Semua parameter yang bisa dianimasikan untuk jenis node ini.
+List<String> paramNames(String kind) => [
+      'amount',
+      if (kind == 'correct') ...[
+        'exposure',
+        'contrast',
+        'saturation',
+        'temperature',
+        'tint',
+        for (final band in const ['lift', 'gamma', 'gain']) ...['${band}_x', '${band}_y', '${band}_m'],
+      ],
+    ];
+
+/// Waktu penanda (urut, tanpa yang berdempetan).
+List<int> keyTimes(dynamic params) {
+  final all = [for (final k in allKeys(params)) (k['at'] as num).toInt()]..sort();
+  final times = <int>[];
+  for (final t in all) {
+    if (times.isEmpty || t - times.last > keySnap) times.add(t);
+  }
+  return times;
+}
+
+/// Ubah nilai pada `at`. Kalau node sudah dianimasikan, parameter yang belum
+/// punya penanda ikut diberi penanda supaya perubahannya tidak jadi konstan.
+Json write(Json node, Map<String, double> values, int at) {
+  final all = paramsIn(node);
+  final times = keyTimes(all);
+  return {
+    ...node,
+    'p': <String, dynamic>{
+      ...all,
+      for (final e in values.entries) e.key: setAt(_animated(paramOf(node, e.key), times), at, e.value),
+    },
+  };
+}
+
+Json _animated(Json p, List<int> times) => (p['keys'] as List).isEmpty ? times.fold(p, mark) : p;
+
+/// Tambah atau hapus penanda seluruh parameter node di `at`.
+Json toggleMark(Json node, int at) {
+  final marked = keyTimes(paramsIn(node)).any((t) => (t - at).abs() <= keySnap);
+  return {
+    ...node,
+    'p': <String, dynamic>{
+      ...paramsIn(node),
+      for (final name in paramNames(node['kind'] as String))
+        name: marked ? unmark(paramOf(node, name), at) : mark(paramOf(node, name), at),
+    },
+  };
+}
+
+/// Ubah parameter satu node (atau semua node kalau `id` null).
+Json mapNodeParams(Json grade, String? id, Json Function(Json) change) => {
+      ...grade,
+      'nodes': [
+        for (final n in nodesOf(grade))
+          id == null || n['id'] == id ? {...n, 'p': mapParams(paramsIn(n), change)} : n,
+      ],
     };
+
+/// Rapikan posisi node: kolom menurut jarak dari sumber.
+Json arrange(Json grade) {
+  final depth = <String, int>{};
+  int depthOf(String id) {
+    final node = nodeById(grade, id);
+    if (node == null) return 0;
+    final known = depth[id];
+    if (known != null) return known;
+    depth[id] = 1;
+    return depth[id] = 1 + inputsOf(node).map(depthOf).fold<int>(0, max);
+  }
+
+  final rows = <int, int>{};
+  return {
+    ...grade,
+    'nodes': [
+      for (final n in nodesOf(grade))
+        () {
+          final column = depthOf(n['id'] as String);
+          final row = rows[column] = (rows[column] ?? -1) + 1;
+          return <String, dynamic>{...n, 'x': 12.0 + column * 104, 'y': 40.0 + row * 60};
+        }(),
+    ],
+  };
+}
 
 /// Kurva mulus lewat titik-titik (rumusnya sama dengan `grade.rs`), untuk digambar.
 List<double> curveSamples(List<Offset> points, int count) {

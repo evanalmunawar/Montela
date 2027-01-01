@@ -3,7 +3,14 @@ import 'package:flutter/material.dart';
 
 /// Slider berlabel. `onChanged` menerima id tarikan supaya undo-nya satu langkah.
 class PanelSlider extends StatefulWidget {
-  const PanelSlider(this.label, this.value, this.min, this.max, this.onChanged, {super.key, this.shown, this.live = true});
+  const PanelSlider(this.label, this.value, this.min, this.max, this.onChanged,
+      {super.key, this.shown, this.live = true, this.icon, this.onReset});
+
+  /// Ikon pengganti teks label (label jadi tooltip).
+  final IconData? icon;
+
+  /// Ketuk dua kali ikonnya.
+  final VoidCallback? onReset;
 
   final String label;
   final double value;
@@ -31,7 +38,16 @@ class _PanelSliderState extends State<PanelSlider> {
     final low = value < widget.min ? value : widget.min;
     final high = value > widget.max ? value : widget.max;
     return Row(children: [
-      SizedBox(width: 84, child: Text(widget.label, style: style)),
+      if (widget.icon == null)
+        SizedBox(width: 84, child: Text(widget.label, style: style))
+      else
+        Tooltip(
+          message: widget.label,
+          child: InkWell(
+            onDoubleTap: widget.onReset,
+            child: SizedBox(width: 32, height: 32, child: Icon(widget.icon, size: 18)),
+          ),
+        ),
       Expanded(
         child: Slider(
           value: value,
@@ -56,6 +72,24 @@ class _PanelSliderState extends State<PanelSlider> {
 String percent(double v) => '${(v * 100).round()}%';
 String degrees(double v) => '${v.round()}°';
 String seconds(double v) => '${v.toStringAsFixed(1)} dtk';
+
+/// Tombol tambah/hapus penanda, cukup ikon.
+class MarkerButton extends StatelessWidget {
+  const MarkerButton({super.key, required this.marked, required this.onPressed});
+
+  final bool marked;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        visualDensity: VisualDensity.compact,
+        tooltip: marked ? 'Hapus penanda' : 'Tambah penanda',
+        isSelected: marked,
+        icon: const Icon(Icons.diamond_outlined),
+        selectedIcon: const Icon(Icons.diamond),
+        onPressed: onPressed,
+      );
+}
 
 /// Deretan pilihan yang bisa digeser ke samping.
 class Chips extends StatelessWidget {

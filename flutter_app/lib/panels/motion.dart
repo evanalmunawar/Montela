@@ -49,17 +49,21 @@ class _KeyRow extends StatelessWidget {
     final before = keys.where((k) => at(k) < offset - keySnap).lastOrNull;
     final after = keys.where((k) => at(k) > offset + keySnap).firstOrNull;
     return Chips([
-      ActionChip(
-        label: Text(marked ? '◆ Hapus penanda' : '◇ Tambah penanda'),
+      MarkerButton(
+        marked: marked,
         onPressed: editor.inside ? () => editor.run({'cmd': 'toggle_key', 'id': clip.id, 'at': editor.playhead}) : null,
       ),
       if (keys.isNotEmpty) ...[
-        ActionChip(
-          label: const Text('◀ ◆'),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: 'Penanda sebelumnya',
+          icon: const Icon(Icons.skip_previous),
           onPressed: before == null ? null : () => editor.seek(clip.start + at(before)),
         ),
-        ActionChip(
-          label: const Text('◆ ▶'),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: 'Penanda berikutnya',
+          icon: const Icon(Icons.skip_next),
           onPressed: after == null ? null : () => editor.seek(clip.start + at(after)),
         ),
       ],
