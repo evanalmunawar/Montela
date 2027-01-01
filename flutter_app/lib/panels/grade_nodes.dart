@@ -36,7 +36,7 @@ class NodeCanvas extends StatefulWidget {
   final String? selected;
   final ValueChanged<String?> onSelect;
 
-  /// Ketuk dua kali: buka pengaturan node.
+  /// Tekan lama: buka pengaturan node.
   final ValueChanged<String> onOpen;
   final void Function(String id, Offset at) onMove;
 
