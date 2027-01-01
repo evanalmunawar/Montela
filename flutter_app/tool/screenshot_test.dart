@@ -101,6 +101,8 @@ void main() {
       120,
       scrollable: find.descendant(of: find.byType(ToolStrip), matching: find.byType(Scrollable)),
     );
+    await tester.ensureVisible(find.byIcon(Icons.tonality));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byIcon(Icons.tonality));
     await shoot('1-roda');
     for (final (tip, name) in const [('Kurva', '2-kurva'), ('Pengaturan', '3-pengaturan'), ('Node', '4-node')]) {
