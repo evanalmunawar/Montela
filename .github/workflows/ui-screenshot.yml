@@ -7,6 +7,9 @@ on:
     branches: [ui-preview]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   screenshot:
     runs-on: ubuntu-latest
@@ -39,9 +42,13 @@ jobs:
           flutter analyze --no-fatal-infos
           LD_LIBRARY_PATH="$PWD/../engine/target/release" flutter test tool/screenshot_test.dart
 
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: screenshots
-          path: flutter_app/shots
-          if-no-files-found: ignore
+      # Cabang `ui-shots` hanya berisi gambar terbaru, tanpa riwayat.
+      - name: Simpan gambar ke cabang ui-shots
+        working-directory: flutter_app/shots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b ui-shots
+          git add ./*.png
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "Screenshot $GITHUB_SHA"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" ui-shots
