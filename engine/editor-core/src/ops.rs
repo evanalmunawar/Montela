@@ -6,7 +6,8 @@ use crate::edit::{new_id, Editor, MIN_CLIP_US};
 use crate::model::{Clip, Track, AUDIO};
 
 /// Field engine yang diturunkan dari `ui_*`: ikut dibuang kalau sumbernya habis.
-const DERIVED: [(&str, &[&str]); 4] = [
+const DERIVED: [(&str, &[&str]); 5] = [
+    ("grade", &["ui_grade"]),
     ("style", &["ui_style"]),
     ("fill", &["ui_fill"]),
     ("volume", &["ui_volume", "ui_fade_in", "ui_fade_out"]),
@@ -51,7 +52,8 @@ fn apply_patch(clip: &mut Clip, set: &Map<String, Value>) {
 }
 
 /// Bagian gaya yang bisa ditempel ke klip lain.
-pub const STYLE_PARTS: [&str; 8] = [
+pub const STYLE_PARTS: [&str; 9] = [
+    "grade",
     "transform",
     "animation",
     "effects",
@@ -83,6 +85,7 @@ fn part_keys(part: &str) -> &'static [&'static str] {
         "effects" => &["effects"],
         "layer" => &["ui_style"],
         "fill" => &["ui_fill"],
+        "grade" => &["ui_grade"],
         "blend" => &["blend"],
         "chroma" => &["chroma"],
         _ => &[],

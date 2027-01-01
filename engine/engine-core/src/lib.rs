@@ -17,6 +17,7 @@ pub mod effects;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod export;
 pub mod fill;
+pub mod grade;
 pub mod keyframe;
 pub mod layer_style;
 pub mod mask;

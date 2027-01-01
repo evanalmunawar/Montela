@@ -65,6 +65,28 @@ fn fill(ui: &Value) -> Value {
     out
 }
 
+/// Graf grading: parameter `p` tiap node jadi `AnimatedValue` engine.
+fn grade(ui: &Value) -> Value {
+    let nodes: Vec<Value> = ui["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|node| {
+            let mut out = node.as_object()?.clone();
+            let values: Map<String, Value> = out
+                .remove("p")
+                .and_then(|p| p.as_object().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, value)| (name, param(&value)))
+                .collect();
+            out.insert("values".into(), values.into());
+            Some(out.into())
+        })
+        .collect();
+    json!({"output": ui["output"], "nodes": nodes})
+}
+
 /// Kurva `volume` dari `ui_volume` dan fade.
 fn volume(clip: &Clip) -> Value {
     let number = |key: &str, default: f64| {
@@ -159,6 +181,9 @@ pub(crate) fn bake(clip: &mut Clip, canvas: Canvas) {
     if let Some(value) = clip.extra.get("ui_fill").map(fill) {
         clip.extra.insert("fill".into(), value);
     }
+    if let Some(value) = clip.extra.get("ui_grade").map(grade) {
+        clip.extra.insert("grade".into(), value);
+    }
     let duration = clip.duration;
     let text_reveal = clip
         .extra
@@ -187,7 +212,7 @@ pub(crate) fn shift_right_part(clip: &mut Clip, offset: i64, old_duration: i64) 
             _ => {}
         }
     }
-    for key in ["ui_style", "ui_fill"] {
+    for key in ["ui_style", "ui_fill", "ui_grade"] {
         if let Some(value) = clip.extra.get_mut(key) {
             shift_params(value, offset);
         }

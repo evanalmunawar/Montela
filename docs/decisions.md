@@ -126,3 +126,16 @@ keyframe klip, jadi animasi induk tetap bisa diubah belakangan.
 - Kamera memengaruhi semua lapisan kecuali yang ditandai `ignore_camera`; latar
   polos tidak ikut bergerak. Zoom dibatasi 0.1x sampai 5x demi memori.
 - Klip null/kamera tidak bisa dipotong karena pengikut menunjuk satu klip.
+
+## Color grading node
+
+Klip menyimpan graf bebas di `ui_grade` (node koreksi, kurva, gabung); `bake`
+menurunkannya ke `grade` untuk engine (`engine-core/src/grade.rs`).
+
+- Semua node hanya memetakan warna, jadi graf dihitung sekali per frame ke LUT
+  33³ lalu dipakai ke pixel. Biaya per frame hampir tidak tergantung jumlah node.
+  Konsekuensinya node spasial (blur, vignette, mask per node) tidak bisa masuk
+  LUT; kalau dibutuhkan, grafnya harus dipecah.
+- Setiap parameter bisa diberi penanda sehingga warna berpindah mulus.
+- Diterapkan setelah efek klip, sebelum bingkai dan warna isi.
+- Masukan yang putus atau melingkar dianggap gambar asli.

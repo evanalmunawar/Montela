@@ -400,6 +400,9 @@ pub struct Clip {
     /// Tetap di layar walau ada kamera (judul, watermark).
     #[serde(default)]
     pub ignore_camera: bool,
+    /// Color grading berbasis node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<crate::grade::Grade>,
     pub id: Id,
     /// ID ke source media (file video/audio) yang direferensikan clip ini.
     pub source_id: Id,
@@ -556,6 +559,7 @@ impl Clip {
             chroma: None,
             style: None,
             fill: None,
+            grade: None,
             rig: None,
             parent: None,
             parent_bind: None,

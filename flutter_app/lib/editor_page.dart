@@ -7,6 +7,7 @@ import 'dock.dart';
 import 'drawing.dart';
 import 'export_dialog.dart';
 import 'panels/clip.dart';
+import 'panels/grade.dart';
 import 'panels/motion.dart';
 import 'panels/rig.dart';
 import 'panels/style.dart';
@@ -242,6 +243,9 @@ class _EditorPageState extends State<EditorPage> {
         _ => const SizedBox.shrink(),
       };
 
+  /// Grading butuh tempat luas: menggantikan timeline dan baris alat.
+  bool get _grading => _panel == 'grade' && _panelOpen && !_editor.multiMode;
+
   Widget _dock(double height) {
     if (_editor.multiMode) {
       final ids = _editor.targets;
@@ -410,6 +414,12 @@ class _EditorPageState extends State<EditorPage> {
                     ),
                     if (_drawing != null)
                       Expanded(flex: 3, child: DrawingPanel(_drawing!, onDone: _finishDrawing))
+                    else if (_grading)
+                      Expanded(
+                        flex: 5,
+                        child: GradePanel(_editor, _editor.clip!,
+                            key: ValueKey('grade-$_panelClip'), onClose: _closePanel),
+                      )
                     else ...[
                       _transport(),
                       if (_editor.recording)

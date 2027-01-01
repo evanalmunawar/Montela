@@ -20,3 +20,4 @@ menyertakan x264 mengikuti lisensi GPL.
 - `panels/`: panel per alat. Panel menulis properti klip lewat perintah `patch`.
 - `core.dart`: jembatan FFI ke engine Rust (`engine/app-ffi`).
 - `panels/rig.dart`: induk (null object) dan "abaikan kamera".
+- `panels/grade.dart`, `grade_model.dart`: color grading dengan kanvas node.

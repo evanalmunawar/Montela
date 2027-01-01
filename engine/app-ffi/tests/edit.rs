@@ -309,3 +309,43 @@ fn null_and_camera() {
     );
     assert!(!red(&mut app, 20) && red(&mut app, 135));
 }
+
+#[test]
+fn grading_nodes() {
+    let dir = folder("grading");
+    let mut app = App::default();
+    call(
+        &mut app,
+        json!({"cmd": "create", "root": dir, "name": "G", "width": 1080, "height": 1080}),
+    );
+    let shape = json!({"shape": {"path": "M 0 0 L 100 0 L 100 100 L 0 100 Z", "size": 0.5,
+        "stretch": 1.0, "fill": [255, 0, 0, 255]}});
+    let reply = call(
+        &mut app,
+        json!({"cmd": "add_layer", "at": 0, "data": shape}),
+    );
+    let square = reply["selected"].as_str().unwrap().to_string();
+
+    // Saturasi turun dari 0 ke -1 selama 1 detik: warna berpindah mulus.
+    let saturation = json!({"value": 0.0, "keys": [
+        {"at": 0, "value": 0.0, "curve": "LINEAR"}, {"at": 1_000_000, "value": -1.0, "curve": "LINEAR"}]});
+    let grade = json!({"output": "n1", "nodes": [{"id": "n1", "type": "x", "kind": "correct",
+        "x": 1.0, "y": 2.0, "inputs": ["input"], "p": {"saturation": saturation}}]});
+    let reply = call(
+        &mut app,
+        json!({"cmd": "patch", "ids": [square], "set": {"ui_grade": grade}}),
+    );
+    assert!(find(&reply, &square)["data"]["ui_grade"].is_object());
+    assert_eq!(middle(&mut app, 0), [255, 0, 0]);
+    let half = middle(&mut app, 500_000);
+    assert!(half[0] < 200 && half[1] > 10, "{half:?}");
+    let [r, g, b] = middle(&mut app, 1_000_000);
+    assert!(r == g && g == b, "{r} {g} {b}");
+
+    let reply = call(
+        &mut app,
+        json!({"cmd": "patch", "ids": [square], "set": {"ui_grade": null}}),
+    );
+    assert!(find(&reply, &square)["data"]["grade"].is_null());
+    assert_eq!(middle(&mut app, 1_000_000), [255, 0, 0]);
+}

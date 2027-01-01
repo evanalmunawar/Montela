@@ -422,9 +422,14 @@ fn render_clip_frame(
         masked
     };
 
+    let mut graded = with_effects;
+    if let Some(grade) = &clip.grade {
+        crate::grade::apply_grade(&mut graded, grade, relative_time);
+    }
+
     let mut with_effects = match &clip.framing {
-        Some(framing) => apply_framing(with_effects, framing),
-        None => with_effects,
+        Some(framing) => apply_framing(graded, framing),
+        None => graded,
     };
     // Bentuk dan teks sudah diisi saat digambar.
     if let Some(fill) = clip
@@ -1122,7 +1127,7 @@ fn blend_channel(mode: BlendMode, s: f32, d: f32) -> f32 {
 }
 
 /// Campur satu piksel RGB (0..1). Mode warna butuh ketiga channel sekaligus.
-fn blend_rgb(mode: BlendMode, s: [f32; 3], d: [f32; 3]) -> [f32; 3] {
+pub(crate) fn blend_rgb(mode: BlendMode, s: [f32; 3], d: [f32; 3]) -> [f32; 3] {
     match mode {
         BlendMode::DarkerColor => {
             if luminance(s) < luminance(d) {
