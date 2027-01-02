@@ -160,6 +160,7 @@ void main() {
     await shoot('8-edit-video-sendiri');
     // Tombol kembali HP mundur bertingkat, tidak keluar dari editor.
     Future<void> back() async {
+      // ignore: invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
       await tester.binding.handlePopRoute();
       await settle();
     }
