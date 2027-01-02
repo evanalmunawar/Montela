@@ -139,3 +139,12 @@ menurunkannya ke `grade` untuk engine (`engine-core/src/grade.rs`).
 - Setiap parameter bisa diberi penanda sehingga warna berpindah mulus.
 - Diterapkan setelah efek klip, sebelum bingkai dan warna isi.
 - Masukan yang putus atau melingkar dianggap gambar asli.
+
+## Node koreksi global
+
+- `ui_graph` (tingkat proyek) menyimpan node koreksi/kurva; tiap klip menyimpan
+  sambungannya di `ui_links`: `{node, from, full}` (waktu di dalam klip).
+- Saat disimpan, sambungan ditempel di ujung graf warna milik klip. Sebelum
+  `from` warna asli, lalu naik bertahap sampai penuh di `full`.
+- Penanda node global memakai waktu timeline.
+- Belum ada sambungan node ke node; urutan beberapa koreksi mengikuti urutan node.

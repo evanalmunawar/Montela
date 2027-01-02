@@ -158,6 +158,57 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(ValueKey('video-$second')));
     await shoot('8-edit-video-sendiri');
+    // Tombol kembali HP mundur bertingkat, tidak keluar dari editor.
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await settle();
+    }
+
+    final videoBox = find.byKey(ValueKey('video-$second'));
+    final nodeBox = find.byKey(const ValueKey('node-g1'));
+    await back(); // edit video -> kanvas
+    expect(nodeBox, findsOneWidget);
+
+    // Gerakan di kanvas: geser titik, lepas sambungan, tarik garis baru.
+    Json clipState(String id) {
+      final tracks = (core.call({'cmd': 'solo'})['state'] as Json)['tracks'] as List;
+      return [for (final t in tracks) ...(t as Json)['clips'] as List].cast<Json>().firstWhere((c) => c['id'] == id);
+    }
+
+    List<dynamic> links() => (clipState(second)['data'] as Json)['ui_links'] as List? ?? const [];
+    Offset dot(int time) {
+      final a = tester.getRect(videoBox).centerRight, b = tester.getRect(nodeBox).centerLeft;
+      final bend = Offset(((b.dx - a.dx).abs() / 2).clamp(40.0, 4000.0), 0);
+      final t = 0.14 + 0.68 * time / (clipState(second)['duration'] as int);
+      final u = 1 - t;
+      return a * (u * u * u) + (a + bend) * (3 * u * u * t) + (b - bend) * (3 * u * t * t) + b * (t * t * t);
+    }
+
+    final from = (links().single as Json)['from'] as int;
+    await tester.dragFrom(dot(from), dot(0) - dot(from));
+    await settle();
+    expect((links().single as Json)['from'] as int, lessThan(150000), reason: 'titik pertama tergeser ke awal');
+
+    await tester.longPressAt(dot((links().single as Json)['full'] as int));
+    await settle();
+    expect(links(), isEmpty, reason: 'tahan titik melepas sambungan');
+
+    final port = tester.getRect(videoBox).centerRight;
+    await tester.dragFrom(port, tester.getCenter(nodeBox) - port);
+    await settle();
+    expect(links(), hasLength(1), reason: 'tarik dari video ke node menyambung');
+
+    await back(); // kanvas -> editor utama
+    expect(nodeBox, findsNothing);
+    expect(find.byTooltip('Node'), findsOneWidget);
+    await tester.tap(find.byTooltip('Node'));
+    await settle();
+    await tester.tap(nodeBox);
+    await settle();
+    await back(); // editor node -> kanvas
+    expect(nodeBox, findsOneWidget);
+    await back();
+    expect(find.byType(EditorPage), findsOneWidget);
     // Lepas halaman supaya ticker pemutar ikut dibuang.
     await tester.pumpWidget(const SizedBox.shrink());
   });

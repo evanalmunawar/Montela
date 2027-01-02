@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
@@ -398,6 +399,7 @@ class _GraphViewState extends State<GraphView> {
       height: _node.height,
       child: GestureDetector(
         key: key,
+        dragStartBehavior: DragStartBehavior.down,
         onTap: onTap,
         onLongPress: onLongPress,
         onPanStart: (_) => setState(() {
@@ -520,6 +522,7 @@ class _GraphViewState extends State<GraphView> {
         height: 36,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
           onPanStart: (_) => setState(() {
             _from = clip;
             _to = at;
@@ -546,6 +549,7 @@ class _GraphViewState extends State<GraphView> {
               Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
+                  dragStartBehavior: DragStartBehavior.down,
                   onPanDown: (d) => _panDown(d.localPosition),
                   onPanUpdate: (d) => _panUpdate(d.delta),
                   onPanEnd: (_) => setState(() => _dot = null),
