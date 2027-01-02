@@ -200,7 +200,7 @@ class _MixerPanelState extends State<MixerPanel> {
       behavior: HitTestBehavior.opaque,
       onTap: () => setState(() => _selected = id),
       child: Container(
-        width: 76,
+        width: 84,
         color: id == _selected ? color.primary.withValues(alpha: 0.12) : null,
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(children: [
