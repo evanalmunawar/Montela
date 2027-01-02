@@ -75,7 +75,7 @@ void main() {
     final clip = added['selected'] as String;
     Json node(String id, String kind, String from, Json params) =>
         {'id': id, 'kind': kind, 'x': 12.0 + 84 * int.parse(id.substring(1)), 'y': 40.0, 'inputs': [from], 'mode': 'Normal', 'p': params, 'curves': {}};
-    final state = core.call({
+    core.call({
       'cmd': 'patch',
       'ids': [clip],
       'set': {
