@@ -273,6 +273,16 @@ void main() {
     await shoot('11-mixer-nada');
     await tester.tap(find.byTooltip('Bersihkan'));
     await shoot('12-mixer-bersih');
+    // Meter selagi diputar (mesin CI tanpa speaker, level tetap dihitung).
+    await tester.tap(find.byTooltip('Fader'));
+    await tester.pump();
+    await tester.tap(find.descendant(of: strip, matching: find.byTooltip('Bisukan')));
+    await settle();
+    await tester.tap(find.byTooltip('Putar'));
+    await shoot('13-mixer-meter');
+    expect(core.levels(500000)['master'], greaterThan(0), reason: 'level master terbaca');
+    await tester.tap(find.byTooltip('Putar'));
+    await settle();
     await back();
     expect(find.byTooltip('Mixer'), findsOneWidget);
     // Lepas halaman supaya ticker pemutar ikut dibuang.

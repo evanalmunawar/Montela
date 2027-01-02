@@ -30,7 +30,8 @@ class MixerPanel extends StatefulWidget {
 
 class _MixerPanelState extends State<MixerPanel> {
   int _tab = 0;
-  String _selected = _master;
+  /// Kosong = jalur pertama.
+  String _selected = '';
   int _gesture = 0;
   Timer? _remix;
 
@@ -317,8 +318,10 @@ class _Meter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final db = peak <= 0 ? -48.0 : 20 * log(peak) / ln10;
-    return SizedBox(
+    return Container(
       width: 6,
+      height: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 12),
       child: ColoredBox(
         color: Colors.white12,
         child: FractionallySizedBox(

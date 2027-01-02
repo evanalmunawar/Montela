@@ -148,3 +148,13 @@ menurunkannya ke `grade` untuk engine (`engine-core/src/grade.rs`).
   `from` warna asli, lalu naik bertahap sampai penuh di `full`.
 - Penanda node global memakai waktu timeline.
 - Belum ada sambungan node ke node; urutan beberapa koreksi mengikuti urutan node.
+
+## Mixer audio
+
+- Satu jalur per baris bersuara (`ui_mix` di baris, `muted`/`solo`) plus master
+  (`ui_master`). Penanda fader dan pan memakai waktu timeline.
+- Urutan per baris: kurangi desis (spektral), EQ, kompresor, fader/pan; lalu
+  dijumlahkan, jalur master, dan pembatas puncak.
+- Diolah di `mixdown`, jadi preview dan ekspor sama. Selagi memutar, perubahan
+  dicampur ulang sesaat setelah jari berhenti.
+- Level meter dihitung saat mencampur (puncak per 50 ms).
