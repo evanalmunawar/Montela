@@ -114,6 +114,12 @@ pub enum Command {
         now: Option<u64>,
     },
     /// Preview hanya klip ini (tanpa warna global); tanpa `id` kembali semua.
+    /// Pengaturan mixer satu baris; tanpa `track` = master.
+    Mix {
+        track: Option<String>,
+        set: Map<String, Value>,
+        now: Option<u64>,
+    },
     Solo {
         #[serde(default)]
         id: Option<String>,
@@ -717,7 +723,11 @@ impl OpenProject {
                         })
                     })
                     .collect();
-                json!({"id": track.id, "kind": track.kind, "clips": clips})
+                json!({
+                    "id": track.id, "kind": track.kind, "clips": clips,
+                    "mix": track.extra.get("ui_mix"),
+                    "muted": track.extra.get("muted"), "solo": track.extra.get("solo"),
+                })
             })
             .collect();
         json!({
@@ -730,6 +740,7 @@ impl OpenProject {
             "tracks": tracks,
             "markers": doc.markers,
             "graph": doc.extra.get("ui_graph"),
+            "master": doc.extra.get("ui_master"),
             "background": doc.extra.get("background").and_then(Value::as_str).unwrap_or("Empty"),
             "media": self.media,
         })
@@ -775,6 +786,10 @@ impl OpenProject {
             } => Some(self.import(&path, name, place, image_us, at)?),
             Command::Graph { graph, now } => {
                 self.editor.set_graph(graph.filter(|g| !g.is_null()), now);
+                None
+            }
+            Command::Mix { track, set, now } => {
+                self.editor.set_mix(track.as_deref(), &set, now);
                 None
             }
             Command::Patch { ids, set, now } => {

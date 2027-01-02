@@ -167,6 +167,19 @@ pub unsafe extern "C" fn montela_position(handle: *const Handle) -> i64 {
     catch_unwind(AssertUnwindSafe(|| (*handle).sound.position_us())).unwrap_or(-1)
 }
 
+/// Level meter pada `time_us` dari suara yang sedang diputar, sebagai JSON.
+///
+/// # Safety
+/// `handle` dari [`montela_new`]. Bebaskan hasilnya dengan `montela_free_string`.
+#[no_mangle]
+pub unsafe extern "C" fn montela_levels(handle: *const Handle, time_us: i64) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        CString::new((*handle).sound.levels_at(time_us))
+            .map_or(std::ptr::null_mut(), CString::into_raw)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
 /// Mulai merekam mikrofon ke `path` (WAV). 0 = jalan, -1 = gagal.
 ///
 /// # Safety

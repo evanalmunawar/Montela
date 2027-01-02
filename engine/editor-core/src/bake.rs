@@ -89,6 +89,18 @@ fn grade(ui: &Value) -> Value {
     json!({"output": ui["output"], "nodes": nodes})
 }
 
+/// `ui_mix`/`ui_master` jadi jalur mixer engine.
+fn channel(ui: &Value) -> Value {
+    let mut out = ui.as_object().cloned().unwrap_or_default();
+    out.retain(|_, value| !value.is_null());
+    for (name, value) in out.iter_mut() {
+        if name == "gain" || name == "pan" {
+            *value = param(value);
+        }
+    }
+    out.into()
+}
+
 /// Sambungkan node global (`graph`) yang tertaut ke klip di ujung grafnya.
 /// Tautan ada di klip (`ui_links`) supaya ikut saat dipotong atau disalin.
 fn link_global(clip: &mut Clip, graph: &Value) {
@@ -323,6 +335,16 @@ impl Document {
             if let Some(graph) = self.extra.get("ui_graph") {
                 link_global(clip, graph);
             }
+        }
+        for track in &mut doc.tracks {
+            track.extra.remove("mix");
+            if let Some(mix) = track.extra.get("ui_mix").map(channel) {
+                track.extra.insert("mix".into(), mix);
+            }
+        }
+        doc.extra.remove("master");
+        if let Some(master) = doc.extra.get("ui_master").map(channel) {
+            doc.extra.insert("master".into(), master);
         }
         if video_audio {
             let mirrored: Vec<Track> = doc

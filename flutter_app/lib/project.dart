@@ -47,12 +47,20 @@ class ClipView {
 class TrackView {
   TrackView(Json json, int row)
       : id = json['id'] as String,
-        kind = json['kind'] as String {
+        kind = json['kind'] as String,
+        mix = json['mix'] as Json?,
+        muted = json['muted'] == true,
+        solo = json['solo'] == true {
     clips = [for (final clip in json['clips'] as List) ClipView(clip as Json, this, row)];
   }
 
   final String id;
   final String kind;
+
+  /// Pengaturan mixer baris ini.
+  final Json? mix;
+  final bool muted;
+  final bool solo;
   late final List<ClipView> clips;
 }
 
@@ -67,6 +75,7 @@ class ProjectView {
         markers = [for (final m in json['markers'] as List) m as int],
         background = json['background'] as String,
         graph = json['graph'] as Json?,
+        master = json['master'] as Json?,
         media = {for (final m in json['media'] as List) (m as Json)['sourceId'] as String: m},
         tracks = [
           for (final (row, track) in (json['tracks'] as List).indexed) TrackView(track as Json, row),
@@ -83,6 +92,9 @@ class ProjectView {
 
   /// Node koreksi yang dipakai bersama banyak klip (`ui_graph`).
   final Json? graph;
+
+  /// Jalur master mixer (`ui_master`).
+  final Json? master;
   final Map<String, Json> media;
   final List<TrackView> tracks;
 

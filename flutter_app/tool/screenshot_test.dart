@@ -21,6 +21,37 @@ Json _key(double at, double value) => {'at': (at * 1e6).round(), 'value': value,
 
 typedef Json = Map<String, dynamic>;
 
+/// File WAV mono berisi nada, sebagai bahan mixer.
+String _wav(String folder, int seconds) {
+  const rate = 48000;
+  final length = rate * seconds * 2;
+  final data = ByteData(44 + length);
+  void text(int at, String value) {
+    for (var i = 0; i < value.length; i++) {
+      data.setUint8(at + i, value.codeUnitAt(i));
+    }
+  }
+
+  text(0, 'RIFF');
+  data.setUint32(4, 36 + length, Endian.little);
+  text(8, 'WAVEfmt ');
+  data.setUint32(16, 16, Endian.little);
+  data.setUint16(20, 1, Endian.little);
+  data.setUint16(22, 1, Endian.little);
+  data.setUint32(24, rate, Endian.little);
+  data.setUint32(28, rate * 2, Endian.little);
+  data.setUint16(32, 2, Endian.little);
+  data.setUint16(34, 16, Endian.little);
+  text(36, 'data');
+  data.setUint32(40, length, Endian.little);
+  for (var i = 0; i < rate * seconds; i++) {
+    data.setInt16(44 + i * 2, (i % 100 < 50 ? 3000 : -3000), Endian.little);
+  }
+  final path = '$folder/musik.wav';
+  File(path).writeAsBytesSync(data.buffer.asUint8List());
+  return path;
+}
+
 void main() {
   testWidgets('layar grading', (tester) async {
     await tester.runAsync(() async {
@@ -98,6 +129,17 @@ void main() {
       });
     }
 
+    // Satu baris audio dengan penanda volume.
+    var mixed = core.call({'cmd': 'import', 'path': _wav(root, 4), 'name': 'musik.wav', 'at': 0});
+    final audioRow = (mixed['state']['tracks'] as List).cast<Json>().firstWhere((t) => t['kind'] == 'Audio')['id'] as String;
+    mixed = core.call({
+      'cmd': 'mix',
+      'track': audioRow,
+      'set': {
+        'gain': {'value': 1.0, 'keys': [_key(1.0, 1.0), _key(3.5, 0.4)]},
+      },
+    });
+
     final screen = GlobalKey();
     await tester.pumpWidget(RepaintBoundary(
       key: screen,
@@ -107,7 +149,7 @@ void main() {
           fontFamily: 'Roboto',
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF7C5CFF), brightness: Brightness.dark),
         ),
-        home: EditorPage(core: core, opened: linked),
+        home: EditorPage(core: core, opened: mixed),
       ),
     ));
 
@@ -210,6 +252,29 @@ void main() {
     expect(nodeBox, findsOneWidget);
     await back();
     expect(find.byType(EditorPage), findsOneWidget);
+    // Mixer: geser fader, bisukan, lalu tombol kembali menutupnya.
+    Json row() => ((core.call({'cmd': 'solo'})['state'] as Json)['tracks'] as List)
+        .cast<Json>()
+        .firstWhere((t) => t['id'] == audioRow);
+
+    await settle();
+    await tester.tap(find.byTooltip('Mixer'));
+    await shoot('9-mixer');
+    final strip = find.byKey(ValueKey('strip-$audioRow'));
+    await tester.drag(find.descendant(of: strip, matching: find.byType(Slider)), const Offset(0, 60));
+    await settle();
+    final gain = (row()['mix'] as Json)['gain'] as Json;
+    expect(gain['keys'], hasLength(3), reason: 'fader menulis penanda di playhead');
+    await tester.tap(find.descendant(of: strip, matching: find.byTooltip('Bisukan')));
+    await settle();
+    expect(row()['muted'], true);
+    await shoot('10-mixer-fader');
+    await tester.tap(find.byTooltip('Nada'));
+    await shoot('11-mixer-nada');
+    await tester.tap(find.byTooltip('Bersihkan'));
+    await shoot('12-mixer-bersih');
+    await back();
+    expect(find.byTooltip('Mixer'), findsOneWidget);
     // Lepas halaman supaya ticker pemutar ikut dibuang.
     await tester.pumpWidget(const SizedBox.shrink());
   });

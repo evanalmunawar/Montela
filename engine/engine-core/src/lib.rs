@@ -8,6 +8,7 @@
 
 use wasm_bindgen::prelude::*;
 
+pub mod audio_fx;
 pub mod audio_mixer;
 pub mod chroma;
 pub mod compositor;

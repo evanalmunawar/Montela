@@ -91,42 +91,89 @@ pub fn mixdown(
     duration_us: TimeUs,
     resolver: &mut dyn AudioSourceResolver,
 ) -> Option<AudioData> {
+    mixdown_with_levels(project, duration_us, resolver).map(|(audio, _)| audio)
+}
+
+/// Lebar satu bacaan level meter.
+pub const LEVEL_US: TimeUs = 50_000;
+
+/// Puncak suara tiap [`LEVEL_US`], per baris (sesudah fader) dan master.
+#[derive(Debug, Clone, Default)]
+pub struct Levels {
+    pub rows: Vec<(String, Vec<f32>)>,
+    pub master: Vec<f32>,
+}
+
+fn peaks(samples: &[f32]) -> Vec<f32> {
+    let window = time_us_to_sample_index(LEVEL_US) * MIXDOWN_CHANNELS as usize;
+    samples
+        .chunks(window)
+        .map(|c| c.iter().fold(0.0f32, |m, s| m.max(s.abs())))
+        .collect()
+}
+
+/// [`mixdown`] sekaligus dengan bacaan level untuk meter.
+pub fn mixdown_with_levels(
+    project: &Project,
+    duration_us: TimeUs,
+    resolver: &mut dyn AudioSourceResolver,
+) -> Option<(AudioData, Levels)> {
     use crate::timeline::TrackKind;
     use std::collections::HashMap;
 
     let total_samples = duration_us_to_sample_count(duration_us);
     let mut output = vec![0.0f32; total_samples * MIXDOWN_CHANNELS as usize];
+    let mut row = output.clone();
+    let mut levels = Levels::default();
     let mut decoded_cache: HashMap<String, DecodedSource> = HashMap::new();
-    let mut has_any_clip = false;
 
     let all_tracks = project.tracks();
     for track in all_tracks {
-        if track.kind != TrackKind::Audio {
-            continue;
-        }
-        if !track.is_audible(all_tracks) {
+        if track.kind != TrackKind::Audio || !track.is_audible(all_tracks) {
             continue;
         }
 
+        let mut has_clip = false;
         for clip in track.clips() {
             let Some(decoded) = get_or_decode(&mut decoded_cache, clip, resolver) else {
                 continue; // source tidak ditemukan/gagal decode -- skip diam-diam
             };
+            mix_clip_into_output(&mut row, clip, decoded, total_samples);
+            has_clip = true;
+        }
+        if !has_clip {
+            continue;
+        }
 
-            mix_clip_into_output(&mut output, clip, decoded, total_samples);
-            has_any_clip = true;
+        if let Some(mix) = &track.mix {
+            mix.apply(&mut row);
+        }
+        levels.rows.push((track.id.clone(), peaks(&row)));
+        for (out, sample) in output.iter_mut().zip(&mut row) {
+            *out += std::mem::take(sample);
         }
     }
 
-    if !has_any_clip {
+    if levels.rows.is_empty() {
         return None;
     }
+    if let Some(master) = &project.master {
+        master.apply(&mut output);
+    }
+    // Proyek yang tidak memakai mixer dibiarkan persis seperti sebelumnya.
+    if project.master.is_some() || all_tracks.iter().any(|t| t.mix.is_some()) {
+        crate::audio_fx::limit(&mut output);
+    }
+    levels.master = peaks(&output);
 
-    Some(AudioData {
-        channels: MIXDOWN_CHANNELS,
-        sample_rate: MIXDOWN_SAMPLE_RATE,
-        samples: output,
-    })
+    Some((
+        AudioData {
+            channels: MIXDOWN_CHANNELS,
+            sample_rate: MIXDOWN_SAMPLE_RATE,
+            samples: output,
+        },
+        levels,
+    ))
 }
 
 /// Ambil hasil decode source sebuah clip dari cache, atau decode baru kalau
@@ -423,6 +470,41 @@ mod tests {
             "got {}",
             result.samples[0]
         );
+    }
+
+    #[test]
+    fn mixdown_applies_row_and_master_faders_and_reports_levels() {
+        let fader = |v: f64| {
+            Some(crate::audio_fx::Channel {
+                gain: Some(crate::keyframe::AnimatedValue::constant(v)),
+                ..Default::default()
+            })
+        };
+        let mut project = Project::new("Test");
+        for (id, mix) in [("t1", fader(0.5)), ("t2", None)] {
+            let mut track = Track::new(id, TrackKind::Audio, id);
+            track
+                .add_clip(Clip::new(format!("c-{id}"), "s1", 0, 1_000_000).unwrap())
+                .unwrap();
+            track.mix = mix;
+            project.add_track(track);
+        }
+        project.master = fader(0.5);
+        let mut resolver = TestResolver {
+            decoders: std::collections::HashMap::from([(
+                "s1".to_string(),
+                TestAudioDecoder {
+                    data: constant_audio(1.0, 0.4),
+                },
+            )]),
+        };
+
+        let (audio, levels) = mixdown_with_levels(&project, 1_000_000, &mut resolver).unwrap();
+        assert!((audio.samples[200] - 0.3).abs() < 0.001);
+        assert_eq!(levels.rows.len(), 2);
+        assert!((levels.rows[0].1[5] - 0.2).abs() < 0.001);
+        assert!((levels.rows[1].1[5] - 0.4).abs() < 0.001);
+        assert!((levels.master[5] - 0.3).abs() < 0.001);
     }
 
     #[test]

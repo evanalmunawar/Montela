@@ -720,6 +720,9 @@ pub struct Track {
     /// biasa). `#[serde(default)]`, default `false`.
     #[serde(default)]
     pub solo: bool,
+    /// Pengaturan mixer baris ini.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix: Option<crate::audio_fx::Channel>,
     /// Track disembunyikan: track ini di-skip seluruhnya saat compositing
     /// frame (lihat `compositor.rs::render_at`), seolah-olah tidak ada,
     /// termasuk untuk export (export juga lewat `render_at` yang sama).
@@ -738,6 +741,7 @@ impl Track {
             locked: false,
             muted: false,
             solo: false,
+            mix: None,
             hidden: false,
             clips: Vec::new(),
         }
@@ -820,6 +824,9 @@ pub struct Project {
     #[serde(default)]
     pub background: Background,
     tracks: Vec<Track>,
+    /// Jalur master mixer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master: Option<crate::audio_fx::Channel>,
     #[serde(skip)]
     track_index: HashMap<Id, usize>,
 }
@@ -830,6 +837,7 @@ impl Project {
             name: name.into(),
             background: Background::Empty,
             tracks: Vec::new(),
+            master: None,
             track_index: HashMap::new(),
         }
     }

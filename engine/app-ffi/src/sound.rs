@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use montela_engine_core::audio_mixer::{mixdown, AudioSourceResolver};
+use montela_engine_core::audio_mixer::{
+    mixdown_with_levels, AudioSourceResolver, Levels, LEVEL_US,
+};
 use montela_engine_core::media::{AudioData, AudioDecoder, AudioError, AudioMetadata, Dimensions};
 use montela_engine_core::timeline::Project;
 
@@ -69,6 +71,8 @@ pub struct Sound {
     /// `None` = sumber tanpa suara, tidak perlu dicoba lagi.
     cache: Mutex<HashMap<String, Option<Arc<AudioData>>>>,
     playback: Mutex<Option<Playback>>,
+    /// Bacaan meter dari campuran terakhir.
+    levels: Mutex<Levels>,
     /// Naik tiap `stop`, supaya pencampuran yang keburu dibatalkan tidak diputar.
     generation: AtomicU64,
 }
@@ -90,12 +94,31 @@ impl Sound {
         if resolver.0.is_empty() {
             return None;
         }
-        mixdown(
+        let mixed = mixdown_with_levels(
             &snapshot.project,
             snapshot.project.duration(),
             &mut resolver,
-        )
-        .map(|m| m.samples)
+        );
+        let (audio, levels) = mixed.unzip();
+        *lock(&self.levels) = levels.unwrap_or_default();
+        audio.map(|m| m.samples)
+    }
+
+    /// Puncak suara pada `time_us`: `{"master": 0.5, "rows": {id: 0.3}}`.
+    pub fn levels_at(&self, time_us: i64) -> String {
+        let levels = lock(&self.levels);
+        let at = (time_us.max(0) / LEVEL_US) as usize;
+        let value = |peaks: &[f32]| peaks.get(at).copied().unwrap_or(0.0);
+        let rows: serde_json::Map<String, serde_json::Value> = levels
+            .rows
+            .iter()
+            // Suara dari baris video memakai id baris videonya.
+            .map(|(id, peaks)| {
+                let id = id.strip_suffix("-suara").unwrap_or(id);
+                (id.to_string(), value(peaks).into())
+            })
+            .collect();
+        serde_json::json!({"master": value(&levels.master), "rows": rows}).to_string()
     }
 
     /// Catat sebelum mengambil snapshot.

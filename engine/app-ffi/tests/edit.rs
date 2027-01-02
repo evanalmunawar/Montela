@@ -419,3 +419,47 @@ fn global_node() {
     let [r, g, b] = middle(&mut again, 0);
     assert!(r == g && g == b, "undo {r} {g} {b}");
 }
+
+#[test]
+fn mixer_settings() {
+    let dir = folder("mixer");
+    let mut app = App::default();
+    call(
+        &mut app,
+        json!({"cmd": "create", "root": dir, "name": "M", "width": 1080, "height": 1080}),
+    );
+    let shape = json!({"shape": {"path": "M 0 0 L 100 0 L 100 100 L 0 100 Z", "size": 0.5,
+        "stretch": 1.0, "fill": [255, 0, 0, 255]}});
+    let reply = call(
+        &mut app,
+        json!({"cmd": "add_layer", "at": 0, "data": shape}),
+    );
+    let row = reply["state"]["tracks"][0]["id"].clone();
+
+    let fader = json!({"value": 1.0, "keys": [
+        {"at": 0, "value": 0.0, "curve": "LINEAR"},
+        {"at": 1_000_000, "value": 1.5, "curve": "LINEAR"}]});
+    let reply = call(
+        &mut app,
+        json!({"cmd": "mix", "track": row, "set": {"gain": fader, "bass": 3.0, "muted": true}}),
+    );
+    let track = &reply["state"]["tracks"][0];
+    assert_eq!(track["mix"]["bass"], 3.0);
+    assert_eq!(track["muted"], true);
+    let reply = call(&mut app, json!({"cmd": "mix", "set": {"level": 0.5}}));
+    assert_eq!(reply["state"]["master"]["level"], 0.5);
+    // Engine harus tetap bisa membaca proyeknya.
+    assert_eq!(middle(&mut app, 0), [255, 0, 0]);
+
+    let reply = call(&mut app, json!({"cmd": "undo"}));
+    assert_eq!(reply["state"]["master"], Value::Null);
+    let reply = call(&mut app, json!({"cmd": "undo"}));
+    assert_eq!(reply["state"]["tracks"][0]["mix"], Value::Null);
+    assert_eq!(reply["state"]["tracks"][0]["muted"], Value::Null);
+    let reply = call(&mut app, json!({"cmd": "redo"}));
+    assert_eq!(reply["state"]["tracks"][0]["mix"]["gain"]["value"], 1.0);
+
+    // Tersimpan di proyek.
+    let dir = call(&mut app, json!({"cmd": "state"}));
+    assert_eq!(dir["state"]["tracks"][0]["muted"], true);
+}

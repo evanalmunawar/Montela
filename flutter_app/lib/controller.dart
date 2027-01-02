@@ -85,9 +85,9 @@ class EditorController extends ChangeNotifier {
   }
 
   /// Jalankan perintah engine; balasannya null kalau gagal.
-  Map<String, dynamic>? run(Map<String, Object?> command) {
+  Map<String, dynamic>? run(Map<String, Object?> command, {bool keepPlaying = false}) {
     // Campuran suara jadi basi begitu proyek berubah.
-    if (!recording) stop();
+    if (!recording && !keepPlaying) stop();
     try {
       final reply = core.call(command);
       _apply(reply);
@@ -219,6 +219,13 @@ class EditorController extends ChangeNotifier {
     preparing = false;
     playhead = min(playhead, project.duration);
     _changed();
+  }
+
+  /// Campur ulang suara tanpa memindahkan posisi (setelah mixer diubah).
+  Future<void> remix() async {
+    if (_disposed || recording || !playing) return;
+    stop();
+    await _play(playhead);
   }
 
   Future<void> togglePlay() async {

@@ -7,8 +7,8 @@ use crate::model::Track;
 const MERGE_MS: u64 = 500;
 const LIMIT: usize = 100;
 
-/// Yang bisa di-undo: baris klip dan graf node global.
-pub(crate) type Step = (Vec<Track>, Option<Value>);
+/// Yang bisa di-undo: baris klip dan pengaturan tingkat proyek (graf node, master).
+pub(crate) type Step = (Vec<Track>, Value);
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
@@ -26,14 +26,8 @@ fn clip_ids(tracks: &[Track]) -> impl Iterator<Item = &str> {
 impl History {
     /// Catat perubahan dari `before` ke `after`. `now_ms` = None berarti
     /// aksi tunggal yang tidak pernah digabung.
-    pub fn record(
-        &mut self,
-        before: Step,
-        after: &[Track],
-        graph: Option<&Value>,
-        now_ms: Option<u64>,
-    ) {
-        if before.0 == after && before.1.as_ref() == graph {
+    pub fn record(&mut self, before: Step, after: &[Track], settings: &Value, now_ms: Option<u64>) {
+        if before.0 == after && before.1 == *settings {
             return;
         }
         let gesture = matches!((now_ms, self.last_edit_ms), (Some(now), Some(last)) if now.saturating_sub(last) < MERGE_MS)

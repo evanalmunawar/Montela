@@ -17,6 +17,8 @@ typedef _RenderClipC = Pointer<Uint8> Function(
     Pointer<Void>, Pointer<Utf8>, Int64, Uint32, Int32, Pointer<Uint32>, Pointer<Uint32>);
 typedef _RenderClip = Pointer<Uint8> Function(
     Pointer<Void>, Pointer<Utf8>, int, int, int, Pointer<Uint32>, Pointer<Uint32>);
+typedef _LevelsC = Pointer<Utf8> Function(Pointer<Void>, Int64);
+typedef _Levels = Pointer<Utf8> Function(Pointer<Void>, int);
 typedef _FreeFrameC = Void Function(Pointer<Uint8>, Uint32, Uint32);
 typedef _FreeFrame = void Function(Pointer<Uint8>, int, int);
 typedef _PlayC = Int32 Function(Pointer<Void>, Int64);
@@ -36,6 +38,7 @@ final _Call _call = _library.lookupFunction<_Call, _Call>('montela_call');
 final _FreeString _freeString = _library.lookupFunction<_FreeStringC, _FreeString>('montela_free_string');
 final _Render _render = _library.lookupFunction<_RenderC, _Render>('montela_render');
 final _RenderClip _renderClip = _library.lookupFunction<_RenderClipC, _RenderClip>('montela_render_clip');
+final _Levels _levels = _library.lookupFunction<_LevelsC, _Levels>('montela_levels');
 final _FreeFrame _freeFrame = _library.lookupFunction<_FreeFrameC, _FreeFrame>('montela_free_frame');
 final _Play _play = _library.lookupFunction<_PlayC, _Play>('montela_play');
 final _Stop _stop = _library.lookupFunction<_StopC, _Stop>('montela_stop');
@@ -75,6 +78,15 @@ class Core {
   /// Satu klip saja, untuk gambar kecil di kanvas node.
   Future<Frame?> renderClip(String id, int timeUs, int maxSide, {required bool globals}) =>
       _renderClipIsolate(_address, id, timeUs, maxSide, globals);
+
+  /// Puncak suara campuran pada `timeUs`: `{master, rows: {id: puncak}}`.
+  Map<String, dynamic> levels(int timeUs) {
+    final text = _levels(Pointer<Void>.fromAddress(_address), timeUs);
+    if (text == nullptr) return const {};
+    final result = jsonDecode(text.toDartString()) as Map<String, dynamic>;
+    _freeString(text);
+    return result;
+  }
 
   /// Putar suara proyek mulai `timeUs`: 1 terdengar, 0 tanpa suara, -1 gagal.
   Future<int> play(int timeUs) => _playIsolate(_address, timeUs);

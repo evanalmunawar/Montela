@@ -1,6 +1,6 @@
 //! Aksi editing. Semua waktu dalam microseconds.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::bake::shift_right_part;
@@ -71,6 +71,9 @@ pub(crate) fn halves(clip: &Clip, offset: i64) -> (Clip, Clip) {
 /// Dokumen yang sedang diedit beserta riwayatnya.
 /// Kunci graf node global di dokumen.
 const GRAPH: &str = "ui_graph";
+const MASTER: &str = "ui_master";
+/// Kunci proyek yang ikut di-undo.
+const KEPT: [&str; 2] = [GRAPH, MASTER];
 
 #[derive(Debug, Default)]
 pub struct Editor {
@@ -110,36 +113,76 @@ impl Editor {
         self.step(true)
     }
 
+    fn settings(&self) -> Value {
+        KEPT.iter()
+            .filter_map(|&k| Some((k.to_string(), self.doc.extra.get(k)?.clone())))
+            .collect::<Map<_, _>>()
+            .into()
+    }
+
     fn current(&self) -> Step {
-        (self.doc.tracks.clone(), self.doc.extra.get(GRAPH).cloned())
+        (self.doc.tracks.clone(), self.settings())
     }
 
     fn step(&mut self, redo: bool) -> bool {
-        let Some((tracks, graph)) = self.history.step(self.current(), redo) else {
+        let Some((tracks, settings)) = self.history.step(self.current(), redo) else {
             return false;
         };
         self.doc.tracks = tracks;
-        self.put_graph(graph);
+        for key in KEPT {
+            match settings.get(key) {
+                Some(value) => self.doc.extra.insert(key.into(), value.clone()),
+                None => self.doc.extra.remove(key),
+            };
+        }
         true
     }
 
-    fn put_graph(&mut self, graph: Option<Value>) {
-        match graph {
-            Some(graph) => self.doc.extra.insert(GRAPH.into(), graph),
-            None => self.doc.extra.remove(GRAPH),
-        };
+    fn record(&mut self, before: Step, gesture_ms: Option<u64>) {
+        let settings = self.settings();
+        self.history
+            .record(before, &self.doc.tracks, &settings, gesture_ms);
+    }
+
+    /// Ubah pengaturan mixer satu baris (`None` = master). Nilai null menghapus.
+    pub fn set_mix(
+        &mut self,
+        track: Option<&str>,
+        set: &Map<String, Value>,
+        gesture_ms: Option<u64>,
+    ) {
+        let before = self.current();
+        match track {
+            None => merge(&mut self.doc.extra, MASTER, set),
+            Some(id) => {
+                if let Some(track) = self.doc.tracks.iter_mut().find(|t| t.id == id) {
+                    let mut rest = set.clone();
+                    for flag in ["muted", "solo"] {
+                        match rest.remove(flag) {
+                            Some(Value::Bool(true)) => {
+                                track.extra.insert(flag.into(), true.into());
+                            }
+                            Some(_) => {
+                                track.extra.remove(flag);
+                            }
+                            None => {}
+                        }
+                    }
+                    merge(&mut track.extra, "ui_mix", &rest);
+                }
+            }
+        }
+        self.record(before, gesture_ms);
     }
 
     /// Ganti graf node global; `None` menghapusnya.
     pub fn set_graph(&mut self, graph: Option<Value>, gesture_ms: Option<u64>) {
         let before = self.current();
-        self.put_graph(graph);
-        self.history.record(
-            before,
-            &self.doc.tracks,
-            self.doc.extra.get(GRAPH),
-            gesture_ms,
-        );
+        match graph {
+            Some(graph) => self.doc.extra.insert(GRAPH.into(), graph),
+            None => self.doc.extra.remove(GRAPH),
+        };
+        self.record(before, gesture_ms);
     }
 
     /// Jalankan perubahan pada baris dan catat ke riwayat. Baris yang jadi
@@ -152,12 +195,7 @@ impl Editor {
         let before = self.current();
         let result = edit(&mut self.doc.tracks);
         self.doc.tracks.retain(|t| !t.clips.is_empty());
-        self.history.record(
-            before,
-            &self.doc.tracks,
-            self.doc.extra.get(GRAPH),
-            gesture_ms,
-        );
+        self.record(before, gesture_ms);
         result
     }
 
@@ -568,5 +606,23 @@ impl Editor {
             }
             Some(_) => {}
         }
+    }
+}
+
+/// Gabungkan `set` ke objek `map[key]`; objek kosong dibuang.
+fn merge(map: &mut Map<String, Value>, key: &str, set: &Map<String, Value>) {
+    let mut object = match map.remove(key) {
+        Some(Value::Object(object)) => object,
+        _ => Map::new(),
+    };
+    for (name, value) in set {
+        if value.is_null() {
+            object.remove(name);
+        } else {
+            object.insert(name.clone(), value.clone());
+        }
+    }
+    if !object.is_empty() {
+        map.insert(key.into(), object.into());
     }
 }

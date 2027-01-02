@@ -10,6 +10,7 @@ import 'grade_model.dart';
 import 'graph.dart';
 import 'panels/clip.dart';
 import 'panels/grade.dart';
+import 'panels/mixer.dart';
 import 'panels/motion.dart';
 import 'panels/rig.dart';
 import 'panels/style.dart';
@@ -48,6 +49,9 @@ class _EditorPageState extends State<EditorPage> {
 
   /// Kanvas node global tampil menggantikan preview.
   bool _nodes = false;
+
+  /// Mixer audio terbuka di bawah preview.
+  bool _mixer = false;
 
   /// Video yang sedang diedit sendirian, atau node global yang sedang diatur.
   String? _nodeVideo;
@@ -117,6 +121,12 @@ class _EditorPageState extends State<EditorPage> {
     });
   }
 
+  void _openMixer() => setState(() {
+        _panel = null;
+        _pick = null;
+        _mixer = true;
+      });
+
   void _openVideo(ClipView clip) {
     setState(() {
       _nodes = false;
@@ -164,6 +174,8 @@ class _EditorPageState extends State<EditorPage> {
       _finishDrawing(false);
     } else if (_editor.multiMode) {
       _editor.endMulti();
+    } else if (_mixer) {
+      setState(() => _mixer = false);
     } else if (_panelOpen) {
       _closePanel();
     } else if (_nodeVideo != null || _nodeGlobal != null) {
@@ -462,11 +474,16 @@ class _EditorPageState extends State<EditorPage> {
             onPressed: _leaveNode,
           ),
         )
-      else if (!_panelOpen && _editor.project.clips.any(isVideoNode))
+      else if (!_panelOpen && !_mixer)
         Positioned(
           right: 4,
           top: 4,
-          child: IconButton.filledTonal(tooltip: 'Node', icon: const Icon(Icons.hub), onPressed: _openCanvas),
+          child: Row(children: [
+            if (_editor.project.tracks.any(hasSound))
+              IconButton.filledTonal(tooltip: 'Mixer', icon: const Icon(Icons.tune), onPressed: _openMixer),
+            if (_editor.project.clips.any(isVideoNode))
+              IconButton.filledTonal(tooltip: 'Node', icon: const Icon(Icons.hub), onPressed: _openCanvas),
+          ]),
         ),
     ]);
   }
@@ -527,6 +544,7 @@ class _EditorPageState extends State<EditorPage> {
                   !_editor.multiMode &&
                   !_editor.recording &&
                   !_nodes &&
+                  !_mixer &&
                   _nodeVideo == null &&
                   _nodeGlobal == null,
               onPopInvokedWithResult: (didPop, _) {
@@ -551,6 +569,11 @@ class _EditorPageState extends State<EditorPage> {
                         flex: 5,
                         child: GradePanel(_editor, NodeGrade(_editor, _nodeGlobal!),
                             key: ValueKey('node-$_nodeGlobal-panel'), onClose: _leaveNode),
+                      )
+                    else if (_mixer && _drawing == null && !_editor.multiMode)
+                      Expanded(
+                        flex: 5,
+                        child: MixerPanel(_editor, onClose: () => setState(() => _mixer = false)),
                       )
                     else if (_drawing != null)
                       Expanded(flex: 3, child: DrawingPanel(_drawing!, onDone: _finishDrawing))
