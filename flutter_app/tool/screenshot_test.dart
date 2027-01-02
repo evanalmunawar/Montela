@@ -1,6 +1,7 @@
 // Gambar layar editor sungguhan (engine Rust asli) untuk diperiksa sebelum rilis.
 // Dijalankan oleh .github/workflows/ui-screenshot.yml; hasil di `shots/`.
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -116,9 +117,8 @@ void main() {
         ],
       },
     });
-    var linked = state;
     for (final (id, from, full) in [(clip, 0.6, 2.6), (second, 1.4, 3.6)]) {
-      linked = core.call({
+      core.call({
         'cmd': 'patch',
         'ids': [id],
         'set': {
